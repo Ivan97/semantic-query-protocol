@@ -1,0 +1,315 @@
+"""查询校验器（语义趟）。
+
+两趟结构与 Java 实现完全一致：
+
+1. **结构**（:mod:`sqp.validator.reader`）—— 能不能构造出合法的 AST。不需要模型元数据。
+2. **语义**（本模块）—— 字段是否存在、运算符是否被允许、类型是否匹配、
+   是否越过资源上限。需要模型元数据。
+
+结构趟一旦报错就不再跑语义趟：此时 AST 可能是残缺的，由遍历路径推导出的
+JSON Pointer 会与原始请求对不上，报出来的位置反而误导人。
+宁可少报，不可报错位置。
+
+JSON Pointer 由遍历路径推导，而不是让 AST 携带源位置 —— AST 树的形状与
+JSON 完全同构，路径可重建，领域模型因此保持干净。
+"""
+
+from __future__ import annotations
+
+from dataclasses import dataclass
+
+from .ast import (
+    And, Between, BoundValue, Comparison, DimensionProjection, Extension,
+    FieldKind, InList, Literal, MeasureProjection, Not, NullCheck, Or, Query,
+    TextMatch, Unbounded, ValueType,
+)
+from .errors import ROOT, ErrorCode, Violation, Violations, ptr, ptr_idx
+from .reader import QueryReader
+from .spec import FieldSpec, ModelRegistry, ModelSpec
+
+#: 中和性运算符名。即便落在扩展命名空间下也一律拒绝。
+#: 恒真运算符是一个过滤器绕过原语 —— 一旦它能从请求参数触达，
+#: 任意字段的过滤条件都能被外部置为无效。
+RESERVED_OP_SUFFIXES = frozenset({"alwaystrue", "alwaysfalse", "true", "false", "noop", "any"})
+
+
+@dataclass(frozen=True, slots=True)
+class ValidationResult:
+    valid: bool
+    violations: tuple[Violation, ...]
+    query: Query | None = None
+
+    @property
+    def keys(self) -> list[str]:
+        """用于跨实现比对的 (code @ target) 有序集合。"""
+        return sorted(v.key() for v in self.violations)
+
+
+class QueryValidator:
+    __slots__ = ("registry",)
+
+    def __init__(self, registry: ModelRegistry) -> None:
+        self.registry = registry
+
+    # -------------------------------------------------------- entrypoint
+
+    def validate_json(self, canonical: object) -> ValidationResult:
+        """从规范形式 JSON（dict）校验。"""
+        v = Violations()
+        q = QueryReader(v).read(canonical)
+        if v or q is None:
+            return ValidationResult(False, tuple(v.items))
+        return self.validate(q)
+
+    def validate(self, q: Query) -> ValidationResult:
+        """从已构造的 AST 校验（gRPC 绑定走这条路）。"""
+        v = Violations()
+
+        model = self.registry.get(q.model)
+        if model is None:
+            v.add(ErrorCode.MODEL_NOT_FOUND, ptr(ROOT, "model"), f'Unknown model "{q.model}".')
+            return ValidationResult(False, tuple(v.items))
+
+        self._context(q, v)
+        aliases = self._select(q, model, v)
+        if q.where is not None:
+            self._predicate(q.where, model, ptr(ROOT, "where"), v)
+        self._order_by(q, aliases, v)
+        self._limits(q, model, v)
+
+        return ValidationResult(not v, tuple(v.items), q if not v else None)
+
+    # ----------------------------------------------------------- context
+
+    def _context(self, q: Query, v: Violations) -> None:
+        base = ptr(ROOT, "context")
+        c = q.context
+        if c is None:
+            v.add(ErrorCode.CONTEXT_REQUIRED, base, "context is required.")
+            return
+        for name, value in (("tenant", c.tenant), ("actor", c.actor), ("purpose", c.purpose)):
+            if not value or not str(value).strip():
+                v.add(ErrorCode.CONTEXT_REQUIRED, ptr(base, name), f"context.{name} is required.")
+
+    # ------------------------------------------------------------ select
+
+    def _select(self, q: Query, model: ModelSpec, v: Violations) -> set[str]:
+        base = ptr(ROOT, "select")
+        aliases: set[str] = set()
+
+        if not q.select:
+            v.add(ErrorCode.SELECT_EMPTY, base, "select must contain at least one projection.")
+            return aliases
+
+        for i, p in enumerate(q.select):
+            pp = ptr_idx(base, i)
+            alias = p.alias
+            if alias in aliases:
+                v.add(ErrorCode.DUPLICATE_ALIAS, ptr(pp, "as"), f'Duplicate output alias "{alias}".')
+            aliases.add(alias)
+
+            match p:
+                case DimensionProjection():
+                    self._dimension(p, model, pp, v)
+                case MeasureProjection():
+                    self._measure(p, model, pp, v)
+        return aliases
+
+    def _dimension(self, d: DimensionProjection, model: ModelSpec, p: str, v: Violations) -> None:
+        f = model.field(d.field)
+        if f is None:
+            v.add(ErrorCode.FIELD_NOT_FOUND, ptr(p, "field"),
+                  f'Field "{d.field}" is not defined in model "{model.name}".')
+            return
+        if not f.selectable:
+            v.add(ErrorCode.FIELD_NOT_SELECTABLE, ptr(p, "field"), f'Field "{f.name}" is not selectable.')
+            return
+        if f.kind is not FieldKind.DIMENSION:
+            v.add(ErrorCode.KIND_MISMATCH, ptr(p, "field"),
+                  f'"{f.name}" is a measure; use a measure projection.')
+            return
+        if d.granularity is not None and not f.temporal:
+            v.add(ErrorCode.GRANULARITY_ON_NON_TEMPORAL, ptr(p, "granularity"),
+                  f'Granularity is only applicable to temporal fields; "{f.name}" is not temporal.')
+
+    def _measure(self, m: MeasureProjection, model: ModelSpec, p: str, v: Violations) -> None:
+        f = model.field(m.measure)
+        if f is None:
+            v.add(ErrorCode.FIELD_NOT_FOUND, ptr(p, "measure"),
+                  f'Measure "{m.measure}" is not defined in model "{model.name}".')
+            return
+        if not f.selectable:
+            v.add(ErrorCode.FIELD_NOT_SELECTABLE, ptr(p, "measure"), f'Measure "{f.name}" is not selectable.')
+            return
+        if f.kind is not FieldKind.MEASURE:
+            v.add(ErrorCode.KIND_MISMATCH, ptr(p, "measure"),
+                  f'"{f.name}" is a dimension; use a dimension projection.')
+            return
+        if m.agg is not None and not f.allows_agg(m.agg):
+            allowed = sorted(a.value for a in f.allowed_aggs)
+            v.add(ErrorCode.AGG_NOT_ALLOWED, ptr(p, "agg"),
+                  f'Aggregation "{m.agg.value}" is not allowed on measure "{f.name}". Allowed: {allowed}.')
+        # filtered measure 的内层条件同样受字段能力约束
+        if m.where is not None:
+            self._predicate(m.where, model, ptr(p, "where"), v)
+
+    # --------------------------------------------------------- predicate
+
+    def _predicate(self, node, model: ModelSpec, p: str, v: Violations) -> None:
+        match node:
+            case And(operands=ops) | Or(operands=ops):
+                base = ptr(p, "operands")
+                for i, child in enumerate(ops):
+                    self._predicate(child, model, ptr_idx(base, i), v)
+            case Not(operand=inner):
+                self._predicate(inner, model, ptr(p, "operand"), v)
+            case _:
+                self._leaf(node, model, p, v)
+
+    def _leaf(self, leaf, model: ModelSpec, p: str, v: Violations) -> None:
+        f = model.field(leaf.field)
+        if f is None:
+            v.add(ErrorCode.FIELD_NOT_FOUND, ptr(p, "field"),
+                  f'Field "{leaf.field}" is not defined in model "{model.name}".')
+            return
+        if not f.filterable:
+            v.add(ErrorCode.FIELD_NOT_FILTERABLE, ptr(p, "field"), f'Field "{f.name}" is not filterable.')
+            return
+
+        # 扩展运算符先走自己的检查链，命中即返回，避免同一处报出多条重叠的错。
+        if isinstance(leaf, Extension):
+            self._extension(leaf, f, model, p, v)
+            return
+
+        # 默认拒绝：未在 allowed_ops 白名单中出现的运算符一律不允许。
+        if not f.allows_op(leaf.op_name()):
+            v.add(ErrorCode.OP_NOT_ALLOWED_ON_FIELD, ptr(p, "type"), _op_denied(leaf.op_name(), f))
+
+        match leaf:
+            case Comparison(value=lit):
+                self._relative_tz(lit, ptr(p, "value"), v)
+                if not compatible(f.type, lit.type):
+                    v.add(ErrorCode.VALUE_TYPE_MISMATCH, ptr(p, "value"),
+                          f'Field "{f.name}" is {f.type.value}, but the literal is {lit.type.value}.')
+            case InList(values=vals):
+                if not vals:
+                    v.add(ErrorCode.IN_LIST_EMPTY, ptr(p, "values"),
+                          f'"{leaf.op_name()}" requires at least one value.')
+                base = ptr(p, "values")
+                for i, lit in enumerate(vals):
+                    lp = ptr_idx(base, i)
+                    self._relative_tz(lit, lp, v)
+                    if not compatible(f.type, lit.type):
+                        v.add(ErrorCode.VALUE_TYPE_MISMATCH, lp,
+                              f'Field "{f.name}" is {f.type.value}, but the literal is {lit.type.value}.')
+            case Between(lower=lo, upper=up):
+                if isinstance(lo, Unbounded) and isinstance(up, Unbounded):
+                    v.add(ErrorCode.BETWEEN_BOTH_UNBOUNDED, p,
+                          "Both bounds are unbounded; that is not a condition — omit the predicate instead.")
+                self._bound(lo, f, ptr(p, "lower"), v)
+                self._bound(up, f, ptr(p, "upper"), v)
+            case TextMatch(op=text_op, escape=escape):
+                if text_op == "like" and not (escape or "").strip():
+                    v.add(ErrorCode.LIKE_ESCAPE_REQUIRED, ptr(p, "escape"),
+                          '"like" requires an explicit escape character.')
+                if f.type is not ValueType.STRING:
+                    v.add(ErrorCode.VALUE_TYPE_MISMATCH, ptr(p, "pattern"),
+                          f'Text matching requires a string field; "{f.name}" is {f.type.value}.')
+            case NullCheck():
+                pass  # 无值可校验
+
+    def _extension(self, ext: Extension, f: FieldSpec, model: ModelSpec, p: str, v: Violations) -> None:
+        if _is_reserved(ext.op):
+            v.add(ErrorCode.RESERVED_OP_NAME, ptr(p, "type"),
+                  f'Operator "{ext.op}" is reserved: neutralizing operators are not part of this protocol.')
+            return
+        spec = model.operator(ext.op)
+        if spec is None:
+            v.add(ErrorCode.EXTENSION_OP_UNDECLARED, ptr(p, "type"),
+                  f'Extension operator "{ext.op}" is not declared by model "{model.name}".')
+            return
+        if not f.allows_op(ext.op):
+            v.add(ErrorCode.OP_NOT_ALLOWED_ON_FIELD, ptr(p, "type"), _op_denied(ext.op, f))
+            return
+        if spec.arity != len(ext.args):
+            v.add(ErrorCode.EXTENSION_ARITY_MISMATCH, ptr(p, "args"),
+                  f'Operator "{ext.op}" expects {spec.arity} argument(s), got {len(ext.args)}.')
+            return
+        base = ptr(p, "args")
+        for i, arg in enumerate(ext.args):
+            ap = ptr_idx(base, i)
+            self._relative_tz(arg, ap, v)
+            want = spec.value_types[i] if i < len(spec.value_types) else None
+            if want is not None and not compatible(want, arg.type):
+                v.add(ErrorCode.VALUE_TYPE_MISMATCH, ap,
+                      f'Argument {i} of "{ext.op}" expects {want.value}, got {arg.type.value}.')
+
+    def _bound(self, b, f: FieldSpec, p: str, v: Violations) -> None:
+        if isinstance(b, BoundValue):
+            self._relative_tz(b.literal, p, v)
+            if not compatible(f.type, b.literal.type):
+                v.add(ErrorCode.VALUE_TYPE_MISMATCH, p,
+                      f'Field "{f.name}" is {f.type.value}, '
+                      f'but the bound literal is {b.literal.type.value}.')
+
+    def _relative_tz(self, lit: Literal, p: str, v: Violations) -> None:
+        """相对时间必须带时区 —— 跨时区的「昨天」是不同的一天。"""
+        if lit.type is ValueType.RELATIVE and not (lit.tz or "").strip():
+            v.add(ErrorCode.RELATIVE_TZ_REQUIRED, ptr(p, "tz"),
+                  "Relative time literals must declare an IANA timezone.")
+
+    # ----------------------------------------------------------- orderBy
+
+    def _order_by(self, q: Query, aliases: set[str], v: Violations) -> None:
+        base = ptr(ROOT, "orderBy")
+        for i, o in enumerate(q.order_by):
+            if o.ref not in aliases:
+                v.add(ErrorCode.ORDER_BY_REF_UNKNOWN, ptr(ptr_idx(base, i), "ref"),
+                      f'orderBy.ref "{o.ref}" does not match any select alias. '
+                      "Project the column first if you want to sort by it.")
+
+    # ------------------------------------------------------------ limits
+
+    def _limits(self, q: Query, model: ModelSpec, v: Violations) -> None:
+        """有效值 = min(request, model.limits)。请求只能收窄，不能放宽。"""
+        lim = model.limits
+
+        if lim.max_size > 0 and q.page.limit > lim.max_size:
+            v.add(ErrorCode.LIMIT_EXCEEDS_MAX, ptr(ptr(ROOT, "page"), "limit"),
+                  f"page.limit {q.page.limit} exceeds the model maximum of {lim.max_size}.")
+
+        ob = ptr(ROOT, "options")
+        if lim.timeout_ms > 0 and q.options.timeout_ms > lim.timeout_ms:
+            v.add(ErrorCode.OPTIONS_EXCEED_CEILING, ptr(ob, "timeoutMs"),
+                  f"options.timeoutMs {q.options.timeout_ms} exceeds the ceiling of {lim.timeout_ms}. "
+                  "Options may only narrow limits, never widen them.")
+        if lim.max_bytes_scanned > 0 and q.options.max_bytes_scanned > lim.max_bytes_scanned:
+            v.add(ErrorCode.OPTIONS_EXCEED_CEILING, ptr(ob, "maxBytesScanned"),
+                  f"options.maxBytesScanned exceeds the ceiling of {lim.max_bytes_scanned}.")
+
+
+# ------------------------------------------------------------------- helper
+
+
+def compatible(field_type: ValueType, literal_type: ValueType) -> bool:
+    """字面量类型与字段类型是否相容。
+
+    仅允许 int -> decimal 的安全放宽，绝不反向。
+    """
+    if literal_type is ValueType.NULL:
+        return True
+    if literal_type is ValueType.RELATIVE:
+        return field_type in (ValueType.DATE, ValueType.TIMESTAMP)
+    if field_type is literal_type:
+        return True
+    return field_type is ValueType.DECIMAL and literal_type is ValueType.INT
+
+
+def _is_reserved(op: str) -> bool:
+    tail = op.rsplit(":", 1)[-1].lower()
+    return tail in RESERVED_OP_SUFFIXES
+
+
+def _op_denied(op: str, f: FieldSpec) -> str:
+    allowed = sorted(f.allowed_ops) if f.allowed_ops else "(none)"
+    return f'Operator "{op}" is not allowed on field "{f.name}". Allowed: {allowed}.'

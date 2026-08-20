@@ -1,0 +1,86 @@
+syntax = "proto3";
+
+package sqp.v1;
+
+import "sqp/v1/common.proto";
+import "sqp/v1/predicate.proto";
+
+option java_package = "dev.sqp.proto.v1";
+option java_multiple_files = true;
+option java_outer_classname = "ModelProto";
+
+// ---------------------------------------------------------------------------
+// 语义模型元数据
+//
+// 这份声明同时是三样东西：
+//   1. 安全边界 —— 服务端据此拒绝越权请求
+//   2. UI 契约  —— BI 前端据此只渲染该字段允许的运算符
+//   3. 治理载体 —— 资源上限与行级安全附着在被治理的对象上
+// ---------------------------------------------------------------------------
+
+// 字段是否为聚合结果，决定条件落 WHERE 还是 HAVING。
+// AUTO 覆盖 99% 的情况；保留手动覆盖，是给窗口函数、派生列这类
+// 推断不了的边角留的逃生口 —— 注意逃生口开在模型定义上，
+// 而不是开给调用方，这样既有弹性又不把执行细节泄漏进请求。
+enum Cluster {
+  CLUSTER_AUTO  = 0;
+  CLUSTER_TRUE  = 1;
+  CLUSTER_FALSE = 2;
+}
+
+message FieldSpec {
+  string    name         = 1;
+  FieldKind kind         = 2;
+  ValueType type         = 3;
+  string    display_name = 4;
+  string    unit         = 5;
+
+  bool selectable = 6;
+  bool filterable = 7;
+  bool groupable  = 8;
+
+  // 默认拒绝：为空即表示该字段 **不可用于任何过滤条件**。
+  //
+  // 取值为运算符名：核心集用 "eq" "in" "between" "like" 等小写名，
+  // 扩展集用完整的 "x:geo:within"。
+  //
+  // 对照：某些实现的字段级白名单默认为空数组、含义却是「全部允许」，
+  // 于是新加一个字段自动获得全部查询能力，包括模糊匹配。
+  // 机制是对的，默认值反了。此处取其机制，反其默认。
+  repeated string allowed_ops = 9;
+
+  repeated Agg allowed_aggs = 10;
+  Agg          default_agg  = 11;
+  Cluster      cluster      = 12;
+}
+
+// 扩展运算符声明。不声明元数与值类型，校验器和前端就无法处理它。
+message OperatorSpec {
+  string             name        = 1;  // 必须以 "x:" 开头
+  int32              arity       = 2;  // 期望的参数个数
+  repeated ValueType value_types = 3;  // 逐位对应的值类型
+  string             description = 4;
+}
+
+// 资源上限。声明在被治理的对象上，比散落在每次请求里更难绕过，也更好审计。
+message Limits {
+  int64 max_size          = 1;  // 单页最大条数
+  int64 max_offset        = 2;  // 最大分页深度
+  int64 timeout_ms        = 3;
+  int64 max_bytes_scanned = 4;
+}
+
+message ModelSpec {
+  string                name      = 1;
+  string                display_name = 2;
+  repeated FieldSpec    fields    = 3;
+  repeated OperatorSpec operators = 4;  // 本部署支持的扩展运算符
+  Limits                limits    = 5;
+
+  // 行级安全谓词。服务端 **始终** 把它与用户谓词树做 AND，
+  // 在解析之后、下推之前。声明式而非命令式钩子 ——
+  // 「忘了加」的是模型而不是调用点，而模型数量比调用点少两个数量级。
+  //
+  // 该字段仅存在于服务端配置，不出现在 GetModel 的响应中。
+  Predicate row_filter = 6;
+}

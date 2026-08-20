@@ -1,0 +1,376 @@
+package dev.sqp.validate;
+
+import com.fasterxml.jackson.databind.JsonNode;
+import dev.sqp.json.Ptr;
+import dev.sqp.json.QueryReader;
+import dev.sqp.meta.*;
+import dev.sqp.model.*;
+
+import java.util.*;
+
+/**
+ * 查询校验器。
+ *
+ * <p>两趟：
+ * <ol>
+ *   <li><b>结构</b>（{@link QueryReader}）—— 能不能构造出合法的 DTO。
+ *       不需要模型元数据。</li>
+ *   <li><b>语义</b>（本类）—— 字段是否存在、运算符是否被允许、类型是否匹配、
+ *       是否越过资源上限。需要模型元数据。</li>
+ * </ol>
+ *
+ * <p>结构趟一旦报错就不再跑语义趟：此时 DTO 树可能是残缺的，
+ * 由遍历路径推导出的 JSON Pointer 会与原始请求对不上，
+ * 报出来的位置反而误导人。宁可少报，不可报错位置。
+ *
+ * <p>JSON Pointer 由遍历路径推导，而不是让 DTO 携带源位置 ——
+ * DTO 树的形状与 JSON 完全同构，路径可重建，领域模型因此保持干净。
+ */
+public final class QueryValidator {
+
+    /** 中和性运算符名。即便落在扩展命名空间下也一律拒绝注册与使用。 */
+    private static final Set<String> RESERVED_OP_SUFFIXES =
+            Set.of("alwaystrue", "alwaysfalse", "true", "false", "noop", "any");
+
+    private final ModelRegistry registry;
+
+    public QueryValidator(ModelRegistry registry) { this.registry = registry; }
+
+    // ------------------------------------------------------------- entrypoint
+
+    /** 从规范形式 JSON 校验。 */
+    public ValidationResult validate(JsonNode canonicalJson) {
+        Violations v = new Violations();
+        Query q = new QueryReader(v).read(canonicalJson);
+        if (!v.isEmpty() || q == null) return ValidationResult.failed(v.list());
+        return validate(q);
+    }
+
+    /** 从已构造的 DTO 校验（gRPC 绑定走这条路）。 */
+    public ValidationResult validate(Query q) {
+        Violations v = new Violations();
+
+        Optional<ModelSpec> found = registry.get(q.model());
+        if (found.isEmpty()) {
+            v.add(ErrorCode.MODEL_NOT_FOUND, Ptr.key(Ptr.ROOT, "model"),
+                  "Unknown model \"" + q.model() + "\".");
+            return ValidationResult.failed(v.list());
+        }
+        ModelSpec model = found.get();
+
+        checkContext(q, v);
+        Set<String> aliases = checkSelect(q, model, v);
+        if (q.where() != null) checkPredicate(q.where(), model, Ptr.key(Ptr.ROOT, "where"), v);
+        checkOrderBy(q, aliases, v);
+        checkLimits(q, model, v);
+
+        return v.isEmpty() ? ValidationResult.ok(q) : ValidationResult.failed(v.list());
+    }
+
+    // ---------------------------------------------------------------- context
+
+    private void checkContext(Query q, Violations v) {
+        String base = Ptr.key(Ptr.ROOT, "context");
+        RequestContext c = q.context();
+        if (c == null) {
+            v.add(ErrorCode.CONTEXT_REQUIRED, base, "context is required.");
+            return;
+        }
+        if (isBlank(c.tenant()))  v.add(ErrorCode.CONTEXT_REQUIRED, Ptr.key(base, "tenant"),  "context.tenant is required.");
+        if (isBlank(c.actor()))   v.add(ErrorCode.CONTEXT_REQUIRED, Ptr.key(base, "actor"),   "context.actor is required.");
+        if (isBlank(c.purpose())) v.add(ErrorCode.CONTEXT_REQUIRED, Ptr.key(base, "purpose"), "context.purpose is required.");
+    }
+
+    // ----------------------------------------------------------------- select
+
+    private Set<String> checkSelect(Query q, ModelSpec model, Violations v) {
+        String base = Ptr.key(Ptr.ROOT, "select");
+        Set<String> aliases = new LinkedHashSet<>();
+
+        if (q.select().isEmpty()) {
+            v.add(ErrorCode.SELECT_EMPTY, base, "select must contain at least one projection.");
+            return aliases;
+        }
+
+        for (int i = 0; i < q.select().size(); i++) {
+            Projection p = q.select().get(i);
+            String ptr = Ptr.idx(base, i);
+
+            if (!aliases.add(p.as())) {
+                v.add(ErrorCode.DUPLICATE_ALIAS, Ptr.key(ptr, "as"),
+                      "Duplicate output alias \"" + p.as() + "\".");
+            }
+
+            switch (p) {
+                case Projection.Dimension d -> checkDimension(d, model, ptr, v);
+                case Projection.Measure  m -> checkMeasure(m, model, ptr, v);
+            }
+        }
+        return aliases;
+    }
+
+    private void checkDimension(Projection.Dimension d, ModelSpec model, String ptr, Violations v) {
+        Optional<FieldSpec> fo = model.field(d.field());
+        if (fo.isEmpty()) {
+            v.add(ErrorCode.FIELD_NOT_FOUND, Ptr.key(ptr, "field"),
+                  "Field \"" + d.field() + "\" is not defined in model \"" + model.name() + "\".");
+            return;
+        }
+        FieldSpec f = fo.get();
+        if (!f.selectable()) {
+            v.add(ErrorCode.FIELD_NOT_SELECTABLE, Ptr.key(ptr, "field"),
+                  "Field \"" + f.name() + "\" is not selectable.");
+            return;
+        }
+        if (f.kind() != FieldKind.DIMENSION) {
+            v.add(ErrorCode.KIND_MISMATCH, Ptr.key(ptr, "field"),
+                  "\"" + f.name() + "\" is a measure; use a measure projection.");
+            return;
+        }
+        if (d.granularity() != null && !f.temporal()) {
+            v.add(ErrorCode.GRANULARITY_ON_NON_TEMPORAL, Ptr.key(ptr, "granularity"),
+                  "Granularity is only applicable to temporal fields; \"" + f.name() + "\" is not temporal.");
+        }
+    }
+
+    private void checkMeasure(Projection.Measure m, ModelSpec model, String ptr, Violations v) {
+        Optional<FieldSpec> fo = model.field(m.measure());
+        if (fo.isEmpty()) {
+            v.add(ErrorCode.FIELD_NOT_FOUND, Ptr.key(ptr, "measure"),
+                  "Measure \"" + m.measure() + "\" is not defined in model \"" + model.name() + "\".");
+            return;
+        }
+        FieldSpec f = fo.get();
+        if (!f.selectable()) {
+            v.add(ErrorCode.FIELD_NOT_SELECTABLE, Ptr.key(ptr, "measure"),
+                  "Measure \"" + f.name() + "\" is not selectable.");
+            return;
+        }
+        if (f.kind() != FieldKind.MEASURE) {
+            v.add(ErrorCode.KIND_MISMATCH, Ptr.key(ptr, "measure"),
+                  "\"" + f.name() + "\" is a dimension; use a dimension projection.");
+            return;
+        }
+        if (m.agg() != null && !f.allowsAgg(m.agg())) {
+            v.add(ErrorCode.AGG_NOT_ALLOWED, Ptr.key(ptr, "agg"),
+                  "Aggregation \"" + m.agg().wire() + "\" is not allowed on measure \"" + f.name()
+                  + "\". Allowed: " + wireAggs(f) + ".");
+        }
+        // filtered measure 的内层条件同样受字段能力约束
+        if (m.where() != null) checkPredicate(m.where(), model, Ptr.key(ptr, "where"), v);
+    }
+
+    // -------------------------------------------------------------- predicate
+
+    private void checkPredicate(Predicate p, ModelSpec model, String ptr, Violations v) {
+        switch (p) {
+            case Predicate.And a -> {
+                for (int i = 0; i < a.operands().size(); i++)
+                    checkPredicate(a.operands().get(i), model, Ptr.idx(Ptr.key(ptr, "operands"), i), v);
+            }
+            case Predicate.Or o -> {
+                for (int i = 0; i < o.operands().size(); i++)
+                    checkPredicate(o.operands().get(i), model, Ptr.idx(Ptr.key(ptr, "operands"), i), v);
+            }
+            case Predicate.Not n -> checkPredicate(n.operand(), model, Ptr.key(ptr, "operand"), v);
+            case Predicate.Leaf leaf -> checkLeaf(leaf, model, ptr, v);
+        }
+    }
+
+    private void checkLeaf(Predicate.Leaf leaf, ModelSpec model, String ptr, Violations v) {
+        Optional<FieldSpec> fo = model.field(leaf.field());
+        if (fo.isEmpty()) {
+            v.add(ErrorCode.FIELD_NOT_FOUND, Ptr.key(ptr, "field"),
+                  "Field \"" + leaf.field() + "\" is not defined in model \"" + model.name() + "\".");
+            return;
+        }
+        FieldSpec f = fo.get();
+        if (!f.filterable()) {
+            v.add(ErrorCode.FIELD_NOT_FILTERABLE, Ptr.key(ptr, "field"),
+                  "Field \"" + f.name() + "\" is not filterable.");
+            return;
+        }
+
+        // 扩展运算符先走自己的检查链，命中即返回，避免同一处报出多条重叠的错。
+        if (leaf instanceof Predicate.Extension ext) {
+            if (isReserved(ext.op())) {
+                v.add(ErrorCode.RESERVED_OP_NAME, Ptr.key(ptr, "type"),
+                      "Operator \"" + ext.op() + "\" is reserved: neutralizing operators are not part of this protocol.");
+                return;
+            }
+            Optional<OperatorSpec> so = model.operator(ext.op());
+            if (so.isEmpty()) {
+                v.add(ErrorCode.EXTENSION_OP_UNDECLARED, Ptr.key(ptr, "type"),
+                      "Extension operator \"" + ext.op() + "\" is not declared by model \"" + model.name() + "\".");
+                return;
+            }
+            if (!f.allowsOp(ext.op())) {
+                v.add(ErrorCode.OP_NOT_ALLOWED_ON_FIELD, Ptr.key(ptr, "type"),
+                      opDenied(ext.op(), f));
+                return;
+            }
+            OperatorSpec spec = so.get();
+            if (spec.arity() != ext.args().size()) {
+                v.add(ErrorCode.EXTENSION_ARITY_MISMATCH, Ptr.key(ptr, "args"),
+                      "Operator \"" + ext.op() + "\" expects " + spec.arity()
+                      + " argument(s), got " + ext.args().size() + ".");
+                return;
+            }
+            for (int i = 0; i < ext.args().size(); i++) {
+                ValueType want = i < spec.valueTypes().size() ? spec.valueTypes().get(i) : null;
+                Literal got = ext.args().get(i);
+                String argPtr = Ptr.idx(Ptr.key(ptr, "args"), i);
+                checkRelativeTz(got, argPtr, v);
+                if (want != null && !compatible(want, got.type())) {
+                    v.add(ErrorCode.VALUE_TYPE_MISMATCH, argPtr,
+                          "Argument " + i + " of \"" + ext.op() + "\" expects " + want.wire()
+                          + ", got " + got.type().wire() + ".");
+                }
+            }
+            return;
+        }
+
+        // 默认拒绝：未在 allowedOps 白名单中出现的运算符一律不允许。
+        if (!f.allowsOp(leaf.opName())) {
+            v.add(ErrorCode.OP_NOT_ALLOWED_ON_FIELD, Ptr.key(ptr, "type"), opDenied(leaf.opName(), f));
+        }
+
+        switch (leaf) {
+            case Predicate.Comparison c -> {
+                checkRelativeTz(c.value(), Ptr.key(ptr, "value"), v);
+                if (!compatible(f.type(), c.value().type())) {
+                    v.add(ErrorCode.VALUE_TYPE_MISMATCH, Ptr.key(ptr, "value"),
+                          "Field \"" + f.name() + "\" is " + f.type().wire()
+                          + ", but the literal is " + c.value().type().wire() + ".");
+                }
+            }
+            case Predicate.InList in -> {
+                if (in.values().isEmpty()) {
+                    v.add(ErrorCode.IN_LIST_EMPTY, Ptr.key(ptr, "values"),
+                          "\"" + in.opName() + "\" requires at least one value.");
+                }
+                for (int i = 0; i < in.values().size(); i++) {
+                    Literal l = in.values().get(i);
+                    String lp = Ptr.idx(Ptr.key(ptr, "values"), i);
+                    checkRelativeTz(l, lp, v);
+                    if (!compatible(f.type(), l.type())) {
+                        v.add(ErrorCode.VALUE_TYPE_MISMATCH, lp,
+                              "Field \"" + f.name() + "\" is " + f.type().wire()
+                              + ", but the literal is " + l.type().wire() + ".");
+                    }
+                }
+            }
+            case Predicate.Between b -> {
+                boolean loU = b.lower() instanceof Bound.Unbounded;
+                boolean upU = b.upper() instanceof Bound.Unbounded;
+                if (loU && upU) {
+                    v.add(ErrorCode.BETWEEN_BOTH_UNBOUNDED, ptr,
+                          "Both bounds are unbounded; that is not a condition — omit the predicate instead.");
+                }
+                checkBound(b.lower(), f, Ptr.key(ptr, "lower"), v);
+                checkBound(b.upper(), f, Ptr.key(ptr, "upper"), v);
+            }
+            case Predicate.TextMatch t -> {
+                if (t.op() == TextOp.LIKE && isBlank(t.escape())) {
+                    v.add(ErrorCode.LIKE_ESCAPE_REQUIRED, Ptr.key(ptr, "escape"),
+                          "\"like\" requires an explicit escape character.");
+                }
+                if (f.type() != ValueType.STRING) {
+                    v.add(ErrorCode.VALUE_TYPE_MISMATCH, Ptr.key(ptr, "pattern"),
+                          "Text matching requires a string field; \"" + f.name() + "\" is " + f.type().wire() + ".");
+                }
+            }
+            case Predicate.NullCheck ignored -> { /* 无值可校验 */ }
+            case Predicate.Extension ignored -> { /* 上面已处理 */ }
+        }
+    }
+
+    private void checkBound(Bound b, FieldSpec f, String ptr, Violations v) {
+        if (b instanceof Bound.Value bv) {
+            checkRelativeTz(bv.literal(), ptr, v);
+            if (!compatible(f.type(), bv.literal().type())) {
+                v.add(ErrorCode.VALUE_TYPE_MISMATCH, ptr,
+                      "Field \"" + f.name() + "\" is " + f.type().wire()
+                      + ", but the bound literal is " + bv.literal().type().wire() + ".");
+            }
+        }
+    }
+
+    /** 相对时间必须带时区 —— 跨时区的「昨天」是不同的一天。 */
+    private void checkRelativeTz(Literal l, String ptr, Violations v) {
+        if (l instanceof Literal.Relative r && isBlank(r.tz())) {
+            v.add(ErrorCode.RELATIVE_TZ_REQUIRED, Ptr.key(ptr, "tz"),
+                  "Relative time literals must declare an IANA timezone.");
+        }
+    }
+
+    // ---------------------------------------------------------------- orderBy
+
+    private void checkOrderBy(Query q, Set<String> aliases, Violations v) {
+        String base = Ptr.key(Ptr.ROOT, "orderBy");
+        for (int i = 0; i < q.orderBy().size(); i++) {
+            OrderBy o = q.orderBy().get(i);
+            if (!aliases.contains(o.ref())) {
+                v.add(ErrorCode.ORDER_BY_REF_UNKNOWN, Ptr.key(Ptr.idx(base, i), "ref"),
+                      "orderBy.ref \"" + o.ref() + "\" does not match any select alias. "
+                      + "Project the column first if you want to sort by it.");
+            }
+        }
+    }
+
+    // ----------------------------------------------------------------- limits
+
+    /** 有效值 = min(request, model.limits)。请求只能收窄，不能放宽。 */
+    private void checkLimits(Query q, ModelSpec model, Violations v) {
+        Limits lim = model.limits();
+
+        if (lim.maxSize() > 0 && q.page().limit() > lim.maxSize()) {
+            v.add(ErrorCode.LIMIT_EXCEEDS_MAX, Ptr.key(Ptr.key(Ptr.ROOT, "page"), "limit"),
+                  "page.limit " + q.page().limit() + " exceeds the model maximum of " + lim.maxSize() + ".");
+        }
+        String ob = Ptr.key(Ptr.ROOT, "options");
+        if (lim.timeoutMs() > 0 && q.options().timeoutMs() > lim.timeoutMs()) {
+            v.add(ErrorCode.OPTIONS_EXCEED_CEILING, Ptr.key(ob, "timeoutMs"),
+                  "options.timeoutMs " + q.options().timeoutMs() + " exceeds the ceiling of " + lim.timeoutMs()
+                  + ". Options may only narrow limits, never widen them.");
+        }
+        if (lim.maxBytesScanned() > 0 && q.options().maxBytesScanned() > lim.maxBytesScanned()) {
+            v.add(ErrorCode.OPTIONS_EXCEED_CEILING, Ptr.key(ob, "maxBytesScanned"),
+                  "options.maxBytesScanned exceeds the ceiling of " + lim.maxBytesScanned() + ".");
+        }
+    }
+
+    // ----------------------------------------------------------------- helper
+
+    /**
+     * 字面量类型与字段类型是否相容。
+     * 仅允许 int -> decimal 的安全放宽，绝不反向。
+     */
+    static boolean compatible(ValueType fieldType, ValueType literalType) {
+        if (literalType == ValueType.NULL) return true;
+        if (literalType == ValueType.RELATIVE)
+            return fieldType == ValueType.DATE || fieldType == ValueType.TIMESTAMP;
+        if (fieldType == literalType) return true;
+        return fieldType == ValueType.DECIMAL && literalType == ValueType.INT;
+    }
+
+    private static boolean isReserved(String op) {
+        int i = op.lastIndexOf(':');
+        String tail = (i >= 0 ? op.substring(i + 1) : op).toLowerCase(Locale.ROOT);
+        return RESERVED_OP_SUFFIXES.contains(tail);
+    }
+
+    private static String opDenied(String op, FieldSpec f) {
+        return "Operator \"" + op + "\" is not allowed on field \"" + f.name() + "\". Allowed: "
+               + (f.allowedOps().isEmpty() ? "(none)" : new TreeSet<>(f.allowedOps())) + ".";
+    }
+
+    private static List<String> wireAggs(FieldSpec f) {
+        List<String> out = new ArrayList<>();
+        for (Agg a : f.allowedAggs()) out.add(a.wire());
+        Collections.sort(out);
+        return out;
+    }
+
+    private static boolean isBlank(String s) { return s == null || s.isBlank(); }
+}

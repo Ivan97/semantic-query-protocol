@@ -1,0 +1,20 @@
+# Java
+java/target/
+*.class
+
+# Python
+python/.venv/
+__pycache__/
+*.py[cod]
+.pytest_cache/
+*.egg-info/
+
+# 生成的 protobuf 代码（由 scripts/gen-proto.sh 重建）
+python/sqp/v1/*_pb2.py
+python/sqp/v1/*_pb2.pyi
+python/sqp/v1/*_pb2_grpc.py
+
+# 编辑器
+.idea/
+.vscode/
+.DS_Store

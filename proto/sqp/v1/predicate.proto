@@ -1,0 +1,121 @@
+syntax = "proto3";
+
+package sqp.v1;
+
+import "sqp/v1/common.proto";
+
+option java_package = "dev.sqp.proto.v1";
+option java_multiple_files = true;
+option java_outer_classname = "PredicateProto";
+
+// ---------------------------------------------------------------------------
+// 谓词树
+//
+// 封闭的判别式联合：不存在「既像分支又像叶子」的中间态。
+// 协议中 **没有恒真 / 恒假谓词** —— 那是一个过滤器绕过原语。
+// 要「不过滤」，就不要传这个条件。
+// ---------------------------------------------------------------------------
+
+// 核心比较运算符。规范性闭集，每个实现必须支持，语义不可重载。
+enum CompareOp {
+  COMPARE_OP_UNSPECIFIED = 0;
+  COMPARE_OP_EQ  = 1;
+  COMPARE_OP_NE  = 2;
+  COMPARE_OP_GT  = 3;
+  COMPARE_OP_GTE = 4;
+  COMPARE_OP_LT  = 5;
+  COMPARE_OP_LTE = 6;
+}
+
+// 文本匹配运算符。
+enum TextOp {
+  TEXT_OP_UNSPECIFIED = 0;
+  TEXT_OP_LIKE        = 1;  // 需显式提供 escape 字符
+  TEXT_OP_STARTS_WITH = 2;
+  TEXT_OP_ENDS_WITH   = 3;
+}
+
+message Predicate {
+  oneof node {
+    And        and        = 1;
+    Or         or         = 2;
+    Not        not        = 3;
+    Comparison comparison = 4;
+    InList     in_list    = 5;
+    Between    between    = 6;
+    NullCheck  null_check = 7;
+    TextMatch  text_match = 8;
+    Extension  extension  = 9;
+  }
+}
+
+// n 元合取。operands 为空表示恒真 —— 这是 **有定义** 的，
+// 客户端拼接条件时不必特判空集合。
+message And { repeated Predicate operands = 1; }
+
+// n 元析取。operands 为空表示恒假。
+message Or { repeated Predicate operands = 1; }
+
+message Not { Predicate operand = 1; }
+
+message Comparison {
+  string    field = 1;
+  CompareOp op    = 2;
+  Literal   value = 3;
+}
+
+message InList {
+  string           field   = 1;
+  bool             negated = 2;  // true 即 notIn
+  repeated Literal values  = 3;  // 不得为空
+}
+
+// 区间边界。
+//
+// 这里刻意区分了两种「没有值」：
+//   - Bound 消息整体缺失  -> 键没提供，是错误（可能是忘了传）
+//   - Bound 存在且 unbounded=true -> 明确声明这一侧无界
+//
+// 对照：某些实现在边界为空时静默退化成 >= 或 <=，两侧都空时条件
+// 整个蒸发。那是静默的语义变更，正是「过滤没生效但结果看着正常」
+// 的经典形态。此处保留便利，去掉静默。
+message Bound {
+  oneof bound {
+    Literal value     = 1;
+    bool    unbounded = 2;  // 必须显式置 true
+  }
+}
+
+message Between {
+  string field = 1;
+  // 两个边界都必须存在（proto3 显式 optional 提供 presence 语义）。
+  optional Bound lower = 2;
+  optional Bound upper = 3;
+  bool lower_inclusive = 4;
+  bool upper_inclusive = 5;  // 时间区间应为半开 [lower, upper)
+}
+
+message NullCheck {
+  string field   = 1;
+  bool   negated = 2;  // true 即 isNotNull
+}
+
+message TextMatch {
+  string field       = 1;
+  TextOp op          = 2;
+  string pattern     = 3;
+  string escape      = 4;  // op = LIKE 时必填
+  bool   ignore_case = 5;
+}
+
+// 扩展运算符。
+//
+// 名字必须落在 "x:" 命名空间下（例如 "x:geo:within"），并且必须在
+// ModelSpec.operators 中声明元数与值类型，否则校验器和前端都无法处理。
+// 这样既保留了开放扩展性，又保留了「校验器此刻能判定请求是否合法」
+// 这一真正有价值的封闭性。
+message Extension {
+  string           field = 1;
+  string           op    = 2;  // 必须以 "x:" 开头
+  repeated Literal args  = 3;
+}

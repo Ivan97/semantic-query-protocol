@@ -1,0 +1,97 @@
+syntax = "proto3";
+
+package sqp.v1;
+
+option java_package = "dev.sqp.proto.v1";
+option java_multiple_files = true;
+option java_outer_classname = "CommonProto";
+
+// ---------------------------------------------------------------------------
+// Semantic Query Protocol — 公共类型
+//
+// 设计要点：JSON 规范形式用显式的 {"t": 类型, "v": 值} 标签承载字面量类型，
+// 因为 JSON 没有原生的判别式联合。protobuf 的 oneof 本身就是判别式，
+// 因此这里 **不再重复一个 type 字段** —— 重复会制造「标签与实际值不一致」
+// 的非法状态，正好违反协议 §00 第二条。
+// 同一语义模型，两种绑定各用各自最自然的判别机制。
+// ---------------------------------------------------------------------------
+
+// 字面量值类型。与 JSON 绑定中的 "t" 取值一一对应。
+enum ValueType {
+  VALUE_TYPE_UNSPECIFIED = 0;
+  VALUE_TYPE_STRING      = 1;
+  VALUE_TYPE_INT         = 2;
+  VALUE_TYPE_DECIMAL     = 3;  // 始终以字符串编码，避免 IEEE double 精度丢失
+  VALUE_TYPE_BOOL        = 4;
+  VALUE_TYPE_DATE        = 5;  // ISO-8601 日期，无时区
+  VALUE_TYPE_TIMESTAMP   = 6;  // ISO-8601 时刻，必须带时区偏移
+  VALUE_TYPE_NULL        = 7;
+  VALUE_TYPE_RELATIVE    = 8;  // 相对时间，见 RelativeTime
+}
+
+// 显式的 NULL。作为 oneof 的一个 case 存在，而不是「什么都没设」，
+// 这样「值是 null」与「字段未提供」在结构上就区分开了。
+message NullValue {}
+
+// 相对时间字面量。tz 必填 —— 跨时区的「昨天」是不同的一天，
+// 让调用方显式声明比服务端按机器时区猜要安全。
+message RelativeTime {
+  string expr   = 1;  // ISO-8601 duration，可带负号，例如 "-P7D"
+  string anchor = 2;  // "today" | "now" | "monthStart" | "yearStart"
+  string tz     = 3;  // IANA 时区名，必填，例如 "Asia/Shanghai"
+}
+
+// 类型化字面量。oneof 的 case 即类型判别式。
+message Literal {
+  oneof value {
+    string       string_value    = 1;
+    int64        int_value       = 2;
+    string       decimal_value   = 3;  // 字符串编码的十进制，例如 "1234.56"
+    bool         bool_value      = 4;
+    string       date_value      = 5;  // "2026-08-20"
+    string       timestamp_value = 6;  // "2026-08-20T14:30:00+08:00"
+    NullValue    null_value      = 7;
+    RelativeTime relative_value  = 8;
+  }
+}
+
+// 字段在语义模型中的角色。
+enum FieldKind {
+  FIELD_KIND_UNSPECIFIED = 0;
+  FIELD_KIND_DIMENSION   = 1;
+  FIELD_KIND_MEASURE     = 2;
+}
+
+// 聚合方式。指标可用的聚合由模型的 allowed_aggs 白名单约束。
+enum Agg {
+  AGG_UNSPECIFIED = 0;  // 使用模型声明的 default_agg
+  AGG_SUM         = 1;
+  AGG_AVG         = 2;
+  AGG_MIN         = 3;
+  AGG_MAX         = 4;
+  AGG_COUNT       = 5;
+  AGG_COUNT_DISTINCT = 6;
+}
+
+// 时间粒度。
+enum Granularity {
+  GRANULARITY_UNSPECIFIED = 0;  // 原始值，不做时间截断
+  GRANULARITY_HOUR    = 1;
+  GRANULARITY_DAY     = 2;
+  GRANULARITY_WEEK    = 3;
+  GRANULARITY_MONTH   = 4;
+  GRANULARITY_QUARTER = 5;
+  GRANULARITY_YEAR    = 6;
+}
+
+enum SortDirection {
+  SORT_DIRECTION_UNSPECIFIED = 0;
+  SORT_DIRECTION_ASC  = 1;
+  SORT_DIRECTION_DESC = 2;
+}
+
+enum NullOrder {
+  NULL_ORDER_UNSPECIFIED = 0;
+  NULL_ORDER_FIRST = 1;
+  NULL_ORDER_LAST  = 2;
+}

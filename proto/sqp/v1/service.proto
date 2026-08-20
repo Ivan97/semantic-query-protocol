@@ -1,0 +1,166 @@
+syntax = "proto3";
+
+package sqp.v1;
+
+import "sqp/v1/common.proto";
+import "sqp/v1/model.proto";
+import "sqp/v1/query.proto";
+
+option java_package = "dev.sqp.proto.v1";
+option java_multiple_files = true;
+option java_outer_classname = "ServiceProto";
+
+// ---------------------------------------------------------------------------
+// 服务、结果与错误
+// ---------------------------------------------------------------------------
+
+enum QueryStatus {
+  QUERY_STATUS_UNSPECIFIED = 0;
+  QUERY_STATUS_RUNNING   = 1;
+  QUERY_STATUS_SUCCEEDED = 2;
+  QUERY_STATUS_FAILED    = 3;
+  QUERY_STATUS_CANCELED  = 4;
+}
+
+// 错误类别。映射到 gRPC status code 与 HTTP status，
+// 让哑客户端和中间代理也能正确处理。
+enum ErrorCategory {
+  ERROR_CATEGORY_UNSPECIFIED = 0;
+  ERROR_CATEGORY_INVALID_REQUEST   = 1;  // gRPC INVALID_ARGUMENT   / HTTP 400
+  ERROR_CATEGORY_PERMISSION_DENIED = 2;  // gRPC PERMISSION_DENIED  / HTTP 403
+  ERROR_CATEGORY_RESOURCE_EXHAUSTED = 3; // gRPC RESOURCE_EXHAUSTED / HTTP 429
+  ERROR_CATEGORY_TIMEOUT           = 4;  // gRPC DEADLINE_EXCEEDED  / HTTP 504
+  ERROR_CATEGORY_UNAVAILABLE       = 5;  // gRPC UNAVAILABLE        / HTTP 503
+  ERROR_CATEGORY_INTERNAL          = 6;  // gRPC INTERNAL           / HTTP 500
+}
+
+message Error {
+  string        code      = 1;  // 稳定枚举，只增不改
+  ErrorCategory category  = 2;
+  string        message   = 3;  // 面向人，可能变化
+  // 指向请求中出错位置的 JSON Pointer，例如 "/select/2/measure"。
+  // 前端可据此直接高亮那一个筛选条件 —— 成本极低，却把「报错」
+  // 从一段文字变成了可交互的东西。
+  string        target    = 4;
+  bool          retryable = 5;
+  string        trace_id  = 6;
+}
+
+// 不致命但必须让人知道的事：指标已废弃、结果被截断、回退到慢引擎、
+// 多事实表扇出可能重复计数、行级安全过滤已生效。
+message Warning {
+  string code    = 1;
+  string message = 2;
+  string target  = 3;
+}
+
+message ColumnSchema {
+  string    name         = 1;
+  FieldKind kind         = 2;
+  ValueType type         = 3;
+  string    unit         = 4;
+  string    display_name = 5;
+}
+
+// 列式编码：宽结果集下体积远小于「每个单元格自带列名」的行式结构。
+// 值统一以字符串承载，类型由 ColumnSchema 给出 —— 与 decimal 用
+// 字符串编码同理，避免在传输层引入 double 精度问题。
+message Column {
+  repeated string values = 1;
+  repeated bool   nulls  = 2;  // 与 values 等长；true 表示该位置为 NULL
+}
+
+message QueryResult {
+  repeated ColumnSchema schema  = 1;  // 与请求的 select 顺序一致
+  repeated Column       columns = 2;  // 与 schema 按下标对齐
+}
+
+enum TruncatedBy {
+  TRUNCATED_BY_UNSPECIFIED = 0;
+  TRUNCATED_BY_REQUEST_LIMIT = 1;
+  TRUNCATED_BY_POLICY_LIMIT  = 2;
+  TRUNCATED_BY_BYTE_BUDGET   = 3;
+}
+
+message QueryStats {
+  int64       row_count     = 1;  // 本次返回行数，不是总行数
+  bool        truncated     = 2;  // 任何截断都必须显式说出来
+  TruncatedBy truncated_by  = 3;
+  string      next_cursor   = 4;
+  int64       bytes_scanned = 5;
+  int64       elapsed_ms    = 6;
+}
+
+// 同步与异步共用的信封。
+// 两条路径响应结构完全一致，客户端只有一套解析逻辑，
+// 快查询只是永远走不到轮询分支而已。
+message QueryResponse {
+  string             query_id   = 1;
+  string             query_hash = 2;  // 规范形式的确定性指纹
+  QueryStatus        status     = 3;
+  QueryResult        result     = 4;  // status = SUCCEEDED 时存在
+  QueryStats         stats      = 5;
+  repeated Warning   warnings   = 6;
+  Error              error      = 7;  // status = FAILED 时存在
+}
+
+message SubmitRequest {
+  Query  query           = 1;
+  string idempotency_key = 2;  // 重试不会重复发起一次五分钟的扫描
+}
+
+message GetRequest    { string query_id = 1; }
+message CancelRequest { string query_id = 1; }
+
+message ValidateRequest { Query query = 1; }
+
+message ValidateResponse {
+  bool             valid      = 1;
+  repeated Error   violations = 2;  // 一次返回全部问题，而不是首个
+  repeated Warning warnings   = 3;
+}
+
+message ExplainResponse {
+  bool             valid                    = 1;
+  repeated Error   violations               = 2;
+  string           plan                     = 3;
+  int64            estimated_bytes_scanned  = 4;
+  int64            estimated_elapsed_ms     = 5;
+  string           query_hash               = 6;
+}
+
+message ListModelsRequest  {}
+message ListModelsResponse { repeated ModelSpec models = 1; }
+message GetModelRequest    { string name = 1; }
+
+message FieldValuesRequest {
+  string model = 1;
+  string field = 2;
+  string prefix = 3;
+  int32  limit  = 4;
+}
+message FieldValuesResponse { repeated string values = 1; }
+
+service QueryService {
+  // 提交查询。在 options.wait_ms 内查完则内联返回结果，否则返回 RUNNING。
+  rpc Submit(SubmitRequest) returns (QueryResponse);
+
+  rpc Get(GetRequest) returns (QueryResponse);
+
+  // 进度流。对应 HTTP 绑定的 SSE 端点。
+  rpc Watch(GetRequest) returns (stream QueryResponse);
+
+  // 取消。跑飞的查询必须能杀掉，这是运维底线。
+  rpc Cancel(CancelRequest) returns (QueryResponse);
+
+  // 只校验，不执行。
+  rpc Validate(ValidateRequest) returns (ValidateResponse);
+
+  // 返回计划与成本预估，不执行。让前端能在按钮上标「预计扫描 4.2 TB」，
+  // 把成本决策还给发起查询的人。
+  rpc Explain(ValidateRequest) returns (ExplainResponse);
+
+  rpc ListModels(ListModelsRequest) returns (ListModelsResponse);
+  rpc GetModel(GetModelRequest) returns (ModelSpec);
+  rpc FieldValues(FieldValuesRequest) returns (FieldValuesResponse);
+}

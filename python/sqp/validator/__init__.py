@@ -1,0 +1,38 @@
+"""Semantic Query Protocol —— Python 校验器。
+
+用法::
+
+    from sqp.validator import ModelRegistry, QueryValidator, load_model
+
+    registry = ModelRegistry().register(load_model("model.hotel_trade.json"))
+    result = QueryValidator(registry).validate_json(request_body)
+    if not result.valid:
+        for v in result.violations:
+            print(v.code, v.target, v.message)
+"""
+
+from .ast import (
+    Agg, And, Between, BoundValue, Cluster, Comparison, DimensionProjection,
+    Extension, FieldKind, InList, Literal, MeasureProjection, Not, NullCheck,
+    Or, OrderBy, Page, Query, QueryOptions, RequestContext, Scope, TextMatch,
+    Unbounded, ValueType,
+)
+from .core import QueryValidator, ValidationResult, compatible
+from .errors import ErrorCategory, ErrorCode, Violation, Violations
+from .reader import QueryReader
+from .spec import (
+    FieldSpec, Limits, ModelRegistry, ModelSpec, OperatorSpec, load_model,
+    model_from_dict,
+)
+
+__all__ = [
+    "QueryValidator", "ValidationResult", "QueryReader", "compatible",
+    "ErrorCode", "ErrorCategory", "Violation", "Violations",
+    "ModelRegistry", "ModelSpec", "FieldSpec", "OperatorSpec", "Limits",
+    "load_model", "model_from_dict",
+    "Query", "Page", "OrderBy", "RequestContext", "QueryOptions",
+    "DimensionProjection", "MeasureProjection",
+    "And", "Or", "Not", "Comparison", "InList", "Between", "NullCheck",
+    "TextMatch", "Extension", "Literal", "BoundValue", "Unbounded",
+    "ValueType", "FieldKind", "Agg", "Cluster", "Scope",
+]

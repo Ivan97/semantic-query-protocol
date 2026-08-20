@@ -1,0 +1,126 @@
+syntax = "proto3";
+
+package sqp.v1;
+
+import "sqp/v1/common.proto";
+import "sqp/v1/predicate.proto";
+
+option java_package = "dev.sqp.proto.v1";
+option java_multiple_files = true;
+option java_outer_classname = "QueryProto";
+
+// ---------------------------------------------------------------------------
+// 查询
+//
+// 三段职责严格分离：
+//   语义 (model/select/where/order_by/page) —— 决定结果是什么
+//   身份 (context)                          —— 决定能看到什么、算在谁头上
+//   执行 (options)                          —— 决定怎么算、等多久，永不改变结果
+// ---------------------------------------------------------------------------
+
+message Query {
+  string             model    = 1;
+  repeated Projection select  = 2;  // 顺序即列序，不得为空
+  Predicate          where    = 3;
+  repeated OrderBy   order_by = 4;
+  Page               page     = 5;
+  RequestContext     context  = 6;  // 必填
+  QueryOptions       options  = 7;
+}
+
+// 投影作用域。
+enum Scope {
+  SCOPE_UNSPECIFIED = 0;  // 等同 SCOPE_PAGE
+  SCOPE_PAGE = 1;         // 随分页窗口
+  SCOPE_ALL  = 2;         // 全量汇总，不受分页影响（列表底部的「合计」行）
+}
+
+// 一个投影 = 一个输出列。
+//
+// 不拆 dimensions / measures 两个数组 —— 它们本质是同一件事。
+// 拆开就必然要再拿一个 Map 去挂每列的配置，然后靠字符串 key 弱关联。
+message Projection {
+  oneof kind {
+    DimensionProjection dimension = 1;
+    MeasureProjection   measure   = 2;
+  }
+  // 输出列别名；留空时取 field / measure 名。
+  //
+  // JSON 规范形式中这个字段叫 "as"（贴近 SQL，读起来自然），proto 里叫 alias。
+  // 原因很实际：`as` 是 Python / Kotlin / Rust / Swift 的保留字，若沿用它，
+  // 每一个语言绑定都要靠 getattr 之类的手段绕开，这个代价要付一辈子。
+  // 与 §01 同理 —— 两种绑定各用各自最自然的形式，映射到同一个语义概念。
+  string alias = 3;
+}
+
+message DimensionProjection {
+  string      field       = 1;
+  Granularity granularity = 2;
+  Fill        fill        = 3;  // 时间序列缺口补齐
+}
+
+enum FillMode {
+  FILL_MODE_UNSPECIFIED = 0;  // 不补齐
+  FILL_MODE_ZERO     = 1;
+  FILL_MODE_NULL     = 2;
+  FILL_MODE_PREVIOUS = 3;
+}
+
+message Fill {
+  FillMode mode  = 1;
+  string   range = 2;  // "queryBounds" | "dataBounds"
+}
+
+message MeasureProjection {
+  string    measure = 1;
+  Agg       agg     = 2;  // 留空则用模型声明的 default_agg
+  Predicate where   = 3;  // filtered measure，对应 SUM(CASE WHEN ... END)
+  Compare   compare = 4;  // 同环比修饰符
+  Scope     scope   = 5;
+}
+
+enum CompareOutput {
+  COMPARE_OUTPUT_UNSPECIFIED = 0;
+  COMPARE_OUTPUT_VALUE = 1;  // 对比期本身的值
+  COMPARE_OUTPUT_DELTA = 2;  // 差值
+  COMPARE_OUTPUT_RATIO = 3;  // 比值
+}
+
+message Compare {
+  string        offset = 1;  // ISO-8601 duration，例如 "P1Y"
+  bool          forward = 2; // false = 向前回溯（默认），true = 向后
+  CompareOutput output = 3;
+}
+
+// 排序项。ref 引用 select 中的别名，而不是重写字段名 ——
+// 想按未投影的列排序，就先把它投影出来。
+message OrderBy {
+  string        ref   = 1;
+  SortDirection dir   = 2;
+  NullOrder     nulls = 3;  // 缺了它，下游就得手写 (-col) DESC 之类的 hack
+}
+
+// 分页。游标而非 offset —— 深分页 offset 在列存上是性能悬崖。
+// limit 为 0 表示未指定：不限制，仅受模型与租户策略的上限约束。
+// 绝不设「默认 10000」这类静默截断。
+message Page {
+  int64  limit  = 1;
+  string cursor = 2;  // 对客户端不透明，由引擎定义
+}
+
+// 身份段。必填。
+// 行级权限按 actor 下推，成本按 tenant + purpose 归集，审计天然完整 ——
+// 这三件事问的都是「谁，为了什么，在查」，本就该由同一个字段承担。
+message RequestContext {
+  string tenant  = 1;
+  string actor   = 2;
+  string purpose = 3;
+}
+
+// 执行段。只能收窄，不能放宽：
+//   有效值 = min(request.options.X, model.limits.X, tenant.policy.X)
+message QueryOptions {
+  int64 wait_ms           = 1;  // 愿意同步等待多久
+  int64 timeout_ms        = 2;
+  int64 max_bytes_scanned = 3;
+}

@@ -1,0 +1,50 @@
+package dev.sqp.validate;
+
+/**
+ * 稳定错误码。只增不改 —— 一旦发布，调用方就可能在上面写了分支逻辑。
+ *
+ * <p>刻意用字符串常量而非 Java enum：错误码是跨语言的协议契约，
+ * 各实现必须给出完全一致的取值，用字符串能让「新增码不需要各端同步升级」
+ * 这件事成立（未知码按 category 降级处理即可）。
+ */
+public final class ErrorCode {
+    private ErrorCode() {}
+
+    // —— 请求级 ——
+    public static final String MODEL_NOT_FOUND         = "MODEL_NOT_FOUND";
+    public static final String CONTEXT_REQUIRED        = "CONTEXT_REQUIRED";
+    public static final String SELECT_EMPTY            = "SELECT_EMPTY";
+    public static final String DUPLICATE_ALIAS         = "DUPLICATE_ALIAS";
+    public static final String ORDER_BY_REF_UNKNOWN    = "ORDER_BY_REF_UNKNOWN";
+    public static final String LIMIT_EXCEEDS_MAX       = "LIMIT_EXCEEDS_MAX";
+    public static final String OFFSET_EXCEEDS_MAX      = "OFFSET_EXCEEDS_MAX";
+    public static final String OPTIONS_EXCEED_CEILING  = "OPTIONS_EXCEED_CEILING";
+    public static final String UNKNOWN_FIELD           = "UNKNOWN_FIELD";
+
+    // —— 投影 ——
+    public static final String FIELD_NOT_FOUND               = "FIELD_NOT_FOUND";
+    public static final String FIELD_NOT_SELECTABLE          = "FIELD_NOT_SELECTABLE";
+    public static final String KIND_MISMATCH                 = "KIND_MISMATCH";
+    public static final String AGG_NOT_ALLOWED               = "AGG_NOT_ALLOWED";
+    public static final String GRANULARITY_ON_NON_TEMPORAL   = "GRANULARITY_ON_NON_TEMPORAL";
+    public static final String PROJECTION_KIND_MISSING       = "PROJECTION_KIND_MISSING";
+
+    // —— 谓词 ——
+    public static final String PREDICATE_TYPE_MISSING   = "PREDICATE_TYPE_MISSING";
+    public static final String PREDICATE_TYPE_UNKNOWN   = "PREDICATE_TYPE_UNKNOWN";
+    public static final String FIELD_NOT_FILTERABLE     = "FIELD_NOT_FILTERABLE";
+    public static final String OP_NOT_ALLOWED_ON_FIELD  = "OP_NOT_ALLOWED_ON_FIELD";
+    public static final String VALUE_TYPE_MISMATCH      = "VALUE_TYPE_MISMATCH";
+    public static final String IN_LIST_EMPTY            = "IN_LIST_EMPTY";
+    public static final String BETWEEN_BOUND_MISSING    = "BETWEEN_BOUND_MISSING";
+    public static final String BETWEEN_BOTH_UNBOUNDED   = "BETWEEN_BOTH_UNBOUNDED";
+    public static final String NOT_MISSING_OPERAND      = "NOT_MISSING_OPERAND";
+    public static final String LIKE_ESCAPE_REQUIRED     = "LIKE_ESCAPE_REQUIRED";
+    public static final String RELATIVE_TZ_REQUIRED     = "RELATIVE_TZ_REQUIRED";
+    public static final String LITERAL_MALFORMED        = "LITERAL_MALFORMED";
+
+    // —— 扩展运算符 ——
+    public static final String EXTENSION_OP_UNDECLARED   = "EXTENSION_OP_UNDECLARED";
+    public static final String EXTENSION_ARITY_MISMATCH  = "EXTENSION_ARITY_MISMATCH";
+    public static final String RESERVED_OP_NAME          = "RESERVED_OP_NAME";
+}
