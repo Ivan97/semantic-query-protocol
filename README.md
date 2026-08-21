@@ -1,42 +1,33 @@
 # Semantic Query Protocol
 
-一套多维分析（OLAP）查询协议的参考实现。
+一套多维分析（OLAP）查询协议的参考实现：**协议定义 + 双语言校验器 + gRPC 服务端 +
+跨语言一致性套件**。
 
-协议设计文档：<https://claude.ai/code/artifact/609df138-c841-4c02-93eb-f7c4ad5dc1bb>
+核心主张一句话：
 
-核心主张一句话：**分析查询协议里，所有默认值都应当倾向「拒绝」和「报错」。**
-便利可以通过显式声明获得，正确性一旦默认丢失就找不回来 —— 因为宽松默认在
-检索接口上的失败是静默的：过滤条件没生效，返回的不是错误，而是一份看起来
-完全正常、只是多了些不该有的行的结果。没有人会去报障。
+> **分析查询协议里，所有默认值都应当倾向「拒绝」和「报错」。**
+
+便利可以通过显式声明获得，正确性一旦默认丢失就找不回来 —— 因为宽松默认在检索
+接口上的失败是**静默的**：过滤条件没生效，返回的不是错误，而是一份看起来完全
+正常、只是多了些不该有的行的结果。没有人会去报障。
 
 ---
 
-## 目录结构
+## 文档
 
-```
-proto/sqp/v1/       规范数据模型与 gRPC 服务定义
-  common.proto        字面量、枚举
-  predicate.proto     谓词树（封闭判别式联合）
-  query.proto         查询、投影、排序、分页
-  model.proto         语义模型元数据、字段能力、资源上限
-  service.proto       QueryService、结果、错误
+| 文档 | 内容 |
+|---|---|
+| [设计架构](docs/architecture.md) | 分层、两趟校验、JSON Pointer 推导、跨语言一致性机制、包职责 |
+| [数据模型](docs/data-model.md) | Query / Predicate / Literal / Projection / ModelSpec 逐个说明为什么长这样 |
+| [接口定义](docs/api.md) | gRPC 九方法、Java 接口、统一信封、错误模型、**30 个错误码全表** |
+| [取舍记录](docs/tradeoffs.md) | 每个设计决定的候选方案、选择、代价；含实现期才发现的两个问题 |
+| [适用场景](docs/use-cases.md) | 适合/不适合什么、与其他方案的选型对照、部署形态、引入路径 |
+| [具体示例](docs/examples.md) | 可运行的端到端示例，含 SQL 等价形式；**所有输出均为实跑结果** |
 
-java/               Java 21 —— DTO、服务接口、校验器
-  dev/sqp/model/      sealed interface + record 的领域模型
-  dev/sqp/meta/       语义模型元数据
-  dev/sqp/api/        服务接口与结果类型
-  dev/sqp/json/       规范形式 JSON 读取（严格模式 + JSON Pointer 追踪）
-  dev/sqp/validate/   校验器
+协议设计文档（含双绑定、紧凑形式等尚未实现的部分）：
+<https://claude.ai/code/artifact/609df138-c841-4c02-93eb-f7c4ad5dc1bb>
 
-python/             Python 3.12 —— 校验器、protobuf 适配器、gRPC 服务端
-  sqp/validator/      与 Java 结构同构的校验器
-  sqp/server.py       gRPC 参考服务端
-  sqp/v1/             protoc 生成（由 scripts/gen-proto.sh 重建）
-
-conformance/        跨语言一致性套件
-  model.hotel_trade.json   模型 fixture
-  cases.json               36 条用例 / 27 种错误码
-```
+---
 
 ## 快速开始
 
@@ -48,47 +39,114 @@ scripts/test.sh      # 跑 Java 与 Python 两套测试
 单独运行：
 
 ```bash
-cd java   && mvn test
-cd python && ./.venv/bin/python -m pytest -q
-cd python && ./.venv/bin/python -m sqp.server      # 起 gRPC 服务，默认 :50051
+cd java   && mvn test                                  # 41 项
+cd python && ./.venv/bin/python -m pytest -q           # 52 项
+cd python && ./.venv/bin/python -m sqp.server          # gRPC 服务，默认 :50051
 ```
+
+三十秒感受一下协议在挡什么：
+
+```python
+from sqp.validator import ModelRegistry, QueryValidator, load_model
+
+v = QueryValidator(ModelRegistry().register(load_model("conformance/model.hotel_trade.json")))
+r = v.validate_json({
+    "model": "hotel_trade",
+    "select": [{"kind": "dimension", "field": "city", "as": "c"}],
+    "where": {"type": "like", "field": "mobile", "pattern": "138%", "escape": "\\"},
+    "context": {"tenant": "t", "actor": "a", "purpose": "p"},
+})
+for x in r.violations:
+    print(x.code, "@", x.target, "—", x.message)
+```
+
+```
+OP_NOT_ALLOWED_ON_FIELD @ /where/type — Operator "like" is not allowed on field "mobile". Allowed: ['eq', 'in'].
+```
+
+手机号字段只允许精确匹配 —— 这不是硬编码的规则，是模型声明的字段能力。
+同一份声明也驱动 BI 前端的筛选器渲染，用户根本看不到「包含」这个选项。
+
+---
+
+## 目录结构
+
+```
+proto/sqp/v1/       规范数据模型与 gRPC 服务定义（62 个消息与枚举）
+  common.proto        字面量、枚举
+  predicate.proto     谓词树（封闭判别式联合）
+  query.proto         查询、投影、排序、分页
+  model.proto         语义模型元数据、字段能力、资源上限
+  service.proto       QueryService 九方法、结果、错误
+
+java/               Java 21 —— DTO、服务接口、校验器
+  dev/sqp/model/      sealed interface + record 的语义模型（23）
+  dev/sqp/meta/       模型元数据（5）
+  dev/sqp/api/        服务接口与结果类型（15）
+  dev/sqp/json/       规范形式读取：严格模式 + JSON Pointer 追踪（3）
+  dev/sqp/validate/   校验器（6）
+
+python/             Python 3.12 —— 校验器、protobuf 适配器、gRPC 服务端
+  sqp/validator/      与 Java 结构同构的校验器
+  sqp/server.py       gRPC 参考服务端
+  sqp/v1/             protoc 生成（由 scripts/gen-proto.sh 重建）
+
+conformance/        跨语言一致性套件
+  model.hotel_trade.json   13 个字段 / 1 个扩展运算符 / 4 项资源上限
+  cases.json               39 条用例 / 29 种错误码
+
+docs/               见上表
+```
+
+---
 
 ## 一致性套件是这个仓库的核心
 
-`conformance/cases.json` 同时驱动 Java 与 Python 两个校验器，两者必须对
-每条用例给出**完全相同的 `(code, target)` 集合**。
+`conformance/cases.json` 同时驱动 Java 与 Python 两个校验器，两者必须对每条用例
+给出**完全相同的 `(code, target)` 集合**。
 
-这才是「schema 即契约」的实际含义：契约不是文档里的一段描述，而是一组
-任何实现都必须通过的可执行断言。新增一条规则，就先加一条用例 ——
-两个实现各自跑红，然后各自修绿。
+这才是「schema 即契约」的实际含义：契约不是文档里的一段描述，而是一组任何实现
+都必须通过的可执行断言。
+
+验证时不满足于「两边各自跑绿」—— 把两个实现的逐条输出 dump 出来直接 `diff`，
+确认逐字节一致。新增一条规则的流程是：**先加用例（两边跑红），再各自修绿。**
+详见 [示例 · 新增一条校验规则](docs/examples.md#10-新增一条校验规则)。
+
+---
 
 ## 设计要点在代码里的落点
 
 | 协议主张 | 代码位置 |
 |---|---|
-| 非法状态不可表示 | `Predicate.java` / `Bound.java` —— sealed interface + record；`Between` 的构造器拒绝 null 边界 |
-| 类型化字面量 | `Literal.java` / `ast.py` —— decimal 以字符串承载，`Null` 是一个实实在在的 case |
-| 字段能力默认拒绝 | `FieldSpec.allowsOp()` —— `allowedOps` 为空即全部拒绝 |
-| 无中和性运算符 | `QueryValidator.RESERVED_OP_SUFFIXES` —— 扩展命名空间也不得注册 |
+| 非法状态不可表示 | `model/Predicate.java`、`model/Bound.java` —— sealed interface + record；`Between` 构造器拒绝 null 边界 |
+| 类型化字面量 | `model/Literal.java`、`validator/ast.py` —— decimal 以字符串承载，`Null` 是实实在在的 case |
+| 字段能力默认拒绝 | `meta/FieldSpec.allowsOp()` —— `allowedOps` 为空即全部拒绝 |
+| 协议中无恒真运算符 | `QueryValidator.RESERVED_OP_SUFFIXES` —— 扩展命名空间也禁止注册 |
 | 核心闭集 + 声明式扩展 | `x:` 命名空间 + `ModelSpec.operators` 声明元数与值类型 |
-| 键缺失 ≠ 显式无界 | `QueryReader` 的 `n.has("lower")`；proto 侧的 `HasField` |
+| 键缺失 ≠ 显式无界 | `QueryReader` 的 `has("lower")`；proto 侧的 `HasField` |
 | 严格模式 | `QueryReader.strict()` —— 未知字段一律报错 |
+| 一次报全部问题 | `Violations` 收集器，而非首个即抛 |
 | JSON Pointer 定位 | 由遍历路径推导，DTO 不携带源位置 |
 | 两种绑定，一个语义 | `proto_adapter.py` —— pb 与 JSON 转成同一棵 AST，共用一个校验器 |
-| 行级安全声明式 | `ValidatingQueryService` / `server.py` —— 始终 AND，不可跳过 |
+| 行级安全声明式 | `ValidatingQueryService`、`server.py` —— 始终 AND，不可跳过 |
 | 资源上限只能收窄 | `min(request, model.limits)` |
+| 每端点一方法，零重载 | `api/QueryService.java` 六方法；元数据发现拆为 `ModelCatalog` |
+
+---
 
 ## 两处刻意的绑定差异
 
 同一个语义模型，两种绑定各用各自最自然的形式 —— 这是有意的，不是不一致：
 
-1. **字面量类型标签**。JSON 用显式的 `{"t":..,"v":..}`，因为 JSON 没有原生
-   判别式联合；protobuf 用 `oneof` 的 case 作判别式，**不再重复一个 type 字段** ——
+1. **字面量类型标签**。JSON 用显式的 `{"t":..,"v":..}`，因为 JSON 没有原生判别式
+   联合；protobuf 用 `oneof` 的 case 作判别式，**不再重复一个 type 字段** ——
    重复会制造「标签与实际值不一致」的非法状态。
 
 2. **列别名字段名**。JSON 叫 `as`（贴近 SQL，读起来自然），proto 叫 `alias`。
-   原因很实际：`as` 是 Python / Kotlin / Rust / Swift 的保留字，若沿用它，
-   每个语言绑定都要靠 `getattr` 之类的手段绕开，这个代价要付一辈子。
+   `as` 是 Python / Kotlin / Rust / Swift 的保留字，沿用它，每个语言绑定都要靠
+   `getattr` 之类的手段绕开 —— 这个代价要付一辈子。
+
+---
 
 ## gRPC 的一处取舍
 
@@ -96,14 +154,43 @@ gRPC 在 status 非 OK 时会丢弃响应体，而错误信封（含 JSON Pointe
 恰恰在响应体里 —— HTTP 允许 4xx 带 body，gRPC 不允许。
 
 取法：**信封承载业务结果，gRPC status 只留给传输层故障**；同时把
-`sqp-error-code` / `sqp-error-category` 写进 trailing metadata，
-让网关和监控无需解析 body 也能按类别路由与告警。
+`sqp-error-code` / `sqp-error-category` 等写进 trailing metadata，让网关和监控
+无需解析 body 也能按类别路由与告警。
+
+---
+
+## 测试
+
+```
+Java   41 项   （39 条一致性用例 + 2 项专项）
+Python 52 项   （39 条一致性用例 + 3 项专项 + 10 项 gRPC 端到端）
+```
+
+两个实现在全部 39 条用例上输出逐字节一致。
+
+---
 
 ## 未实现的部分
 
-参考实现聚焦于**协议与校验**，不含真实执行引擎：
+参考实现聚焦于**协议与校验**，不含真实执行引擎。诚实标注，避免误以为已就绪：
 
-- `EchoExecutor` 按 select 形状造结构正确的列式结果，不连数据库
-- `Get` / `Watch` 走内存存储，没有真正的异步任务生命周期
-- `Explain` 返回固定的成本预估
-- 紧凑绑定（query string）的解析器尚未实现，仅在设计文档中定义
+| 项 | 状态 |
+|---|---|
+| 紧凑绑定（query string）解析器 | 仅设计，未实现 |
+| 真实执行引擎 | `EchoExecutor` 按 select 形状造结构正确的假数据 |
+| 异步任务生命周期 | `Get` / `Watch` 走内存字典，无真正调度 |
+| `Explain` 成本预估 | 返回固定值 |
+| Arrow 结果编码 | 协议已定义，未实现 |
+| `maxOffset` 执行 | 校验器不产生该错误，留给引擎（[原因](docs/api.md#关于-offset_exceeds_max)） |
+| 时间粒度与缺口补齐 | 数据模型已定义，校验器只做 `temporal` 检查 |
+
+---
+
+## 如果只想抄一样东西
+
+抄 `FieldSpec` + **默认拒绝**那一层。
+
+它是整套设计里安全收益最大、改造成本最低的一环，而且不需要换协议 ——
+在既有接口上就能加。同一份声明还能驱动前端 UI，让安全边界与用户界面天然一致。
+
+详见 [适用场景 · 引入路径](docs/use-cases.md#引入路径)。

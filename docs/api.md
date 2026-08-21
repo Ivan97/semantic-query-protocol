@@ -1,0 +1,324 @@
+# 接口定义
+
+> 相关：[数据模型](data-model.md) · [设计架构](architecture.md) · [示例](examples.md)
+
+## gRPC 服务
+
+定义在 `proto/sqp/v1/service.proto`。九个方法，每个只有一种形状。
+
+```protobuf
+service QueryService {
+  rpc Submit      (SubmitRequest)      returns (QueryResponse);
+  rpc Get         (GetRequest)         returns (QueryResponse);
+  rpc Watch       (GetRequest)         returns (stream QueryResponse);
+  rpc Cancel      (CancelRequest)      returns (QueryResponse);
+  rpc Validate    (ValidateRequest)    returns (ValidateResponse);
+  rpc Explain     (ValidateRequest)    returns (ExplainResponse);
+  rpc ListModels  (ListModelsRequest)  returns (ListModelsResponse);
+  rpc GetModel    (GetModelRequest)    returns (ModelSpec);
+  rpc FieldValues (FieldValuesRequest) returns (FieldValuesResponse);
+}
+```
+
+| 方法 | 用途 | 关键性质 |
+|---|---|---|
+| `Submit` | 提交查询 | 同步/异步共用同一个信封 |
+| `Get` | 取状态与结果 | 与 Submit 返回同一类型 |
+| `Watch` | 进度流 | 与 Submit 返回同一类型 |
+| `Cancel` | 取消执行中的查询 | 运维底线，不是可选项 |
+| `Validate` | 只校验不执行 | **一次返回全部问题**，不是首个 |
+| `Explain` | 计划与成本预估 | 让前端在按钮上标「预计扫描 4.2 TB」 |
+| `ListModels` / `GetModel` | 模型发现 | 返回值不含行级安全谓词 |
+| `FieldValues` | 字段值检索 | 供筛选器做候选联想 |
+
+### Validate 与 Explain 不是可选品
+
+BI 前端需要在用户点「运行」**之前**就能说出这个查询会扫多少数据。
+没有这两个方法，前端要么盲目提交，要么自己重新实现一遍成本估算——
+后者必然算错，因为它看不到引擎的统计信息。
+
+## 统一信封
+
+`Submit`、`Get`、`Watch`、`Cancel` 全部返回 `QueryResponse`：
+
+```protobuf
+message QueryResponse {
+  string           query_id   = 1;
+  string           query_hash = 2;   // 规范形式的确定性指纹
+  QueryStatus      status     = 3;   // RUNNING | SUCCEEDED | FAILED | CANCELED
+  QueryResult      result     = 4;   // status = SUCCEEDED 时存在
+  QueryStats       stats      = 5;
+  repeated Warning warnings   = 6;
+  Error            error      = 7;   // status = FAILED 时存在
+}
+```
+
+调用方用 `options.wait_ms` 声明愿意同步等多久：
+
+- 在此期间查完 → `SUCCEEDED`，`result` 内联，一次往返结束
+- 没查完 → `RUNNING`，转 `Get` 轮询或 `Watch` 订阅
+
+**两条路径的响应结构完全一致**，客户端只有一套解析逻辑，快查询只是永远走不到
+轮询分支而已。
+
+对比反面做法：设一个布尔开关切换引擎，然后返回值的含义整个变掉——原本装数据的
+字段变成空的，转而去看另外两个字段。同一个方法签名下藏着两种语义，
+调用方无从防御。
+
+### query_hash
+
+规范形式经确定性序列化后的哈希，**只覆盖语义段**（`context` 与 `options`
+不参与，因为它们不改变结果）。三个用途：
+
+- 结果缓存键
+- 并发重复查询合并（同一 hash 的并发请求复用同一次执行）
+- 审计时快速判定「这两次查询是不是同一个」
+
+有测试验证：改 `purpose` 和 `wait_ms` 后 hash 不变。
+
+## Java 接口
+
+### QueryService —— 六方法零重载
+
+`java/src/main/java/dev/sqp/api/QueryService.java`
+
+```java
+public interface QueryService {
+    QueryResponse submit(SubmitRequest request);
+    QueryResponse get(String queryId);
+    void          watch(String queryId, Consumer<QueryResponse> onUpdate);
+    QueryResponse cancel(String queryId);
+    ValidationResult validate(Query query);
+    ExplainResult    explain(Query query);
+}
+```
+
+零重载是刻意的。反面教材有两类，都出现在真实的生产接口里：
+
+- **语义不明的重载** —— 两个方法签名完全相同、Javadoc 全空，调用方只能自己
+  造一个 `int methodType` 参数去分发
+- **组合爆炸的重载** —— 每多一个正交维度（是否 debug、是否分组、指定哪个库）
+  就重载一轮，单个接口膨胀到 9 个乃至 20 个方法
+
+本接口把那些正交维度全部收进 `Query` 的字段里。**加能力靠加字段，签名保持
+稳定**——这正是参数对象化的全部意义。
+
+### ModelCatalog —— 单独的接口
+
+```java
+public interface ModelCatalog {
+    List<ModelSpec>   listModels();
+    Optional<ModelSpec> getModel(String name);
+    List<String>      fieldValues(String model, String field, String prefix, int limit);
+}
+```
+
+与 `QueryService` 分开，因为它们是不同的关注点：一个是执行，一个是发现。
+合并成一个大接口，是「单接口 20 个方法」的起点。
+
+### QueryExecutor —— 协议与引擎的唯一接缝
+
+```java
+public interface QueryExecutor {
+    QueryResponse execute(Query query, ModelSpec model, String queryId);
+}
+```
+
+实现者拿到的 `Query` 已经是**校验通过且已注入行级安全谓词**的，不需要再做
+任何安全检查。
+
+### ValidatingQueryService —— 把顺序钉死
+
+参考实现，把四步串成一条不可绕过的直线：
+
+```
+校验  →  行级安全注入  →  成本闸门  →  执行
+```
+
+配套的 `RowFilterProvider` 按 actor 解析出该主体可见的行范围：
+
+```java
+public interface RowFilterProvider {
+    Predicate forActor(ModelSpec model, String actor);
+}
+```
+
+## 错误模型
+
+```protobuf
+message Error {
+  string        code      = 1;   // 稳定枚举，只增不改
+  ErrorCategory category  = 2;
+  string        message   = 3;   // 面向人，可能变化
+  string        target    = 4;   // JSON Pointer，例如 "/select/2/measure"
+  bool          retryable = 5;
+  string        trace_id  = 6;
+}
+```
+
+四个字段各司其职，缺一个调用方就得靠猜：
+
+| 字段 | 回答的问题 |
+|---|---|
+| `category` | 路由：参数错？无权限？超限？还是集群故障 |
+| `code` | 分支：稳定枚举，可以写 `if` |
+| `target` | 定位：前端可直接高亮出错的那个筛选条件 |
+| `retryable` | 决策：该不该重试 |
+
+只有一个 `isSuccess()` 布尔的接口，会让所有调用方退化成同一种写法：出错就
+返回 null，把「参数写错了」和「集群挂了」压成一种情况——前者重试一万次也没用，
+后者重试一次就好。
+
+### target 值得单独说
+
+用 JSON Pointer 精确指向出错的请求节点，实现成本极低，却几乎没人做。它把
+「报错」从一段文字变成了可交互的东西——前端拿到 `/select/2/measure` 就能把
+第三个指标选择器标红，而不是弹一个用户看不懂的字符串。
+
+有专门用例验证深层嵌套下的指针准确性：
+
+```
+/where/operands/1/operands/1/type
+```
+
+### 类别映射
+
+| category | HTTP | gRPC | 默认 retryable |
+|---|---|---|---|
+| `INVALID_REQUEST` | 400 | `INVALID_ARGUMENT` | 否 |
+| `PERMISSION_DENIED` | 403 | `PERMISSION_DENIED` | 否 |
+| `RESOURCE_EXHAUSTED` | 429 | `RESOURCE_EXHAUSTED` | 是 |
+| `TIMEOUT` | 504 | `DEADLINE_EXCEEDED` | 是 |
+| `UNAVAILABLE` | 503 | `UNAVAILABLE` | 是 |
+| `INTERNAL` | 500 | `INTERNAL` | 否 |
+
+### gRPC 的一处取舍
+
+**gRPC 在 status 非 OK 时会丢弃响应体**，而错误信封（含 JSON Pointer 的
+`target`）恰恰在响应体里。HTTP 允许 4xx 带 body，gRPC 不允许。
+
+取法：**信封承载业务结果，gRPC status 只留给传输层故障**。同时把关键信息
+写进 trailing metadata，让网关和监控无需解析 body 也能按类别路由与告警：
+
+```
+sqp-error-code       OP_NOT_ALLOWED_ON_FIELD
+sqp-error-category   INVALID_REQUEST
+sqp-error-target     /where/type
+sqp-error-retryable  0
+sqp-grpc-equivalent  INVALID_ARGUMENT
+```
+
+客户端读 `response.error`；基础设施读 metadata。两边都不用猜。
+
+## warnings
+
+与 error 并存，承载「能用但需要知道」的一类状态：
+
+| code | 场景 |
+|---|---|
+| `ROW_FILTER_APPLIED` | 行级安全过滤已生效 |
+| `RESULT_TRUNCATED` | 结果被截断 |
+| `MEASURE_DEPRECATED` | 指标已废弃 |
+| `ENGINE_FALLBACK` | 回退到了慢引擎 |
+| `FANOUT_RISK` | 多事实表关联可能导致重复计数 |
+
+这个通道的价值在于，它让「能用但有问题」这一大类状态有地方可说——
+否则它们要么被静默吞掉，要么被迫升级成错误。
+
+## 错误码表
+
+30 个稳定错误码，29 个由校验器产生并被一致性套件覆盖。
+
+### 请求级
+
+| code | target 示例 | 触发条件 |
+|---|---|---|
+| `MODEL_NOT_FOUND` | `/model` | 模型名未注册 |
+| `CONTEXT_REQUIRED` | `/context/actor` | tenant / actor / purpose 任一缺失 |
+| `SELECT_EMPTY` | `/select` | select 为空或缺失 |
+| `DUPLICATE_ALIAS` | `/select/1/as` | 输出列别名重复 |
+| `ORDER_BY_REF_UNKNOWN` | `/orderBy/0/ref` | ref 不匹配任何 select 别名 |
+| `LIMIT_EXCEEDS_MAX` | `/page/limit` | 超过 `model.limits.maxSize` |
+| `OPTIONS_EXCEED_CEILING` | `/options/timeoutMs` | options 试图放宽而非收窄上限 |
+| `UNKNOWN_FIELD` | `/limitt` | 严格模式：出现未知键 |
+| `OFFSET_EXCEEDS_MAX` | — | **保留给执行引擎**，校验器不产生（见下） |
+
+### 投影
+
+| code | target 示例 | 触发条件 |
+|---|---|---|
+| `FIELD_NOT_FOUND` | `/select/0/field` | 字段不在模型中 |
+| `FIELD_NOT_SELECTABLE` | `/select/0/field` | `selectable = false` |
+| `KIND_MISMATCH` | `/select/0/field` | 用维度投影引用了指标，或反之 |
+| `AGG_NOT_ALLOWED` | `/select/0/agg` | 聚合不在 `allowedAggs` 白名单 |
+| `GRANULARITY_ON_NON_TEMPORAL` | `/select/0/granularity` | 对非时间字段指定粒度 |
+| `PROJECTION_KIND_MISSING` | `/select/0/kind` | kind 既非 dimension 也非 measure |
+
+### 谓词
+
+| code | target 示例 | 触发条件 |
+|---|---|---|
+| `PREDICATE_TYPE_MISSING` | `/where/type` | 谓词节点没有 type |
+| `PREDICATE_TYPE_UNKNOWN` | `/where/type` | type 不在核心集且不以 `x:` 开头 |
+| `FIELD_NOT_FILTERABLE` | `/where/field` | `filterable = false` |
+| `OP_NOT_ALLOWED_ON_FIELD` | `/where/type` | **默认拒绝**：运算符不在 `allowedOps` |
+| `VALUE_TYPE_MISMATCH` | `/where/value` | 字面量类型与字段类型不相容 |
+| `IN_LIST_EMPTY` | `/where/values` | in / notIn 没有任何值 |
+| `BETWEEN_BOUND_MISSING` | `/where/upper` | 边界键缺失（用 null 声明无界） |
+| `BETWEEN_BOTH_UNBOUNDED` | `/where` | 两侧都无界，那不是一个条件 |
+| `NOT_MISSING_OPERAND` | `/where/operand` | not 没有操作数 |
+| `LIKE_ESCAPE_REQUIRED` | `/where/escape` | like 未显式提供转义字符 |
+| `RELATIVE_TZ_REQUIRED` | `/where/value/tz` | 相对时间字面量缺时区 |
+| `LITERAL_MALFORMED` | `/where/value/t` | 字面量缺类型标签或缺值 |
+
+### 扩展运算符
+
+| code | target 示例 | 触发条件 |
+|---|---|---|
+| `EXTENSION_OP_UNDECLARED` | `/where/type` | `x:` 运算符未在模型中声明 |
+| `EXTENSION_ARITY_MISMATCH` | `/where/args` | 参数个数与声明的 arity 不符 |
+| `RESERVED_OP_NAME` | `/where/type` | 中和性运算符名，扩展命名空间也禁止 |
+
+### 关于 OFFSET_EXCEEDS_MAX
+
+它是唯一一个**定义了但校验器永远不会产生**的码。原因是协议用游标分页，
+请求里根本没有 offset 字段，`model.limits.maxOffset` 只能在引擎解码游标、
+还原出实际偏移量时才有条件执行。
+
+保留这个码而不是删掉，是为了让引擎侧报错时有一个稳定的、和其余错误同族的
+标识可用。文档里如实标注它的归属，比让读者以为校验器会兜住它要诚实。
+
+### 类型相容规则
+
+`VALUE_TYPE_MISMATCH` 的判定：
+
+```python
+def compatible(field_type, literal_type):
+    if literal_type is NULL:     return True
+    if literal_type is RELATIVE: return field_type in (DATE, TIMESTAMP)
+    if field_type is literal_type: return True
+    return field_type is DECIMAL and literal_type is INT   # 仅此一处放宽
+```
+
+只允许 `int → decimal` 的安全放宽，**绝不反向**。`string` 字面量落到 `int`
+字段上一律报错——这正是「`"0001"` 被当成数字 1」那类事故的拦截点。
+
+## 检查顺序
+
+叶子节点上的检查是有顺序的，命中即返回，避免同一处报出多条重叠的错：
+
+```
+字段存在？        → FIELD_NOT_FOUND        （返回）
+字段可过滤？      → FIELD_NOT_FILTERABLE   （返回）
+是扩展运算符？
+  ├ 保留名？      → RESERVED_OP_NAME       （返回）
+  ├ 已声明？      → EXTENSION_OP_UNDECLARED（返回）
+  ├ 在白名单？    → OP_NOT_ALLOWED_ON_FIELD（返回）
+  └ 元数匹配？    → EXTENSION_ARITY_MISMATCH（返回）
+在白名单？        → OP_NOT_ALLOWED_ON_FIELD（继续）
+按节点类型校验值  → VALUE_TYPE_MISMATCH / IN_LIST_EMPTY / ...
+```
+
+注意最后两步：非扩展运算符的白名单检查**不返回**，继续校验值类型。
+一次报全比让调用方修一个错再撞一个要好。扩展运算符则短路，因为它的
+四类错误互相蕴含，一起报只会制造噪音。

@@ -1,0 +1,318 @@
+# 数据模型
+
+> 相关：[设计架构](architecture.md) · [接口定义](api.md) · [示例](examples.md)
+
+规范定义在 `proto/sqp/v1/`（62 个消息与枚举）。本文说明每个类型为什么长这样。
+
+## Query —— 三段职责严格分离
+
+```protobuf
+message Query {
+  string             model    = 1;
+  repeated Projection select  = 2;   // 顺序即列序，不得为空
+  Predicate          where    = 3;
+  repeated OrderBy   order_by = 4;
+  Page               page     = 5;
+  RequestContext     context  = 6;   // 必填
+  QueryOptions       options  = 7;
+}
+```
+
+| 分段 | 字段 | 不变量 |
+|---|---|---|
+| **语义** | `model` `select` `where` `order_by` `page` | 相同输入必然产出相同结果 |
+| **身份** | `context` | 影响可见行，不影响聚合语义 |
+| **执行** | `options` | 永不改变结果集内容；只能收窄，不能放宽 |
+
+这条分离是整个协议最重要的结构。由它推出两条硬规则：
+
+- 任何**会改变结果**的东西必须出现在语义段。所以没有「换个引擎顺便把返回值
+  含义也换掉」这种开关。
+- `query_hash` 只覆盖语义段——`context` 与 `options` 不参与指纹，因为它们
+  不改变结果。这让「同一查询换个 purpose 提交」能命中同一份缓存。
+
+### RequestContext 为什么必填
+
+```protobuf
+message RequestContext {
+  string tenant  = 1;
+  string actor   = 2;
+  string purpose = 3;
+}
+```
+
+三个字段问的都是同一件事：**谁，为了什么，在查。**行级权限按 `actor` 下推，
+成本按 `tenant` + `purpose` 归集，审计日志因此天然完整。
+
+这三件事本就该由同一个字段承担。做成可选的 `bizScene` 字符串，事后想补是
+补不上的——历史请求里没有这个信息。
+
+## Predicate —— 封闭的判别式联合
+
+```protobuf
+message Predicate {
+  oneof node {
+    And and = 1;  Or or = 2;  Not not = 3;
+    Comparison comparison = 4;   InList in_list = 5;
+    Between between = 6;         NullCheck null_check = 7;
+    TextMatch text_match = 8;    Extension extension = 9;
+  }
+}
+```
+
+一个节点要么是逻辑组合子，要么是带字段的叶子，**由类型本身决定**，
+而不是靠若干互斥字段的赋值组合。不存在「既像分支又像叶子」的中间态。
+
+Java 侧用 sealed interface 把这一点落到类型系统上：
+
+```java
+public sealed interface Predicate {
+    sealed interface Leaf extends Predicate { String field(); String opName(); }
+    record And(List<Predicate> operands) implements Predicate {}
+    record Comparison(String field, CompareOp op, Literal value) implements Leaf {}
+    // ...
+}
+```
+
+`Leaf` 这个中间层不是装饰——运算符白名单校验只作用于叶子节点，
+有了它，校验器的 `checkLeaf` 可以对所有叶子统一处理，而 `opName()`
+把「这个节点对应白名单里的哪个名字」的知识放在了节点自己身上。
+
+### 空 operands 有定义
+
+```
+and.operands = []   →  恒真
+or.operands  = []   →  恒假
+```
+
+这不是未定义行为，是写进规范的语义。收益很实际：客户端拼接条件时
+**不必特判空集合**——把用户勾选的筛选项 map 成 operands 就行，一个都没勾
+自然是恒真。
+
+### 协议里没有恒真运算符
+
+这是刻意的缺失。恒真运算符是一个**过滤器绕过原语**：一旦它能从请求参数触达，
+任意字段的过滤条件都能被外部置为无效。它生成不了任意 SQL，但足以让业务
+预期的过滤失效，而且失败是静默的。
+
+要「不过滤」，就不要传这个条件——空 `and` 已经表达了这个意思。
+
+校验器还会拒绝在扩展命名空间里注册这类名字：
+
+```python
+RESERVED_OP_SUFFIXES = frozenset({"alwaystrue", "alwaysfalse", "true", "false", "noop", "any"})
+```
+
+`x:sys:alwaysTrue` 会得到 `RESERVED_OP_NAME`。
+
+## Literal —— 类型化字面量
+
+```protobuf
+message Literal {
+  oneof value {
+    string       string_value    = 1;
+    int64        int_value       = 2;
+    string       decimal_value   = 3;   // 字符串编码
+    bool         bool_value      = 4;
+    string       date_value      = 5;
+    string       timestamp_value = 6;
+    NullValue    null_value      = 7;
+    RelativeTime relative_value  = 8;
+  }
+}
+```
+
+值永远携带自己的类型。这一条单独就能消灭掉一大类线上事故。
+
+| 类型 | 编码 | 为什么这样定 |
+|---|---|---|
+| `string` | `"0001"` | 永远不会被推断成数字 1 |
+| `int` | `2986476987` | 超过 2⁵³ 时改用字符串编码并在 schema 标注 |
+| `decimal` | `"1234.56"` **字符串** | JSON number 是 IEEE double，金额过一遍必丢精度 |
+| `date` | `"2026-08-20"` | 日期就是日期，不带时分秒 |
+| `timestamp` | `"2026-08-20T14:30:00+08:00"` | 时刻必须带时区偏移 |
+| `null` | 一个实实在在的 oneof case | 与「字段没提供」在结构上区分开 |
+| `relative` | `RelativeTime{expr, anchor, tz}` | `tz` **必填** |
+
+### 相对时间的 tz 为什么必填
+
+跨时区的「昨天」是不同的一天。让调用方显式声明，比服务端按自己的机器时区
+去猜要安全得多。缺失时报 `RELATIVE_TZ_REQUIRED`，target 精确指到 `/where/value/tz`。
+
+### 两种绑定的类型标签差异
+
+JSON 用显式标签，protobuf 用 oneof case：
+
+```json
+{ "t": "decimal", "v": "1234.56" }
+```
+```protobuf
+Literal { decimal_value: "1234.56" }
+```
+
+**protobuf 侧刻意不重复一个 `type` 字段。**oneof 的 case 本身就是判别式，
+再加一个 type 字段就制造了「标签与实际值不一致」的非法状态——正好违反
+协议自己的第二条立场。JSON 需要显式标签只是因为它没有原生判别式联合。
+
+同一语义模型，各用各自最自然的判别机制。
+
+## Between —— 键缺失 ≠ 显式无界
+
+```protobuf
+message Bound {
+  oneof bound {
+    Literal value     = 1;
+    bool    unbounded = 2;   // 必须显式置 true
+  }
+}
+
+message Between {
+  string field = 1;
+  optional Bound lower = 2;   // presence：区分「没提供」与「提供了但无界」
+  optional Bound upper = 3;
+  bool lower_inclusive = 4;
+  bool upper_inclusive = 5;
+}
+```
+
+三种状态，两种合法：
+
+| 情形 | JSON | protobuf | 结果 |
+|---|---|---|---|
+| 有值 | `"lower": {"t":"decimal","v":"1000"}` | `HasField("lower")` 且 `value` | ✅ |
+| 显式无界 | `"lower": null` | `HasField("lower")` 且 `unbounded=true` | ✅ |
+| 键缺失 | 没有 `lower` 这个键 | `!HasField("lower")` | ❌ `BETWEEN_BOUND_MISSING` |
+| 两侧都无界 | `null` + `null` | 两个 `unbounded` | ❌ `BETWEEN_BOTH_UNBOUNDED` |
+
+对照某些实现的做法：边界为空时自动退化成 `>=` 或 `<=`，两侧都空则条件整个
+蒸发。从「BI 筛选器只填了一头」的角度看很实用，但那是**静默的语义变更**，
+正是「过滤没生效但结果看着正常」的经典形态。
+
+本协议保留便利（显式 `null` 即无界），去掉静默。写起来只多几个字符，
+但意图从「可能忘了传」变成了「明确不限制」。
+
+Java 侧把这一点也落到类型上——`Between` 的构造器拒绝 null 边界，
+「键缺失」这个状态压根构造不出来：
+
+```java
+record Between(String field, Bound lower, Bound upper, ...) implements Leaf {
+    public Between {
+        Objects.requireNonNull(lower, "Between.lower");
+        Objects.requireNonNull(upper, "Between.upper");
+    }
+}
+```
+
+## Projection —— 一个投影 = 一个输出列
+
+```protobuf
+message Projection {
+  oneof kind {
+    DimensionProjection dimension = 1;
+    MeasureProjection   measure   = 2;
+  }
+  string alias = 3;
+}
+```
+
+不拆 `dimensions` / `measures` 两个数组——它们本质是同一件事。拆开就必然要
+再拿一个 `Map` 去挂每列的配置，然后靠字符串 key 弱关联，一致性无从保障，
+而且**同一指标无法用两种聚合出现两次**。
+
+`MeasureProjection` 上挂着四个修饰符，每个都解决一类真实需求：
+
+| 字段 | 作用 | 替代了什么 |
+|---|---|---|
+| `agg` | 覆盖模型默认聚合 | 外挂的 measureConfig Map |
+| `where` | filtered measure，对应 `SUM(CASE WHEN ... END)` | 条件节点上的 `isMeasure` 布尔标记 |
+| `compare` | 同环比修饰符 | 另开一个「同环比查询」接口和参数类 |
+| `scope` | `ALL` 表示全量汇总，不受分页影响 | `String[]` 入、`Number[]` 出的下标耦合 |
+
+`scope: ALL` 就是列表底部那一行「合计」。把汇总收编成投影的一种 scope，
+它自动获得了别名、类型、顺序，以及和普通列完全一致的结果结构。少一个概念，
+少一处耦合。
+
+### alias 字段名的绑定差异
+
+JSON 里叫 `as`（贴近 SQL，读起来自然），proto 里叫 `alias`。
+
+原因很实际：`as` 是 Python / Kotlin / Rust / Swift 的保留字。沿用它，
+每个语言绑定都要靠 `getattr(p, "as")` 之类的手段绕开，这个代价要付一辈子。
+一次改名换永久的顺手，值得。
+
+## ModelSpec —— 一份声明，三种身份
+
+```protobuf
+message FieldSpec {
+  string name = 1;  FieldKind kind = 2;  ValueType type = 3;
+  bool selectable = 6;  bool filterable = 7;  bool groupable = 8;
+  repeated string allowed_ops  = 9;    // 默认拒绝：为空即不可过滤
+  repeated Agg    allowed_aggs = 10;
+  Agg             default_agg  = 11;
+  Cluster         cluster      = 12;
+}
+```
+
+这份声明同时是：
+
+1. **安全边界** —— 服务端据此拒绝越权请求
+2. **UI 契约** —— BI 前端据此只渲染该字段允许的运算符。手机号字段的筛选器里
+   根本不会出现「包含」选项，用户看不到，也就不会去试
+3. **治理载体** —— 能力随模型版本演进，不散落在各处代码里
+
+### allowed_ops 默认拒绝
+
+**未声明即该字段不可用于任何过滤条件。**
+
+对照：某些实现的字段级白名单默认为空数组、含义却是「全部允许」，于是新加
+一个字段自动获得全部查询能力，包括模糊匹配。机制是对的，默认值反了。
+本协议取其机制，反其默认。
+
+### Cluster —— 推导为主，逃生口留在模型侧
+
+```protobuf
+enum Cluster { CLUSTER_AUTO = 0; CLUSTER_TRUE = 1; CLUSTER_FALSE = 2; }
+```
+
+条件落 `WHERE` 还是 `HAVING`，由字段性质推导，不由调用方标记——让调用方标记
+就必然出现「标记与实际不符」的冲突，而冲突时以谁为准是讲不清楚的。
+
+`AUTO` 覆盖绝大多数情况；`TRUE`/`FALSE` 是给窗口函数、派生列这类推断不了的
+边角留的逃生口。注意逃生口开在**模型定义**上，不是开给调用方——既有弹性，
+又不把执行细节泄漏进请求。
+
+### 扩展运算符必须声明元数与值类型
+
+```protobuf
+message OperatorSpec {
+  string name = 1;              // 必须以 "x:" 开头
+  int32  arity = 2;
+  repeated ValueType value_types = 3;
+}
+```
+
+不声明，校验器和前端就无法处理它。有了这份声明，通用校验器只需读一次模型
+元数据就能判定任意请求是否合法——于是在不冻结运算符列表的前提下，
+拿到了闭集真正有价值的那部分。详见 [取舍记录](tradeoffs.md#运算符集合开放-spi-vs-封闭枚举)。
+
+## 结果 —— 列式编码
+
+```protobuf
+message QueryResult {
+  repeated ColumnSchema schema  = 1;   // 与请求 select 顺序一致
+  repeated Column       columns = 2;   // 与 schema 按下标对齐
+}
+message Column {
+  repeated string values = 1;
+  repeated bool   nulls  = 2;          // 与 values 等长
+}
+```
+
+`select` / `schema` / `columns` 三处按下标对齐，**是同一个对应关系**，
+不需要任何额外的关联逻辑。
+
+列式而非对象数组：宽结果集下体积小 3–10 倍，且与列存引擎的产出形态一致。
+最该避免的是每个单元格自带列名的行式结构——列名按「行数 × 列数」重复传输。
+
+值统一以字符串承载，类型由 `ColumnSchema` 给出，与 decimal 用字符串编码同理：
+避免在传输层引入 double 精度问题。

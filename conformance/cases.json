@@ -6,403 +6,1353 @@
       "name": "valid/minimal",
       "query": {
         "model": "hotel_trade",
-        "select": [ { "kind": "dimension", "field": "seller_nick", "as": "seller" } ],
-        "context": { "tenant": "fliggy", "actor": "user:1", "purpose": "test" }
+        "select": [
+          {
+            "kind": "dimension",
+            "field": "seller_nick",
+            "as": "seller"
+          }
+        ],
+        "context": {
+          "tenant": "fliggy",
+          "actor": "user:1",
+          "purpose": "test"
+        }
       },
-      "expect": { "valid": true, "violations": [] }
+      "expect": {
+        "valid": true,
+        "violations": []
+      }
     },
     {
       "name": "valid/full-query",
       "query": {
         "model": "hotel_trade",
         "select": [
-          { "kind": "dimension", "field": "seller_nick", "as": "seller" },
-          { "kind": "dimension", "field": "order_time", "granularity": "day", "as": "ds" },
-          { "kind": "measure", "measure": "gmv", "as": "gmv" },
-          { "kind": "measure", "measure": "gmv", "agg": "avg", "as": "gmv_avg" }
+          {
+            "kind": "dimension",
+            "field": "seller_nick",
+            "as": "seller"
+          },
+          {
+            "kind": "dimension",
+            "field": "order_time",
+            "granularity": "day",
+            "as": "ds"
+          },
+          {
+            "kind": "measure",
+            "measure": "gmv",
+            "as": "gmv"
+          },
+          {
+            "kind": "measure",
+            "measure": "gmv",
+            "agg": "avg",
+            "as": "gmv_avg"
+          }
         ],
         "where": {
           "type": "and",
           "operands": [
-            { "type": "eq", "field": "seller_id", "value": { "t": "int", "v": 2986476987 } },
-            { "type": "in", "field": "city",
-              "values": [ { "t": "string", "v": "北京" }, { "t": "string", "v": "上海" } ] },
-            { "type": "not", "operand": { "type": "isNull", "field": "channel" } },
-            { "type": "or", "operands": [
-              { "type": "gte", "field": "gmv", "value": { "t": "decimal", "v": "10000" } },
-              { "type": "eq", "field": "member_level", "value": { "t": "string", "v": "vip" } }
-            ] }
+            {
+              "type": "eq",
+              "field": "seller_id",
+              "value": {
+                "t": "int",
+                "v": 2986476987
+              }
+            },
+            {
+              "type": "in",
+              "field": "city",
+              "values": [
+                {
+                  "t": "string",
+                  "v": "北京"
+                },
+                {
+                  "t": "string",
+                  "v": "上海"
+                }
+              ]
+            },
+            {
+              "type": "not",
+              "operand": {
+                "type": "isNull",
+                "field": "channel"
+              }
+            },
+            {
+              "type": "or",
+              "operands": [
+                {
+                  "type": "gte",
+                  "field": "gmv",
+                  "value": {
+                    "t": "decimal",
+                    "v": "10000"
+                  }
+                },
+                {
+                  "type": "eq",
+                  "field": "member_level",
+                  "value": {
+                    "t": "string",
+                    "v": "vip"
+                  }
+                }
+              ]
+            }
           ]
         },
-        "orderBy": [ { "ref": "gmv", "direction": "desc", "nulls": "last" } ],
-        "page": { "limit": 100 },
-        "context": { "tenant": "fliggy", "actor": "user:1", "purpose": "test" },
-        "options": { "waitMs": 3000, "timeoutMs": 60000 }
+        "orderBy": [
+          {
+            "ref": "gmv",
+            "direction": "desc",
+            "nulls": "last"
+          }
+        ],
+        "page": {
+          "limit": 100
+        },
+        "context": {
+          "tenant": "fliggy",
+          "actor": "user:1",
+          "purpose": "test"
+        },
+        "options": {
+          "waitMs": 3000,
+          "timeoutMs": 60000
+        }
       },
-      "expect": { "valid": true, "violations": [] }
+      "expect": {
+        "valid": true,
+        "violations": []
+      }
     },
     {
       "name": "valid/empty-and-is-true",
       "query": {
         "model": "hotel_trade",
-        "select": [ { "kind": "dimension", "field": "city", "as": "c" } ],
-        "where": { "type": "and", "operands": [] },
-        "context": { "tenant": "fliggy", "actor": "user:1", "purpose": "test" }
+        "select": [
+          {
+            "kind": "dimension",
+            "field": "city",
+            "as": "c"
+          }
+        ],
+        "where": {
+          "type": "and",
+          "operands": []
+        },
+        "context": {
+          "tenant": "fliggy",
+          "actor": "user:1",
+          "purpose": "test"
+        }
       },
-      "expect": { "valid": true, "violations": [] }
+      "expect": {
+        "valid": true,
+        "violations": []
+      }
     },
     {
       "name": "valid/between-explicit-unbounded-upper",
       "query": {
         "model": "hotel_trade",
-        "select": [ { "kind": "measure", "measure": "gmv", "as": "g" } ],
-        "where": { "type": "between", "field": "gmv",
-                   "lower": { "t": "decimal", "v": "1000" }, "upper": null,
-                   "lowerInclusive": true, "upperInclusive": false },
-        "context": { "tenant": "fliggy", "actor": "user:1", "purpose": "test" }
+        "select": [
+          {
+            "kind": "measure",
+            "measure": "gmv",
+            "as": "g"
+          }
+        ],
+        "where": {
+          "type": "between",
+          "field": "gmv",
+          "lower": {
+            "t": "decimal",
+            "v": "1000"
+          },
+          "upper": null,
+          "lowerInclusive": true,
+          "upperInclusive": false
+        },
+        "context": {
+          "tenant": "fliggy",
+          "actor": "user:1",
+          "purpose": "test"
+        }
       },
-      "expect": { "valid": true, "violations": [] }
+      "expect": {
+        "valid": true,
+        "violations": []
+      }
     },
     {
       "name": "valid/filtered-measure-and-scope-all",
       "query": {
         "model": "hotel_trade",
         "select": [
-          { "kind": "dimension", "field": "city", "as": "c" },
-          { "kind": "measure", "measure": "gmv",
-            "where": { "type": "eq", "field": "member_level", "value": { "t": "string", "v": "vip" } },
-            "as": "gmv_vip" },
-          { "kind": "measure", "measure": "gmv", "scope": "all", "as": "gmv_total" }
+          {
+            "kind": "dimension",
+            "field": "city",
+            "as": "c"
+          },
+          {
+            "kind": "measure",
+            "measure": "gmv",
+            "where": {
+              "type": "eq",
+              "field": "member_level",
+              "value": {
+                "t": "string",
+                "v": "vip"
+              }
+            },
+            "as": "gmv_vip"
+          },
+          {
+            "kind": "measure",
+            "measure": "gmv",
+            "scope": "all",
+            "as": "gmv_total"
+          }
         ],
-        "context": { "tenant": "fliggy", "actor": "user:1", "purpose": "test" }
+        "context": {
+          "tenant": "fliggy",
+          "actor": "user:1",
+          "purpose": "test"
+        }
       },
-      "expect": { "valid": true, "violations": [] }
+      "expect": {
+        "valid": true,
+        "violations": []
+      }
     },
     {
       "name": "valid/extension-operator",
       "query": {
         "model": "hotel_trade",
-        "select": [ { "kind": "dimension", "field": "city", "as": "c" } ],
-        "where": { "type": "x:geo:within", "field": "geo_point",
-                   "args": [ { "t": "decimal", "v": "121.47" }, { "t": "decimal", "v": "5.0" } ] },
-        "context": { "tenant": "fliggy", "actor": "user:1", "purpose": "test" }
+        "select": [
+          {
+            "kind": "dimension",
+            "field": "city",
+            "as": "c"
+          }
+        ],
+        "where": {
+          "type": "x:geo:within",
+          "field": "geo_point",
+          "args": [
+            {
+              "t": "decimal",
+              "v": "121.47"
+            },
+            {
+              "t": "decimal",
+              "v": "5.0"
+            }
+          ]
+        },
+        "context": {
+          "tenant": "fliggy",
+          "actor": "user:1",
+          "purpose": "test"
+        }
       },
-      "expect": { "valid": true, "violations": [] }
+      "expect": {
+        "valid": true,
+        "violations": []
+      }
     },
     {
       "name": "valid/relative-time-with-tz",
       "query": {
         "model": "hotel_trade",
-        "select": [ { "kind": "dimension", "field": "order_time", "granularity": "day", "as": "ds" } ],
-        "where": { "type": "between", "field": "order_time",
-                   "lower": { "t": "relative", "v": "-P7D", "anchor": "today", "tz": "Asia/Shanghai" },
-                   "upper": { "t": "relative", "v": "P0D", "anchor": "today", "tz": "Asia/Shanghai" },
-                   "lowerInclusive": true, "upperInclusive": false },
-        "context": { "tenant": "fliggy", "actor": "user:1", "purpose": "test" }
+        "select": [
+          {
+            "kind": "dimension",
+            "field": "order_time",
+            "granularity": "day",
+            "as": "ds"
+          }
+        ],
+        "where": {
+          "type": "between",
+          "field": "order_time",
+          "lower": {
+            "t": "relative",
+            "v": "-P7D",
+            "anchor": "today",
+            "tz": "Asia/Shanghai"
+          },
+          "upper": {
+            "t": "relative",
+            "v": "P0D",
+            "anchor": "today",
+            "tz": "Asia/Shanghai"
+          },
+          "lowerInclusive": true,
+          "upperInclusive": false
+        },
+        "context": {
+          "tenant": "fliggy",
+          "actor": "user:1",
+          "purpose": "test"
+        }
       },
-      "expect": { "valid": true, "violations": [] }
+      "expect": {
+        "valid": true,
+        "violations": []
+      }
     },
-
     {
       "name": "err/model-not-found",
       "query": {
         "model": "no_such_model",
-        "select": [ { "kind": "dimension", "field": "city", "as": "c" } ],
-        "context": { "tenant": "fliggy", "actor": "user:1", "purpose": "test" }
+        "select": [
+          {
+            "kind": "dimension",
+            "field": "city",
+            "as": "c"
+          }
+        ],
+        "context": {
+          "tenant": "fliggy",
+          "actor": "user:1",
+          "purpose": "test"
+        }
       },
-      "expect": { "valid": false, "violations": [ { "code": "MODEL_NOT_FOUND", "target": "/model" } ] }
+      "expect": {
+        "valid": false,
+        "violations": [
+          {
+            "code": "MODEL_NOT_FOUND",
+            "target": "/model"
+          }
+        ]
+      }
     },
     {
       "name": "err/context-required",
       "query": {
         "model": "hotel_trade",
-        "select": [ { "kind": "dimension", "field": "city", "as": "c" } ],
-        "context": { "tenant": "fliggy", "purpose": "test" }
+        "select": [
+          {
+            "kind": "dimension",
+            "field": "city",
+            "as": "c"
+          }
+        ],
+        "context": {
+          "tenant": "fliggy",
+          "purpose": "test"
+        }
       },
-      "expect": { "valid": false, "violations": [ { "code": "CONTEXT_REQUIRED", "target": "/context/actor" } ] }
+      "expect": {
+        "valid": false,
+        "violations": [
+          {
+            "code": "CONTEXT_REQUIRED",
+            "target": "/context/actor"
+          }
+        ]
+      }
     },
     {
       "name": "err/select-empty",
       "query": {
         "model": "hotel_trade",
         "select": [],
-        "context": { "tenant": "fliggy", "actor": "user:1", "purpose": "test" }
+        "context": {
+          "tenant": "fliggy",
+          "actor": "user:1",
+          "purpose": "test"
+        }
       },
-      "expect": { "valid": false, "violations": [ { "code": "SELECT_EMPTY", "target": "/select" } ] }
+      "expect": {
+        "valid": false,
+        "violations": [
+          {
+            "code": "SELECT_EMPTY",
+            "target": "/select"
+          }
+        ]
+      }
     },
     {
       "name": "err/duplicate-alias",
       "query": {
         "model": "hotel_trade",
         "select": [
-          { "kind": "dimension", "field": "city", "as": "x" },
-          { "kind": "measure", "measure": "gmv", "as": "x" }
+          {
+            "kind": "dimension",
+            "field": "city",
+            "as": "x"
+          },
+          {
+            "kind": "measure",
+            "measure": "gmv",
+            "as": "x"
+          }
         ],
-        "context": { "tenant": "fliggy", "actor": "user:1", "purpose": "test" }
+        "context": {
+          "tenant": "fliggy",
+          "actor": "user:1",
+          "purpose": "test"
+        }
       },
-      "expect": { "valid": false, "violations": [ { "code": "DUPLICATE_ALIAS", "target": "/select/1/as" } ] }
+      "expect": {
+        "valid": false,
+        "violations": [
+          {
+            "code": "DUPLICATE_ALIAS",
+            "target": "/select/1/as"
+          }
+        ]
+      }
     },
     {
       "name": "err/select-field-not-found",
       "query": {
         "model": "hotel_trade",
-        "select": [ { "kind": "dimension", "field": "nope", "as": "n" } ],
-        "context": { "tenant": "fliggy", "actor": "user:1", "purpose": "test" }
+        "select": [
+          {
+            "kind": "dimension",
+            "field": "nope",
+            "as": "n"
+          }
+        ],
+        "context": {
+          "tenant": "fliggy",
+          "actor": "user:1",
+          "purpose": "test"
+        }
       },
-      "expect": { "valid": false, "violations": [ { "code": "FIELD_NOT_FOUND", "target": "/select/0/field" } ] }
+      "expect": {
+        "valid": false,
+        "violations": [
+          {
+            "code": "FIELD_NOT_FOUND",
+            "target": "/select/0/field"
+          }
+        ]
+      }
     },
     {
       "name": "err/select-field-not-selectable",
       "query": {
         "model": "hotel_trade",
-        "select": [ { "kind": "dimension", "field": "audit_note", "as": "a" } ],
-        "context": { "tenant": "fliggy", "actor": "user:1", "purpose": "test" }
+        "select": [
+          {
+            "kind": "dimension",
+            "field": "audit_note",
+            "as": "a"
+          }
+        ],
+        "context": {
+          "tenant": "fliggy",
+          "actor": "user:1",
+          "purpose": "test"
+        }
       },
-      "expect": { "valid": false, "violations": [ { "code": "FIELD_NOT_SELECTABLE", "target": "/select/0/field" } ] }
+      "expect": {
+        "valid": false,
+        "violations": [
+          {
+            "code": "FIELD_NOT_SELECTABLE",
+            "target": "/select/0/field"
+          }
+        ]
+      }
     },
     {
       "name": "err/kind-mismatch-dimension-on-measure",
       "query": {
         "model": "hotel_trade",
-        "select": [ { "kind": "dimension", "field": "gmv", "as": "g" } ],
-        "context": { "tenant": "fliggy", "actor": "user:1", "purpose": "test" }
+        "select": [
+          {
+            "kind": "dimension",
+            "field": "gmv",
+            "as": "g"
+          }
+        ],
+        "context": {
+          "tenant": "fliggy",
+          "actor": "user:1",
+          "purpose": "test"
+        }
       },
-      "expect": { "valid": false, "violations": [ { "code": "KIND_MISMATCH", "target": "/select/0/field" } ] }
+      "expect": {
+        "valid": false,
+        "violations": [
+          {
+            "code": "KIND_MISMATCH",
+            "target": "/select/0/field"
+          }
+        ]
+      }
     },
     {
       "name": "err/agg-not-allowed",
       "query": {
         "model": "hotel_trade",
-        "select": [ { "kind": "measure", "measure": "gmv", "agg": "count", "as": "g" } ],
-        "context": { "tenant": "fliggy", "actor": "user:1", "purpose": "test" }
+        "select": [
+          {
+            "kind": "measure",
+            "measure": "gmv",
+            "agg": "count",
+            "as": "g"
+          }
+        ],
+        "context": {
+          "tenant": "fliggy",
+          "actor": "user:1",
+          "purpose": "test"
+        }
       },
-      "expect": { "valid": false, "violations": [ { "code": "AGG_NOT_ALLOWED", "target": "/select/0/agg" } ] }
+      "expect": {
+        "valid": false,
+        "violations": [
+          {
+            "code": "AGG_NOT_ALLOWED",
+            "target": "/select/0/agg"
+          }
+        ]
+      }
     },
     {
       "name": "err/granularity-on-non-temporal",
       "query": {
         "model": "hotel_trade",
-        "select": [ { "kind": "dimension", "field": "city", "granularity": "day", "as": "c" } ],
-        "context": { "tenant": "fliggy", "actor": "user:1", "purpose": "test" }
+        "select": [
+          {
+            "kind": "dimension",
+            "field": "city",
+            "granularity": "day",
+            "as": "c"
+          }
+        ],
+        "context": {
+          "tenant": "fliggy",
+          "actor": "user:1",
+          "purpose": "test"
+        }
       },
-      "expect": { "valid": false, "violations": [ { "code": "GRANULARITY_ON_NON_TEMPORAL", "target": "/select/0/granularity" } ] }
+      "expect": {
+        "valid": false,
+        "violations": [
+          {
+            "code": "GRANULARITY_ON_NON_TEMPORAL",
+            "target": "/select/0/granularity"
+          }
+        ]
+      }
     },
     {
       "name": "err/where-field-not-filterable",
       "query": {
         "model": "hotel_trade",
-        "select": [ { "kind": "dimension", "field": "city", "as": "c" } ],
-        "where": { "type": "eq", "field": "audit_note", "value": { "t": "string", "v": "x" } },
-        "context": { "tenant": "fliggy", "actor": "user:1", "purpose": "test" }
+        "select": [
+          {
+            "kind": "dimension",
+            "field": "city",
+            "as": "c"
+          }
+        ],
+        "where": {
+          "type": "eq",
+          "field": "audit_note",
+          "value": {
+            "t": "string",
+            "v": "x"
+          }
+        },
+        "context": {
+          "tenant": "fliggy",
+          "actor": "user:1",
+          "purpose": "test"
+        }
       },
-      "expect": { "valid": false, "violations": [ { "code": "FIELD_NOT_FILTERABLE", "target": "/where/field" } ] }
+      "expect": {
+        "valid": false,
+        "violations": [
+          {
+            "code": "FIELD_NOT_FILTERABLE",
+            "target": "/where/field"
+          }
+        ]
+      }
     },
     {
       "name": "err/op-not-allowed-on-field/like-on-mobile",
       "query": {
         "model": "hotel_trade",
-        "select": [ { "kind": "dimension", "field": "city", "as": "c" } ],
-        "where": { "type": "like", "field": "mobile", "pattern": "138%", "escape": "\\" },
-        "context": { "tenant": "fliggy", "actor": "user:1", "purpose": "test" }
+        "select": [
+          {
+            "kind": "dimension",
+            "field": "city",
+            "as": "c"
+          }
+        ],
+        "where": {
+          "type": "like",
+          "field": "mobile",
+          "pattern": "138%",
+          "escape": "\\"
+        },
+        "context": {
+          "tenant": "fliggy",
+          "actor": "user:1",
+          "purpose": "test"
+        }
       },
-      "expect": { "valid": false, "violations": [ { "code": "OP_NOT_ALLOWED_ON_FIELD", "target": "/where/type" } ] }
+      "expect": {
+        "valid": false,
+        "violations": [
+          {
+            "code": "OP_NOT_ALLOWED_ON_FIELD",
+            "target": "/where/type"
+          }
+        ]
+      }
     },
     {
       "name": "err/value-type-mismatch",
       "query": {
         "model": "hotel_trade",
-        "select": [ { "kind": "dimension", "field": "city", "as": "c" } ],
-        "where": { "type": "eq", "field": "seller_id", "value": { "t": "string", "v": "2986476987" } },
-        "context": { "tenant": "fliggy", "actor": "user:1", "purpose": "test" }
+        "select": [
+          {
+            "kind": "dimension",
+            "field": "city",
+            "as": "c"
+          }
+        ],
+        "where": {
+          "type": "eq",
+          "field": "seller_id",
+          "value": {
+            "t": "string",
+            "v": "2986476987"
+          }
+        },
+        "context": {
+          "tenant": "fliggy",
+          "actor": "user:1",
+          "purpose": "test"
+        }
       },
-      "expect": { "valid": false, "violations": [ { "code": "VALUE_TYPE_MISMATCH", "target": "/where/value" } ] }
+      "expect": {
+        "valid": false,
+        "violations": [
+          {
+            "code": "VALUE_TYPE_MISMATCH",
+            "target": "/where/value"
+          }
+        ]
+      }
     },
     {
       "name": "err/in-list-empty",
       "query": {
         "model": "hotel_trade",
-        "select": [ { "kind": "dimension", "field": "city", "as": "c" } ],
-        "where": { "type": "in", "field": "city", "values": [] },
-        "context": { "tenant": "fliggy", "actor": "user:1", "purpose": "test" }
+        "select": [
+          {
+            "kind": "dimension",
+            "field": "city",
+            "as": "c"
+          }
+        ],
+        "where": {
+          "type": "in",
+          "field": "city",
+          "values": []
+        },
+        "context": {
+          "tenant": "fliggy",
+          "actor": "user:1",
+          "purpose": "test"
+        }
       },
-      "expect": { "valid": false, "violations": [ { "code": "IN_LIST_EMPTY", "target": "/where/values" } ] }
+      "expect": {
+        "valid": false,
+        "violations": [
+          {
+            "code": "IN_LIST_EMPTY",
+            "target": "/where/values"
+          }
+        ]
+      }
     },
     {
       "name": "err/between-bound-key-missing",
       "query": {
         "model": "hotel_trade",
-        "select": [ { "kind": "measure", "measure": "gmv", "as": "g" } ],
-        "where": { "type": "between", "field": "gmv", "lower": { "t": "decimal", "v": "100" } },
-        "context": { "tenant": "fliggy", "actor": "user:1", "purpose": "test" }
+        "select": [
+          {
+            "kind": "measure",
+            "measure": "gmv",
+            "as": "g"
+          }
+        ],
+        "where": {
+          "type": "between",
+          "field": "gmv",
+          "lower": {
+            "t": "decimal",
+            "v": "100"
+          }
+        },
+        "context": {
+          "tenant": "fliggy",
+          "actor": "user:1",
+          "purpose": "test"
+        }
       },
-      "expect": { "valid": false, "violations": [ { "code": "BETWEEN_BOUND_MISSING", "target": "/where/upper" } ] }
+      "expect": {
+        "valid": false,
+        "violations": [
+          {
+            "code": "BETWEEN_BOUND_MISSING",
+            "target": "/where/upper"
+          }
+        ]
+      }
     },
     {
       "name": "err/between-both-unbounded",
       "query": {
         "model": "hotel_trade",
-        "select": [ { "kind": "measure", "measure": "gmv", "as": "g" } ],
-        "where": { "type": "between", "field": "gmv", "lower": null, "upper": null },
-        "context": { "tenant": "fliggy", "actor": "user:1", "purpose": "test" }
+        "select": [
+          {
+            "kind": "measure",
+            "measure": "gmv",
+            "as": "g"
+          }
+        ],
+        "where": {
+          "type": "between",
+          "field": "gmv",
+          "lower": null,
+          "upper": null
+        },
+        "context": {
+          "tenant": "fliggy",
+          "actor": "user:1",
+          "purpose": "test"
+        }
       },
-      "expect": { "valid": false, "violations": [ { "code": "BETWEEN_BOTH_UNBOUNDED", "target": "/where" } ] }
+      "expect": {
+        "valid": false,
+        "violations": [
+          {
+            "code": "BETWEEN_BOTH_UNBOUNDED",
+            "target": "/where"
+          }
+        ]
+      }
     },
     {
       "name": "err/not-missing-operand",
       "query": {
         "model": "hotel_trade",
-        "select": [ { "kind": "dimension", "field": "city", "as": "c" } ],
-        "where": { "type": "not" },
-        "context": { "tenant": "fliggy", "actor": "user:1", "purpose": "test" }
+        "select": [
+          {
+            "kind": "dimension",
+            "field": "city",
+            "as": "c"
+          }
+        ],
+        "where": {
+          "type": "not"
+        },
+        "context": {
+          "tenant": "fliggy",
+          "actor": "user:1",
+          "purpose": "test"
+        }
       },
-      "expect": { "valid": false, "violations": [ { "code": "NOT_MISSING_OPERAND", "target": "/where/operand" } ] }
+      "expect": {
+        "valid": false,
+        "violations": [
+          {
+            "code": "NOT_MISSING_OPERAND",
+            "target": "/where/operand"
+          }
+        ]
+      }
     },
     {
       "name": "err/like-escape-required",
       "query": {
         "model": "hotel_trade",
-        "select": [ { "kind": "dimension", "field": "city", "as": "c" } ],
-        "where": { "type": "like", "field": "note", "pattern": "%abc%" },
-        "context": { "tenant": "fliggy", "actor": "user:1", "purpose": "test" }
+        "select": [
+          {
+            "kind": "dimension",
+            "field": "city",
+            "as": "c"
+          }
+        ],
+        "where": {
+          "type": "like",
+          "field": "note",
+          "pattern": "%abc%"
+        },
+        "context": {
+          "tenant": "fliggy",
+          "actor": "user:1",
+          "purpose": "test"
+        }
       },
-      "expect": { "valid": false, "violations": [ { "code": "LIKE_ESCAPE_REQUIRED", "target": "/where/escape" } ] }
+      "expect": {
+        "valid": false,
+        "violations": [
+          {
+            "code": "LIKE_ESCAPE_REQUIRED",
+            "target": "/where/escape"
+          }
+        ]
+      }
     },
     {
       "name": "err/relative-tz-required",
       "query": {
         "model": "hotel_trade",
-        "select": [ { "kind": "dimension", "field": "order_time", "as": "d" } ],
-        "where": { "type": "gte", "field": "order_time",
-                   "value": { "t": "relative", "v": "-P7D", "anchor": "today" } },
-        "context": { "tenant": "fliggy", "actor": "user:1", "purpose": "test" }
+        "select": [
+          {
+            "kind": "dimension",
+            "field": "order_time",
+            "as": "d"
+          }
+        ],
+        "where": {
+          "type": "gte",
+          "field": "order_time",
+          "value": {
+            "t": "relative",
+            "v": "-P7D",
+            "anchor": "today"
+          }
+        },
+        "context": {
+          "tenant": "fliggy",
+          "actor": "user:1",
+          "purpose": "test"
+        }
       },
-      "expect": { "valid": false, "violations": [ { "code": "RELATIVE_TZ_REQUIRED", "target": "/where/value/tz" } ] }
+      "expect": {
+        "valid": false,
+        "violations": [
+          {
+            "code": "RELATIVE_TZ_REQUIRED",
+            "target": "/where/value/tz"
+          }
+        ]
+      }
     },
     {
       "name": "err/extension-op-undeclared",
       "query": {
         "model": "hotel_trade",
-        "select": [ { "kind": "dimension", "field": "city", "as": "c" } ],
-        "where": { "type": "x:text:match", "field": "note", "args": [ { "t": "string", "v": "abc" } ] },
-        "context": { "tenant": "fliggy", "actor": "user:1", "purpose": "test" }
+        "select": [
+          {
+            "kind": "dimension",
+            "field": "city",
+            "as": "c"
+          }
+        ],
+        "where": {
+          "type": "x:text:match",
+          "field": "note",
+          "args": [
+            {
+              "t": "string",
+              "v": "abc"
+            }
+          ]
+        },
+        "context": {
+          "tenant": "fliggy",
+          "actor": "user:1",
+          "purpose": "test"
+        }
       },
-      "expect": { "valid": false, "violations": [ { "code": "EXTENSION_OP_UNDECLARED", "target": "/where/type" } ] }
+      "expect": {
+        "valid": false,
+        "violations": [
+          {
+            "code": "EXTENSION_OP_UNDECLARED",
+            "target": "/where/type"
+          }
+        ]
+      }
     },
     {
       "name": "err/extension-arity-mismatch",
       "query": {
         "model": "hotel_trade",
-        "select": [ { "kind": "dimension", "field": "city", "as": "c" } ],
-        "where": { "type": "x:geo:within", "field": "geo_point", "args": [ { "t": "decimal", "v": "1.0" } ] },
-        "context": { "tenant": "fliggy", "actor": "user:1", "purpose": "test" }
+        "select": [
+          {
+            "kind": "dimension",
+            "field": "city",
+            "as": "c"
+          }
+        ],
+        "where": {
+          "type": "x:geo:within",
+          "field": "geo_point",
+          "args": [
+            {
+              "t": "decimal",
+              "v": "1.0"
+            }
+          ]
+        },
+        "context": {
+          "tenant": "fliggy",
+          "actor": "user:1",
+          "purpose": "test"
+        }
       },
-      "expect": { "valid": false, "violations": [ { "code": "EXTENSION_ARITY_MISMATCH", "target": "/where/args" } ] }
+      "expect": {
+        "valid": false,
+        "violations": [
+          {
+            "code": "EXTENSION_ARITY_MISMATCH",
+            "target": "/where/args"
+          }
+        ]
+      }
     },
     {
       "name": "err/reserved-neutralizing-op",
       "query": {
         "model": "hotel_trade",
-        "select": [ { "kind": "dimension", "field": "city", "as": "c" } ],
-        "where": { "type": "x:sys:alwaysTrue", "field": "city", "args": [] },
-        "context": { "tenant": "fliggy", "actor": "user:1", "purpose": "test" }
+        "select": [
+          {
+            "kind": "dimension",
+            "field": "city",
+            "as": "c"
+          }
+        ],
+        "where": {
+          "type": "x:sys:alwaysTrue",
+          "field": "city",
+          "args": []
+        },
+        "context": {
+          "tenant": "fliggy",
+          "actor": "user:1",
+          "purpose": "test"
+        }
       },
-      "expect": { "valid": false, "violations": [ { "code": "RESERVED_OP_NAME", "target": "/where/type" } ] }
+      "expect": {
+        "valid": false,
+        "violations": [
+          {
+            "code": "RESERVED_OP_NAME",
+            "target": "/where/type"
+          }
+        ]
+      }
     },
     {
       "name": "err/predicate-type-unknown",
       "query": {
         "model": "hotel_trade",
-        "select": [ { "kind": "dimension", "field": "city", "as": "c" } ],
-        "where": { "type": "matches", "field": "city" },
-        "context": { "tenant": "fliggy", "actor": "user:1", "purpose": "test" }
+        "select": [
+          {
+            "kind": "dimension",
+            "field": "city",
+            "as": "c"
+          }
+        ],
+        "where": {
+          "type": "matches",
+          "field": "city"
+        },
+        "context": {
+          "tenant": "fliggy",
+          "actor": "user:1",
+          "purpose": "test"
+        }
       },
-      "expect": { "valid": false, "violations": [ { "code": "PREDICATE_TYPE_UNKNOWN", "target": "/where/type" } ] }
+      "expect": {
+        "valid": false,
+        "violations": [
+          {
+            "code": "PREDICATE_TYPE_UNKNOWN",
+            "target": "/where/type"
+          }
+        ]
+      }
     },
     {
       "name": "err/predicate-type-missing",
       "query": {
         "model": "hotel_trade",
-        "select": [ { "kind": "dimension", "field": "city", "as": "c" } ],
-        "where": { "field": "city" },
-        "context": { "tenant": "fliggy", "actor": "user:1", "purpose": "test" }
+        "select": [
+          {
+            "kind": "dimension",
+            "field": "city",
+            "as": "c"
+          }
+        ],
+        "where": {
+          "field": "city"
+        },
+        "context": {
+          "tenant": "fliggy",
+          "actor": "user:1",
+          "purpose": "test"
+        }
       },
-      "expect": { "valid": false, "violations": [ { "code": "PREDICATE_TYPE_MISSING", "target": "/where/type" } ] }
+      "expect": {
+        "valid": false,
+        "violations": [
+          {
+            "code": "PREDICATE_TYPE_MISSING",
+            "target": "/where/type"
+          }
+        ]
+      }
     },
     {
       "name": "err/order-by-ref-unknown",
       "query": {
         "model": "hotel_trade",
-        "select": [ { "kind": "dimension", "field": "city", "as": "c" } ],
-        "orderBy": [ { "ref": "gmv", "direction": "desc" } ],
-        "context": { "tenant": "fliggy", "actor": "user:1", "purpose": "test" }
+        "select": [
+          {
+            "kind": "dimension",
+            "field": "city",
+            "as": "c"
+          }
+        ],
+        "orderBy": [
+          {
+            "ref": "gmv",
+            "direction": "desc"
+          }
+        ],
+        "context": {
+          "tenant": "fliggy",
+          "actor": "user:1",
+          "purpose": "test"
+        }
       },
-      "expect": { "valid": false, "violations": [ { "code": "ORDER_BY_REF_UNKNOWN", "target": "/orderBy/0/ref" } ] }
+      "expect": {
+        "valid": false,
+        "violations": [
+          {
+            "code": "ORDER_BY_REF_UNKNOWN",
+            "target": "/orderBy/0/ref"
+          }
+        ]
+      }
     },
     {
       "name": "err/limit-exceeds-max",
       "query": {
         "model": "hotel_trade",
-        "select": [ { "kind": "dimension", "field": "city", "as": "c" } ],
-        "page": { "limit": 5000 },
-        "context": { "tenant": "fliggy", "actor": "user:1", "purpose": "test" }
+        "select": [
+          {
+            "kind": "dimension",
+            "field": "city",
+            "as": "c"
+          }
+        ],
+        "page": {
+          "limit": 5000
+        },
+        "context": {
+          "tenant": "fliggy",
+          "actor": "user:1",
+          "purpose": "test"
+        }
       },
-      "expect": { "valid": false, "violations": [ { "code": "LIMIT_EXCEEDS_MAX", "target": "/page/limit" } ] }
+      "expect": {
+        "valid": false,
+        "violations": [
+          {
+            "code": "LIMIT_EXCEEDS_MAX",
+            "target": "/page/limit"
+          }
+        ]
+      }
     },
     {
       "name": "err/options-exceed-ceiling",
       "query": {
         "model": "hotel_trade",
-        "select": [ { "kind": "dimension", "field": "city", "as": "c" } ],
-        "options": { "timeoutMs": 999999 },
-        "context": { "tenant": "fliggy", "actor": "user:1", "purpose": "test" }
+        "select": [
+          {
+            "kind": "dimension",
+            "field": "city",
+            "as": "c"
+          }
+        ],
+        "options": {
+          "timeoutMs": 999999
+        },
+        "context": {
+          "tenant": "fliggy",
+          "actor": "user:1",
+          "purpose": "test"
+        }
       },
-      "expect": { "valid": false, "violations": [ { "code": "OPTIONS_EXCEED_CEILING", "target": "/options/timeoutMs" } ] }
+      "expect": {
+        "valid": false,
+        "violations": [
+          {
+            "code": "OPTIONS_EXCEED_CEILING",
+            "target": "/options/timeoutMs"
+          }
+        ]
+      }
     },
     {
       "name": "err/nested-pointer-accuracy",
       "query": {
         "model": "hotel_trade",
-        "select": [ { "kind": "dimension", "field": "city", "as": "c" } ],
-        "where": { "type": "and", "operands": [
-          { "type": "eq", "field": "city", "value": { "t": "string", "v": "北京" } },
-          { "type": "or", "operands": [
-            { "type": "eq", "field": "city", "value": { "t": "string", "v": "上海" } },
-            { "type": "like", "field": "mobile", "pattern": "138%", "escape": "\\" }
-          ] }
-        ] },
-        "context": { "tenant": "fliggy", "actor": "user:1", "purpose": "test" }
+        "select": [
+          {
+            "kind": "dimension",
+            "field": "city",
+            "as": "c"
+          }
+        ],
+        "where": {
+          "type": "and",
+          "operands": [
+            {
+              "type": "eq",
+              "field": "city",
+              "value": {
+                "t": "string",
+                "v": "北京"
+              }
+            },
+            {
+              "type": "or",
+              "operands": [
+                {
+                  "type": "eq",
+                  "field": "city",
+                  "value": {
+                    "t": "string",
+                    "v": "上海"
+                  }
+                },
+                {
+                  "type": "like",
+                  "field": "mobile",
+                  "pattern": "138%",
+                  "escape": "\\"
+                }
+              ]
+            }
+          ]
+        },
+        "context": {
+          "tenant": "fliggy",
+          "actor": "user:1",
+          "purpose": "test"
+        }
       },
-      "expect": { "valid": false, "violations": [
-        { "code": "OP_NOT_ALLOWED_ON_FIELD", "target": "/where/operands/1/operands/1/type" } ] }
+      "expect": {
+        "valid": false,
+        "violations": [
+          {
+            "code": "OP_NOT_ALLOWED_ON_FIELD",
+            "target": "/where/operands/1/operands/1/type"
+          }
+        ]
+      }
     },
     {
       "name": "err/multiple-violations-all-reported",
       "query": {
         "model": "hotel_trade",
         "select": [
-          { "kind": "dimension", "field": "nope", "as": "a" },
-          { "kind": "measure", "measure": "gmv", "agg": "count", "as": "a" }
+          {
+            "kind": "dimension",
+            "field": "nope",
+            "as": "a"
+          },
+          {
+            "kind": "measure",
+            "measure": "gmv",
+            "agg": "count",
+            "as": "a"
+          }
         ],
-        "where": { "type": "eq", "field": "seller_id", "value": { "t": "string", "v": "1" } },
-        "page": { "limit": 99999 },
-        "context": { "tenant": "fliggy", "actor": "user:1", "purpose": "test" }
+        "where": {
+          "type": "eq",
+          "field": "seller_id",
+          "value": {
+            "t": "string",
+            "v": "1"
+          }
+        },
+        "page": {
+          "limit": 99999
+        },
+        "context": {
+          "tenant": "fliggy",
+          "actor": "user:1",
+          "purpose": "test"
+        }
       },
-      "expect": { "valid": false, "violations": [
-        { "code": "FIELD_NOT_FOUND", "target": "/select/0/field" },
-        { "code": "DUPLICATE_ALIAS", "target": "/select/1/as" },
-        { "code": "AGG_NOT_ALLOWED", "target": "/select/1/agg" },
-        { "code": "VALUE_TYPE_MISMATCH", "target": "/where/value" },
-        { "code": "LIMIT_EXCEEDS_MAX", "target": "/page/limit" } ] }
+      "expect": {
+        "valid": false,
+        "violations": [
+          {
+            "code": "FIELD_NOT_FOUND",
+            "target": "/select/0/field"
+          },
+          {
+            "code": "DUPLICATE_ALIAS",
+            "target": "/select/1/as"
+          },
+          {
+            "code": "AGG_NOT_ALLOWED",
+            "target": "/select/1/agg"
+          },
+          {
+            "code": "VALUE_TYPE_MISMATCH",
+            "target": "/where/value"
+          },
+          {
+            "code": "LIMIT_EXCEEDS_MAX",
+            "target": "/page/limit"
+          }
+        ]
+      }
     },
     {
       "name": "err/strict-unknown-field",
       "query": {
         "model": "hotel_trade",
-        "select": [ { "kind": "dimension", "field": "city", "as": "c" } ],
+        "select": [
+          {
+            "kind": "dimension",
+            "field": "city",
+            "as": "c"
+          }
+        ],
         "limitt": 10,
-        "context": { "tenant": "fliggy", "actor": "user:1", "purpose": "test" }
+        "context": {
+          "tenant": "fliggy",
+          "actor": "user:1",
+          "purpose": "test"
+        }
       },
-      "expect": { "valid": false, "violations": [ { "code": "UNKNOWN_FIELD", "target": "/limitt" } ] }
+      "expect": {
+        "valid": false,
+        "violations": [
+          {
+            "code": "UNKNOWN_FIELD",
+            "target": "/limitt"
+          }
+        ]
+      }
+    },
+    {
+      "name": "err/literal-missing-type-tag",
+      "query": {
+        "model": "hotel_trade",
+        "select": [
+          {
+            "kind": "dimension",
+            "field": "city",
+            "as": "c"
+          }
+        ],
+        "where": {
+          "type": "eq",
+          "field": "city",
+          "value": {
+            "v": "北京"
+          }
+        },
+        "context": {
+          "tenant": "fliggy",
+          "actor": "user:1",
+          "purpose": "test"
+        }
+      },
+      "expect": {
+        "valid": false,
+        "violations": [
+          {
+            "code": "LITERAL_MALFORMED",
+            "target": "/where/value/t"
+          }
+        ]
+      }
+    },
+    {
+      "name": "err/literal-missing-value",
+      "query": {
+        "model": "hotel_trade",
+        "select": [
+          {
+            "kind": "dimension",
+            "field": "city",
+            "as": "c"
+          }
+        ],
+        "where": {
+          "type": "eq",
+          "field": "city",
+          "value": {
+            "t": "string"
+          }
+        },
+        "context": {
+          "tenant": "fliggy",
+          "actor": "user:1",
+          "purpose": "test"
+        }
+      },
+      "expect": {
+        "valid": false,
+        "violations": [
+          {
+            "code": "LITERAL_MALFORMED",
+            "target": "/where/value/v"
+          }
+        ]
+      }
+    },
+    {
+      "name": "err/projection-kind-missing",
+      "query": {
+        "model": "hotel_trade",
+        "select": [
+          {
+            "field": "city",
+            "as": "c"
+          }
+        ],
+        "context": {
+          "tenant": "fliggy",
+          "actor": "user:1",
+          "purpose": "test"
+        }
+      },
+      "expect": {
+        "valid": false,
+        "violations": [
+          {
+            "code": "PROJECTION_KIND_MISSING",
+            "target": "/select/0/kind"
+          }
+        ]
+      }
     }
   ]
 }
