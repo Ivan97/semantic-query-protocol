@@ -37,6 +37,7 @@
     <jackson.version>2.22.1</jackson.version>
     <junit.version>5.9.3</junit.version>
     <mysql.version>9.1.0</mysql.version>
+    <postgres.version>42.7.4</postgres.version>
     <json-schema-validator.version>1.5.7</json-schema-validator.version>
   </properties>
 
@@ -67,6 +68,11 @@
         <groupId>com.mysql</groupId>
         <artifactId>mysql-connector-j</artifactId>
         <version>${mysql.version}</version>
+      </dependency>
+      <dependency>
+        <groupId>org.postgresql</groupId>
+        <artifactId>postgresql</artifactId>
+        <version>${postgres.version}</version>
       </dependency>
       <dependency>
         <groupId>com.networknt</groupId>

@@ -25,8 +25,8 @@ gRPC 服务端 + HTTP 网关 + SQL 方言层 + 跨语言一致性套件。
 ## 2. 当前状态
 
 ```
-Java   288 项测试   Python 263 项测试   全绿
-158 条一致性用例（129 条跨语言 + 29 条执行）
+Java   318 项测试   Python 264 项测试   全绿
+158 条一致性用例（129 条跨语言 + 29 条执行，执行侧跑两个引擎）
 56 个错误码 / 6 个告警码，55 个被用例覆盖
 Java 拆成四个 Maven 模块，依赖单向
 ```
@@ -42,8 +42,8 @@ Java 拆成四个 Maven 模块，依赖单向
 | 执行提示白名单 | ✅ |
 | 分区裁剪约束 | ✅ |
 | 模型定义 lint | ✅ 双语言 |
-| SQL 方言层 | ✅ **仅 Java**（MySQL / MaxCompute） |
-| **JDBC 执行器** | ✅ 接本地 MySQL，29 条用例断言结果集 |
+| SQL 方言层 | ✅ **仅 Java**（MySQL / Postgres / MaxCompute） |
+| **JDBC 执行器** | ✅ 接 MySQL 与 Postgres 两个引擎，29 条用例各跑两遍 |
 | **控制台服务端** | ✅ 开发用，非生产组件（无鉴权、无限流、只绑回环） |
 | **React 前端** | ⚠️ 构建通过、契约对齐、端点逐个验证过；**渲染层没被人眼看过**（见下） |
 | 生产级执行引擎 | ❌ 见 §8 |
@@ -87,11 +87,11 @@ console  ->  engine-jdbc  ->  sdk  ->  protocol
 ```bash
 cd /Users/ivan97/workspace/semantic-query-protocol
 scripts/setup.sh      # 建 venv、装依赖、生成 protobuf 绑定
-docker compose -f docker/compose.yaml up -d --wait   # 本地 MySQL :13306
+docker compose -f docker/compose.yaml up -d --wait   # MySQL :13306 + Postgres :15432
 scripts/test.sh       # 跑两侧全部测试
 ```
 
-**执行用例需要 MySQL 容器**。没起容器时它们**跳过而不是失败** ——
+**执行用例需要两个容器**。没起容器时它们**跳过而不是失败** ——
 不该让没起容器的人以为代码坏了。但反过来：只看到 PASS 不代表执行用例跑过了，
 要看 Skipped 计数。
 
@@ -131,7 +131,7 @@ java/            四个 Maven 模块（见 §2）
   console/         测试用 HTTP 服务端，非生产组件
 python/          校验器 / protobuf 适配 / gRPC 服务端 / HTTP 网关
 web/             React 控制台
-docker/          本地 MySQL：compose + 建表 + 种子数据
+docker/          本地 MySQL + Postgres：compose + 建表 + 种子数据
 docs/            9 篇设计文档
 scripts/         setup / test / console / gen-proto
 ```
@@ -245,6 +245,31 @@ scripts/         setup / test / console / gen-proto
 `ValidatingQueryService`）。已补齐。
 
 **推论：新增 SQL 生成分支时，和新增方言一样要配执行用例。**
+
+### 第三轮：一个引擎绿只证明「和自己一致」
+
+接上 Postgres 之后，29 条用例在两个引擎上各跑一遍。**27 条逐字节一致**，
+2 条分歧，都是单引擎永远看不见的：
+
+| 分歧 | 性质 | 处置 |
+|---|---|---|
+| `LIKE ... ESCAPE '\\'` 在 Postgres 上报 `22025 invalid escape string` | **翻译 bug**。`SqlBuilder.literalEscape` 是个 static 方法，把反斜杠写死成 MySQL/Hive 的加倍形式；Postgres 在 `standard_conforming_strings=on` 下 `'\\'` 是两个字符，而 ESCAPE 只收单字符 | 已修：白名单留在 SqlBuilder（与方言无关），**字面量渲染下放给 Dialect**（与方言强相关） |
+| `AVG` 的标度：MySQL 6 位、Postgres 16 位 | **协议空缺**，不是 bug。协议规定 decimal 用字符串承载以避免 double 精度损失，却**没规定标度** —— 同一查询换个引擎，调用方按字符串比对就失配 | 记录在 `expectBy` 里，未修：修它要为每种聚合定义 decimal 标度语义 |
+
+`expectBy.<engine>` 就是为这个准备的：**每出现一次覆盖，就是一处已查明的
+引擎差异**，这份清单本身是产出。覆盖应当罕见，且必须在 `why` 里写明理由。
+
+另外两条 MySQL 走不到、接上 Postgres 才第一次被执行的路径：
+
+- **`SqlStatement.preamble`**。MySQL 的提示是语句内部成分，preamble 恒为空串，
+  那段代码此前从没跑过（我上一轮甚至用「拒绝」把它搪塞了过去）。
+  Postgres 的 `SET statement_timeout` 是真前置语句，逼着把它做实。
+  注意验证方式：`hint/max-execution-time` 那条用例通过<b>只证明查询返回了
+  正确结果</b>，前置语句被静默丢掉时它照样绿 —— 所以另配了一条测试直接
+  `SHOW statement_timeout` 查会话设置。
+- **`nullsOrdering: native`**。此前两个方言都是 `emulated`，「模拟得语义等价」
+  这句声明没有对照物可以证伪。Postgres 原生支持，同一条用例两边给出相同结果，
+  那句话才算被验证过。
 
 ---
 

@@ -33,6 +33,26 @@ public interface Dialect {
     /** 标识符引用。 */
     String quote(String identifier);
 
+    /**
+     * 把 {@code LIKE ... ESCAPE} 的单字符转义符渲染成本方言的字符串字面量。
+     *
+     * <p>存在的理由是一次真实的跨引擎失败：这段逻辑本来写死在 SqlBuilder 里，
+     * 把反斜杠渲染成 {@code '\\'} —— 那是 MySQL 与 Hive 系的语义
+     * （字符串字面量里反斜杠是转义符，要写两遍）。Postgres 在
+     * {@code standard_conforming_strings=on} 下不认这一套：{@code '\\'} 是
+     * <b>两个字符</b>，而 ESCAPE 只接受单字符，直接报
+     * {@code 22025 invalid escape string}。
+     *
+     * <p>字符串字面量的转义规则本身就是方言差异，属于「① 纯语法差异」那一类，
+     * 写在共享代码里迟早撞上。默认实现按反斜杠需要加倍处理
+     * （MySQL / MaxCompute 都是这样），不需要的方言覆盖它。
+     *
+     * <p>入参已经过白名单校验：单字符、且不是引号。
+     */
+    default String escapeCharLiteral(String ch) {
+        return "'" + (ch.equals("\\") ? "\\\\" : ch) + "'";
+    }
+
     /** 时间截断到粒度起始。 */
     String truncate(String columnExpr, Granularity granularity, dev.sqp.meta.WeekStart weekStart);
 

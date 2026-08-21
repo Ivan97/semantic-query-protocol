@@ -79,21 +79,14 @@ public final class MySqlDialect implements Dialect {
         if (page.limit() <= 0 && page.cursor() == null) return "";
         StringBuilder sb = new StringBuilder("LIMIT ?");
         params.add(page.limit() > 0 ? page.limit() : 1000L);
-        long offset = Cursors.decodeOffset(page.cursor());
+        long offset = OffsetCursors.decode(page.cursor(), family());
         if (offset > 0) { sb.append(" OFFSET ?"); params.add(offset); }
         return sb.toString();
     }
 
-    /**
-     * 满页才给下一页游标。
-     *
-     * <p>不足一页说明已经到底 —— 此时仍然发个游标出去，会让调用方多打一次
-     * 必然为空的请求，而「空结果」和「到底了」在调用方看来是分不开的。
-     */
     @Override
     public String nextCursor(Page page, long returnedRows) {
-        if (page == null || page.limit() <= 0 || returnedRows < page.limit()) return null;
-        return Cursors.encodeOffset(Cursors.decodeOffset(page.cursor()) + page.limit());
+        return OffsetCursors.next(page, returnedRows, family());
     }
 
     /**
@@ -130,45 +123,4 @@ public final class MySqlDialect implements Dialect {
         return PartitionValues.format(key, value, WeekStart.MONDAY);
     }
 
-    /** 游标编解码由方言自己负责 —— 这正是游标相对 offset 的适配优势。 */
-    static final class Cursors {
-        /**
-         * 解不出来就<b>报错</b>，不要当成 0。
-         *
-         * <p>返回 0 意味着「回到第一页」，而调用方以为自己在翻第 51 页 ——
-         * 翻页循环要么无限重复第一页，要么静默漏掉中间所有行。
-         * 换引擎、串了两个方言的游标、游标被截断，都会走到这里。
-         *
-         * <p>这是 HANDOFF §7 里那条「{@code fromWire(x)} 返回 null 的 API 形状
-         * 天然诱导静默降级」的同一个形状 —— 只不过这次的默认值是 0 而不是 null。
-         */
-        static long decodeOffset(String cursor) {
-            if (cursor == null || cursor.isBlank()) return 0;
-            String s;
-            try {
-                s = new String(Base64.getUrlDecoder().decode(cursor), StandardCharsets.UTF_8);
-            } catch (IllegalArgumentException e) {
-                throw new IllegalArgumentException("游标无法解码，不是合法的 base64url: " + cursor, e);
-            }
-            if (!s.startsWith("o=")) {
-                // 很可能是别的方言签发的游标 —— 游标对调用方不透明，
-                // 但对签发它的方言必须是可识别的
-                throw new IllegalArgumentException("游标不是 mysql 方言签发的: " + cursor);
-            }
-            long offset;
-            try {
-                offset = Long.parseLong(s.substring(2));
-            } catch (NumberFormatException e) {
-                throw new IllegalArgumentException("游标里的偏移量不是整数: " + cursor, e);
-            }
-            if (offset < 0) {
-                throw new IllegalArgumentException("游标里的偏移量为负: " + offset);
-            }
-            return offset;
-        }
-        static String encodeOffset(long offset) {
-            return Base64.getUrlEncoder().withoutPadding()
-                    .encodeToString(("o=" + offset).getBytes(StandardCharsets.UTF_8));
-        }
-    }
 }

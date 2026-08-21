@@ -48,5 +48,37 @@ services:
       retries: 30
       start_period: 20s
 
+  # 第二个可执行引擎。
+  #
+  # 不是「多支持一种数据库」，是【两个可执行引擎会大声地互相打脸】：
+  # 同一条查询在两边算出不同结果，翻译 bug 立刻暴露。单引擎测试看不见这一类，
+  # 而方言层的全部价值主张恰恰是「翻译得对」。
+  #
+  # Postgres 还打活了两条 MySQL 走不到的路径：
+  #   - 原生 NULLS FIRST/LAST（三态里第一个真 native，emulated 分支终于有了对照）
+  #   - statement_timeout 是【真正的前置语句】，MySQL 的 preamble 恒为空串
+  postgres:
+    image: postgres:17
+    container_name: sqp-postgres
+    environment:
+      POSTGRES_PASSWORD: sqp
+      POSTGRES_USER: sqp
+      POSTGRES_DB: sqp
+      # 结果可复现的前提：时区固定，不跟宿主机走。与 MySQL 侧对齐
+      TZ: Asia/Shanghai
+      PGTZ: Asia/Shanghai
+    ports:
+      - "15432:5432"
+    volumes:
+      - ./postgres/init:/docker-entrypoint-initdb.d:ro
+      - sqp-postgres-data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U sqp -d sqp"]
+      interval: 3s
+      timeout: 5s
+      retries: 30
+      start_period: 20s
+
 volumes:
   sqp-mysql-data:
+  sqp-postgres-data:

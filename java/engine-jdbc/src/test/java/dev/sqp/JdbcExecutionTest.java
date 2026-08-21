@@ -19,6 +19,7 @@ import dev.sqp.model.Query;
 import dev.sqp.sql.Dialect;
 import dev.sqp.sql.MaxComputeDialect;
 import dev.sqp.sql.MySqlDialect;
+import dev.sqp.sql.PostgresDialect;
 import dev.sqp.sql.SqlStatement;
 import dev.sqp.validate.QueryValidator;
 import dev.sqp.validate.ValidationResult;
@@ -29,8 +30,12 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.sql.Connection;
 import java.sql.DriverManager;
+import java.sql.ResultSet;
+import java.sql.Statement;
 import java.util.ArrayList;
+import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Map;
 
 import static org.junit.jupiter.api.Assertions.*;
 
@@ -69,6 +74,35 @@ class JdbcExecutionTest {
     private static final String USER = env("SQP_MYSQL_USER", "root");
     private static final String PASSWORD = env("SQP_MYSQL_PASSWORD", "sqp");
 
+    /**
+     * 一个可执行引擎。
+     *
+     * <p>两个可执行引擎的价值是<b>它们会大声地互相打脸</b>：同一条查询算出
+     * 不同结果，翻译 bug 立刻暴露。单引擎测试看不见这一类 ——
+     * 而方言层的全部价值主张恰恰是「翻译得对」。
+     */
+    private record Engine(String family, String url, String user, String password) {}
+
+    /**
+     * Postgres 连接串里的 {@code stringtype=unspecified} 不是可选项。
+     *
+     * <p>SqlBuilder 把 {@code Literal.Date} 绑成字符串（分区键那条路径要求它
+     * 保持字符串形态）。pgjdbc 默认把 String 当 varchar 送，打在 date 列上
+     * 会直接类型不匹配报错。设成 unspecified 让 Postgres 自己推断类型。
+     */
+    private static final List<Engine> ENGINES = List.of(
+            new Engine("mysql", URL, USER, PASSWORD),
+            new Engine("postgres",
+                    env("SQP_POSTGRES_URL",
+                            "jdbc:postgresql://127.0.0.1:15432/sqp?stringtype=unspecified"),
+                    env("SQP_POSTGRES_USER", "sqp"),
+                    env("SQP_POSTGRES_PASSWORD", "sqp")));
+
+    private static Engine engine(String family) {
+        return ENGINES.stream().filter(e -> e.family().equals(family)).findFirst()
+                .orElseThrow(() -> new IllegalArgumentException("没有可执行的引擎: " + family));
+    }
+
     private static String env(String k, String fallback) {
         String v = System.getenv(k);
         return v == null || v.isBlank() ? fallback : v;
@@ -82,19 +116,24 @@ class JdbcExecutionTest {
         throw new IllegalStateException("conformance/ not found");
     }
 
-    /** 探活。连不上就整组跳过，并把原因说清楚。 */
-    private static String unavailableReason() {
-        try (Connection c = DriverManager.getConnection(URL, USER, PASSWORD)) {
+    /** 探活。连不上就跳过，并把原因说清楚 —— 不是让没起容器的人以为代码坏了。 */
+    private static String unavailableReason(Engine e) {
+        try (Connection c = DriverManager.getConnection(e.url(), e.user(), e.password())) {
             return c.isValid(3) ? null : "连接无效";
-        } catch (Exception e) {
-            return e.getClass().getSimpleName() + ": " + e.getMessage();
+        } catch (Exception ex) {
+            return ex.getClass().getSimpleName() + ": " + ex.getMessage();
         }
+    }
+
+    private static String unavailableReason() {
+        return unavailableReason(engine("mysql"));
     }
 
     private static Dialect dialectOf(String family) {
         return switch (family) {
             case "mysql" -> new MySqlDialect();
             case "maxcompute" -> new MaxComputeDialect();
+            case "postgres" -> new PostgresDialect();
             default -> throw new IllegalArgumentException("未知方言: " + family);
         };
     }
@@ -117,26 +156,63 @@ class JdbcExecutionTest {
         JsonNode root = M.readTree(conformanceDir().resolve("execution-cases.json").toFile());
         JsonNode fileContext = root.get("context");
 
-        String skip = unavailableReason();
-        List<DynamicTest> tests = new ArrayList<>();
+        Map<String, String> skip = new LinkedHashMap<>();
+        for (Engine e : ENGINES) skip.put(e.family(), unavailableReason(e));
 
+        List<DynamicTest> tests = new ArrayList<>();
         for (JsonNode c : root.get("cases")) {
             String name = c.get("name").asText();
-            tests.add(DynamicTest.dynamicTest(name, () -> {
-                if (skip != null) {
-                    org.junit.jupiter.api.Assumptions.abort(
-                            "MySQL 不可用（" + skip + "）。先跑 "
-                            + "docker compose -f docker/compose.yaml up -d");
-                }
-                runCase(c, fileContext);
-            }));
+            for (String family : dialectsOf(c)) {
+                Engine e = engine(family);
+                tests.add(DynamicTest.dynamicTest(name + " @" + family, () -> {
+                    String reason = skip.get(family);
+                    if (reason != null) {
+                        org.junit.jupiter.api.Assumptions.abort(
+                                family + " 不可用（" + reason + "）。先跑 "
+                                + "docker compose -f docker/compose.yaml up -d --wait");
+                    }
+                    runCase(c, fileContext, e);
+                }));
+            }
         }
         return tests;
     }
 
-    private void runCase(JsonNode c, JsonNode fileContext) throws Exception {
-        String name = c.get("name").asText();
-        Dialect dialect = dialectOf(c.get("dialect").asText());
+    /**
+     * 这条用例要在哪些引擎上跑。
+     *
+     * <p>缺省沿用旧的 {@code dialect} 单数字段 —— 有些用例是方言专属的
+     * （比如 MaxCompute 的分区形态），强行跑到别的引擎上没有意义。
+     * 但<b>能跑两边的就该跑两边</b>：单引擎绿只证明「和自己一致」。
+     */
+    private static List<String> dialectsOf(JsonNode c) {
+        if (c.has("dialects")) {
+            List<String> out = new ArrayList<>();
+            for (JsonNode d : c.get("dialects")) out.add(d.asText());
+            return out;
+        }
+        return List.of(c.get("dialect").asText());
+    }
+
+    /**
+     * 取该引擎的期望值。
+     *
+     * <p>{@code expectBy.<engine>} 覆盖 {@code expect} 的同名键。
+     * <b>每出现一次覆盖，就是一处已记录的引擎差异</b> ——
+     * 这份清单本身就是产出，所以覆盖应当罕见且必须写明理由。
+     */
+    private static JsonNode expectFor(JsonNode c, String family) {
+        JsonNode base = c.get("expect");
+        JsonNode by = c.path("expectBy").path(family);
+        if (by.isMissingNode() || by.isNull()) return base;
+        ObjectNode merged = (ObjectNode) base.deepCopy();
+        by.fields().forEachRemaining(f -> merged.set(f.getKey(), f.getValue()));
+        return merged;
+    }
+
+    private void runCase(JsonNode c, JsonNode fileContext, Engine e) throws Exception {
+        String name = c.get("name").asText() + " @" + e.family();
+        Dialect dialect = dialectOf(e.family());
         ModelSpec model = modelFor(c.get("model").asText(), dialect);
 
         // context 在文件级统一给出 —— 每条用例重复三行 tenant/actor/purpose 没有信息量
@@ -148,7 +224,7 @@ class JdbcExecutionTest {
         assertTrue(vr.valid(), () -> name + " 的查询没通过校验（用例本身写错了）: " + vr.violations());
         Query query = vr.query();
 
-        JdbcExecutor executor = JdbcExecutor.forUrl(URL, USER, PASSWORD, dialect);
+        JdbcExecutor executor = JdbcExecutor.forUrl(e.url(), e.user(), e.password(), dialect);
         SqlStatement stmt = executor.toSql(query, model);
 
         QueryResponse resp = executor.execute(query, model, "test_" + name);
@@ -162,7 +238,7 @@ class JdbcExecutionTest {
         assertTrue(resp.succeeded(),
                 () -> name + " 执行失败: " + resp.errorOpt().map(Object::toString).orElse("?"));
 
-        JsonNode expect = c.get("expect");
+        JsonNode expect = expectFor(c, e.family());
         assertSchema(name, expect.get("schema"), resp.result().schema());
 
         List<List<String>> actual = transpose(resp.result().columns());
@@ -358,6 +434,62 @@ class JdbcExecutionTest {
                         .query(),
                 "retry-1"));
         assertSame(a, again, "同主体同查询同 key 应当命中幂等缓存，否则重试就白设了");
+    }
+
+    /**
+     * 前置语句必须真的送到会话上，不能只是「没报错」。
+     *
+     * <p>{@code hint/max-execution-time @postgres} 那条用例通过，只证明查询
+     * 返回了 7500 —— 它<b>不能</b>证明 {@code SET statement_timeout} 发出去了。
+     * 前置语句被静默丢掉时，那条用例照样绿。这正是这个仓库反复吃亏的形状：
+     * 声明走完了整条链路，最后一步无声作废。
+     *
+     * <p>所以这里直接查会话设置。用一个 close 为空操作的代理连接，
+     * 让执行器用完之后连接还活着，才能回头问它。
+     */
+    @org.junit.jupiter.api.Test
+    void postgresPreambleActuallyReachesTheSession() throws Exception {
+        Engine pg = engine("postgres");
+        org.junit.jupiter.api.Assumptions.assumeTrue(unavailableReason(pg) == null,
+                "Postgres 不可用，跳过");
+
+        Dialect dialect = new PostgresDialect();
+        ModelSpec model = modelFor("hotel_trade", dialect);
+
+        String json = """
+            { "model": "hotel_trade",
+              "select": [ { "kind": "measure", "measure": "gmv", "as": "gmv" } ],
+              "page": { "limit": 10 },
+              "options": { "hints": { "maxExecutionMs": 5000 } },
+              "context": { "tenant": "t", "actor": "a", "purpose": "preamble" } }
+            """;
+        ValidationResult vr = new QueryValidator(new ModelRegistry().register(model))
+                .validate(M.readTree(json));
+        assertTrue(vr.valid(), () -> "用例本身没通过校验: " + vr.violations());
+
+        try (Connection real = DriverManager.getConnection(pg.url(), pg.user(), pg.password())) {
+            Connection nonClosing = (Connection) java.lang.reflect.Proxy.newProxyInstance(
+                    Connection.class.getClassLoader(), new Class<?>[]{Connection.class},
+                    (proxy, method, args) ->
+                            "close".equals(method.getName()) ? null : method.invoke(real, args));
+
+            JdbcExecutor executor = new JdbcExecutor(() -> nonClosing, dialect);
+            SqlStatement stmt = executor.toSql(vr.query(), model);
+            assertEquals("SET statement_timeout = 5000", stmt.preamble(),
+                    "Postgres 的超时是会话设置，不是语句内提示");
+            assertFalse(stmt.sql().contains("statement_timeout"),
+                    "前置语句绝不能拼进主语句 —— 那是多语句注入面");
+
+            QueryResponse resp = executor.execute(vr.query(), model, "test_preamble");
+            assertTrue(resp.succeeded(), () -> String.valueOf(resp.errorOpt().orElse(null)));
+
+            try (Statement st = real.createStatement();
+                 ResultSet rs = st.executeQuery("SHOW statement_timeout")) {
+                assertTrue(rs.next());
+                assertEquals("5s", rs.getString(1),
+                        "会话设置没变 —— 说明前置语句被静默丢掉了");
+            }
+        }
     }
 
     // ------------------------------------------------------------------ 断言

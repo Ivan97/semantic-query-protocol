@@ -25,10 +25,22 @@ def engines():
 
 
 def test_profiles_load(engines):
-    assert sorted(engines) == ["maxcompute", "mysql"]
+    assert sorted(engines) == ["maxcompute", "mysql", "postgres"]
     # 全部 9 项能力都必须声明齐 —— 导出自 Dialect 实现，天然完整
     for spec in engines.values():
         assert len(spec.capabilities) == len(list(Capability)), spec.family
+
+
+def test_postgres_is_the_only_native_nulls_ordering(engines):
+    """三态里第一个真正的 native，也是「emulated 语义等价」这句话的对照物。
+
+    在 postgres 接进来之前，两个方言的 nullsOrdering 都是 emulated ——
+    「模拟得语义等价」没有任何东西可以证伪它。现在同一条执行用例
+    （order/nulls-last-emulated）在 mysql 与 postgres 上跑出相同结果，
+    那句声明才算被验证过。
+    """
+    assert engines["postgres"].support(Capability.NULLS_ORDERING) is CapabilitySupport.NATIVE
+    assert engines["mysql"].support(Capability.NULLS_ORDERING) is CapabilitySupport.EMULATED
 
 
 def test_model_can_reference_a_shared_profile_by_name(engines):

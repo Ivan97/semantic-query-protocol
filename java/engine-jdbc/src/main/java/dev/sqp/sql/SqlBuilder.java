@@ -332,12 +332,19 @@ public final class SqlBuilder {
         };
     }
 
-    /** 转义字符是单字符常量，且来自请求 —— 这里做白名单，绝不直接拼。 */
-    private static String literalEscape(String e) {
+    /**
+     * 转义字符是单字符常量，且来自请求 —— 这里做白名单，绝不直接拼。
+     *
+     * <p>白名单在这里（与方言无关：不管什么引擎，引号都不能当转义符），
+     * <b>渲染成字面量交给方言</b>（与方言强相关：反斜杠要不要写两遍，
+     * MySQL 和 Postgres 的答案相反）。这两件事以前混在一处，
+     * 结果是 Postgres 上一律报 {@code 22025 invalid escape string}。
+     */
+    private String literalEscape(String e) {
         if (e.length() != 1 || "'\"".indexOf(e.charAt(0)) >= 0) {
             throw new IllegalArgumentException("invalid escape character");
         }
-        return "'" + (e.equals("\\") ? "\\\\" : e) + "'";
+        return dialect.escapeCharLiteral(e);
     }
 
     private static String sqlOp(CompareOp op) {

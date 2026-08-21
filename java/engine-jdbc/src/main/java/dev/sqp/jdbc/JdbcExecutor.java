@@ -84,20 +84,13 @@ public final class JdbcExecutor implements QueryExecutor {
                     "生成 SQL 失败: " + e.getMessage(), null, false, queryId));
         }
 
-        // preamble 是独立语句（MaxCompute 的 SETTINGS），不能拼进 prepareStatement ——
-        // SqlStatement.display() 自己的 javadoc 就写着「这份文本永远不该被直接执行」。
-        // 拼进去好的情况是驱动报错，坏的情况（allowMultiQueries=true）是执行两条语句。
-        // 本执行器只跑单语句方言；需要 preamble 的方言得先决定怎么下发它。
-        if (!stmt.preamble().isEmpty()) {
-            return QueryResponse.failed(queryId, null, new SqpError(
-                    "PREAMBLE_NOT_SUPPORTED", ErrorCategory.INTERNAL,
-                    "方言产出了前置语句，但 JdbcExecutor 只执行单条语句: " + stmt.preamble(),
-                    null, false, queryId));
-        }
-
         long startedAt = System.nanoTime();
-        try (Connection conn = connections.get();
-             PreparedStatement ps = conn.prepareStatement(stmt.sql())) {
+        try (Connection conn = connections.get()) {
+            // 前置语句在【同一个连接】上先跑掉。必须同连接 ——
+            // SET 是会话级的，换个连接就没了。
+            applyPreamble(conn, stmt.preamble());
+
+            try (PreparedStatement ps = conn.prepareStatement(stmt.sql())) {
 
             bind(ps, stmt.parameters());
 
@@ -138,8 +131,37 @@ public final class JdbcExecutor implements QueryExecutor {
                 return QueryResponse.succeeded(queryId, null,
                         new QueryResult(schema, columns), stats, List.of());
             }
+            }
         } catch (SQLException e) {
             return QueryResponse.failed(queryId, null, sqlError(e, queryId));
+        }
+    }
+
+    // ---------------------------------------------------------------- 前置语句
+
+    /**
+     * 执行方言给出的前置语句。
+     *
+     * <p><b>绝不拼进 {@code prepareStatement}</b>。{@link SqlStatement#display()}
+     * 自己的 javadoc 就写着「这份文本永远不该被直接执行」——
+     * 拼进去好的情况是驱动报错，坏的情况（{@code allowMultiQueries=true}）
+     * 是一次执行两条语句，那就是个多语句注入面。这里逐条单独下发。
+     *
+     * <p>为什么这里可以直接拼字符串：前置语句的文本<b>完全由 Dialect 生成</b>，
+     * 参数是经过 {@code EngineSpec.hint()} min/max 校验的 long 与白名单枚举值，
+     * 请求里的字符串一个字都进不来。而 SET 这类语句的参数本来也不能用占位符。
+     *
+     * <p>MySQL 的 preamble 恒为空串（它的提示是语句内部成分），
+     * 所以这条路直到 Postgres 接进来才第一次被执行 ——
+     * 在那之前它是一段没人跑过的代码。
+     */
+    private static void applyPreamble(Connection conn, String preamble) throws SQLException {
+        if (preamble == null || preamble.isBlank()) return;
+        try (Statement st = conn.createStatement()) {
+            for (String line : preamble.split(";|\\R")) {
+                String one = line.trim();
+                if (!one.isEmpty()) st.execute(one);
+            }
         }
     }
 

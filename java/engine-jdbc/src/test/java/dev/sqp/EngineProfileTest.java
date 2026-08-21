@@ -34,7 +34,7 @@ class EngineProfileTest {
     void exportedProfilesMatchTheirDialects() throws Exception {
         Map<String, EngineSpec> loaded = ModelSpecReader.loadEngines(root().resolve("engines"));
 
-        for (Dialect d : List.of(new MySqlDialect(), new MaxComputeDialect())) {
+        for (Dialect d : List.of(new MySqlDialect(), new MaxComputeDialect(), new PostgresDialect())) {
             EngineSpec fromFile = loaded.get(d.family());
             assertNotNull(fromFile, "缺少画像文件: " + d.family());
             EngineSpec fromCode = d.engineSpec();

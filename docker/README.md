@@ -1,24 +1,46 @@
-# 本地 MySQL
+# 本地引擎：MySQL + Postgres
 
 让 Dialect 生成的 SQL **真的跑起来**。在这之前，SQL 生成只被字符串断言覆盖过 ——
 字符串对不等于 SQL 合法，SQL 合法也不等于算得对。
+
+**两个而不是一个**，理由是单引擎绿只证明「实现和自己一致」。
+两个可执行引擎会**大声地互相打脸**：同一条查询算出不同结果，翻译 bug 立刻暴露。
+接上 Postgres 的第一天就抓到一个（见下）。
 
 ```bash
 docker compose -f docker/compose.yaml up -d --wait
 docker compose -f docker/compose.yaml down -v      # -v 才会清掉数据卷
 ```
 
-端口 **13306**（不是 3306）。开发机上大概率已经有一个本地 MySQL，
+端口刻意避开默认值 —— 开发机上大概率已经有本地实例，
 撞上去会让「连错库」变成一个静默故障。
 
-连接串：
+| 引擎 | 端口 | 连接串 | 覆盖用的环境变量 |
+|---|---|---|---|
+| MySQL 8.4 | **13306** | `jdbc:mysql://127.0.0.1:13306/sqp?characterEncoding=UTF-8&connectionCollation=utf8mb4_0900_ai_ci`<br>root / sqp | `SQP_MYSQL_URL` `SQP_MYSQL_USER` `SQP_MYSQL_PASSWORD` |
+| Postgres 17 | **15432** | `jdbc:postgresql://127.0.0.1:15432/sqp?stringtype=unspecified`<br>sqp / sqp | `SQP_POSTGRES_URL` `SQP_POSTGRES_USER` `SQP_POSTGRES_PASSWORD` |
 
-```
-jdbc:mysql://127.0.0.1:13306/sqp?characterEncoding=UTF-8&connectionCollation=utf8mb4_0900_ai_ci
-用户 root / 密码 sqp
-```
+Postgres 连接串里的 `stringtype=unspecified` **不是可选项**：
+SqlBuilder 把 `Literal.Date` 绑成字符串（分区键那条路径要求它保持字符串形态），
+而 pgjdbc 默认把 String 当 varchar 送，打在 date 列上直接类型不匹配报错。
 
-用 `SQP_MYSQL_URL` / `SQP_MYSQL_USER` / `SQP_MYSQL_PASSWORD` 覆盖。
+## 两个引擎已经查出来的差异
+
+`conformance/execution-cases.json` 的 29 条在两个引擎上各跑一遍，
+**27 条逐字节一致**。两处分歧：
+
+| 分歧 | 性质 | 处置 |
+|---|---|---|
+| `LIKE ... ESCAPE '\\'` 在 Postgres 报 `22025 invalid escape string` | **翻译 bug**：反斜杠加倍是 MySQL/Hive 的字符串字面量语义，Postgres 在 `standard_conforming_strings=on` 下不认 | 已修，转义符的字面量渲染下放给 Dialect |
+| `AVG` 标度：MySQL 6 位、Postgres 16 位 | **协议空缺**：协议规定 decimal 用字符串承载，却没规定标度 | 记录在 `expectBy` 里，未修 |
+
+`case.expectBy.<engine>` 按引擎覆盖期望值。**每一条覆盖都是一处已查明的引擎差异**，
+这份清单本身就是产出，所以覆盖应当罕见且必须写明理由。
+
+Postgres 还打活了两条 MySQL 走不到的路径：原生 `NULLS FIRST/LAST`
+（三态里第一个真 `native`，`emulated` 声明终于有了对照物），
+以及 `SET statement_timeout` 这个**真正的前置语句**——
+MySQL 的 preamble 恒为空串，那段代码此前从没被执行过。
 
 ---
 
@@ -43,6 +65,10 @@ jdbc:mysql://127.0.0.1:13306/sqp?characterEncoding=UTF-8&connectionCollation=utf
 
 10 行，刻意小且取整，**期望值全部可手算复核**。
 如果期望值是「跑一遍实现拿到的」，那测试证明的只是「实现和自己一致」。
+
+`docker/mysql/init/02-seed.sql` 与 `docker/postgres/init/02-seed.sql`
+**逐行等同**。改其中一份必须同步改另一份 —— 两边数据不同的话，
+结果不一致时就分不清是翻译错了还是数据不同，跨引擎比对整个失去意义。
 
 | 分组 | gmv 合计 |
 |---|---|
