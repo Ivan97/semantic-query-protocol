@@ -5,6 +5,7 @@ import dev.sqp.meta.FieldSpec;
 import dev.sqp.meta.ModelSpec;
 import dev.sqp.model.Projection;
 import dev.sqp.model.Query;
+import dev.sqp.model.ValueType;
 import dev.sqp.sql.Dialect;
 import dev.sqp.sql.SqlBuilder;
 import dev.sqp.sql.SqlStatement;
@@ -106,6 +107,9 @@ public final class JdbcExecutor implements QueryExecutor {
             try (ResultSet rs = ps.executeQuery()) {
                 List<ColumnSchema> schema = schemaOf(query, model);
                 List<Column> columns = read(rs, schema.size());
+                // 精度自述只能在读完之后补：真正的标度在【送出去的字符串】里，
+                // 不在 ResultSetMetaData 里（见 describePrecision 的说明）
+                schema = describePrecision(schema, columns, dialect.roundingMode());
                 long rows = columns.isEmpty() ? 0 : columns.get(0).size();
                 long elapsedMs = (System.nanoTime() - startedAt) / 1_000_000;
 
@@ -201,6 +205,61 @@ public final class JdbcExecutor implements QueryExecutor {
             out.add(new ColumnSchema(p.as(), f.kind(), f.type(), f.unit(), f.displayName()));
         }
         return out;
+    }
+
+    /**
+     * 给 decimal 列补上精度自述。
+     *
+     * <p><b>标度从值里数出来，不问 {@link ResultSetMetaData}。</b>
+     * 这不是舍近求远，是因为元数据在这件事上会<b>理直气壮地说错</b>：
+     * pgjdbc 对无约束的 {@code numeric} 一律报 {@code precision=0, scale=0} ——
+     * 连真的是 2 位小数的 {@code SUM(gmv)} 也报 0。照抄元数据就等于给调用方
+     * 一个自信的谎话，那比不说更糟。MySQL 那侧元数据是准的，但一处准一处不准，
+     * 就不能用它。
+     *
+     * <p>数出来的这个数描述的是<b>调用方实际收到的那串字符</b>，
+     * 而协议规定 decimal 以字符串承载 —— 描述对象和承载形态对齐，
+     * 比描述某个中间对象的内部状态更有用。
+     *
+     * <p>各行标度不一致时报 {@code null}（说不清），不是报最大值：
+     * 报一个数就意味着「每一行都是这个标度」，那是撒谎。
+     */
+    private static List<ColumnSchema> describePrecision(
+            List<ColumnSchema> schema, List<Column> columns, String roundingMode) {
+        List<ColumnSchema> out = new ArrayList<>(schema.size());
+        for (int c = 0; c < schema.size(); c++) {
+            ColumnSchema cs = schema.get(c);
+            Integer scale = cs.type() == ValueType.DECIMAL && c < columns.size()
+                    ? scaleOf(columns.get(c)) : null;
+            out.add(scale == null ? cs : cs.withPrecision(scale, roundingMode));
+        }
+        return out;
+    }
+
+    /** 整列共同的小数位数；说不清就返回 null。 */
+    private static Integer scaleOf(Column col) {
+        Integer seen = null;
+        for (int i = 0; i < col.size(); i++) {
+            if (i < col.nulls().size() && col.nulls().get(i)) continue;
+            Integer s = scaleOfLiteral(col.values().get(i));
+            if (s == null) return null;
+            if (seen == null) seen = s;
+            else if (!seen.equals(s)) return null;   // 各行不一致 —— 说不清
+        }
+        return seen;
+    }
+
+    /** {@code "833.333333"} → 6。科学计数法等数不出来的形态返回 null。 */
+    private static Integer scaleOfLiteral(String v) {
+        if (v == null || v.isEmpty()) return null;
+        if (v.indexOf('e') >= 0 || v.indexOf('E') >= 0) return null;
+        int dot = v.indexOf('.');
+        if (dot < 0) return 0;
+        int n = v.length() - dot - 1;
+        for (int i = dot + 1; i < v.length(); i++) {
+            if (!Character.isDigit(v.charAt(i))) return null;
+        }
+        return n;
     }
 
     /**

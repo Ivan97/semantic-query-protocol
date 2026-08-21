@@ -155,6 +155,17 @@ export interface ColumnSchema {
   type: ValueType;
   unit?: string | null;
   displayName?: string | null;
+  /**
+   * decimal 列实际送出的小数位数；`null` 表示**说不清**（不是 decimal、整列 NULL、
+   * 或各行标度不一致）。刻意是 `number | null` 而不是 `number` ——
+   * 「标度 0」与「不知道标度」是两件事。
+   *
+   * 同一条 `AVG(gmv)`，MySQL 送 6 位、Postgres 送 16 位，数学值相同字符串不同。
+   * 协议不钉死标度，要求结果自述，展示层据此决定要不要再舍入。
+   */
+  scale?: number | null;
+  /** 该引擎需要舍入时的模式（`"HALF_UP"` 等）。由方言声明，JDBC 不提供这个信息。 */
+  roundingMode?: string | null;
 }
 
 /** 列式。`schema[i]` / `columns[i]` / 请求的 `select[i]` 按下标对齐。 */

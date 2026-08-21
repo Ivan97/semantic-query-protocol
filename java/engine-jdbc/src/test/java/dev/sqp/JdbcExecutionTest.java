@@ -508,6 +508,16 @@ class JdbcExecutionTest {
             if (e.has("displayName")) {
                 assertEquals(e.get("displayName").asText(), a.displayName(), at + " displayName 不符");
             }
+            // decimal 列的精度自述。写 null 表示【说不清】，那也是一个要钉住的裁决 ——
+            // 「不知道标度」与「标度 0」是两件事
+            if (e.has("scale")) {
+                Integer want = e.get("scale").isNull() ? null : e.get("scale").asInt();
+                assertEquals(want, a.scale(), at + " scale 不符");
+            }
+            if (e.has("roundingMode")) {
+                String want = e.get("roundingMode").isNull() ? null : e.get("roundingMode").asText();
+                assertEquals(want, a.roundingMode(), at + " roundingMode 不符");
+            }
         }
     }
 

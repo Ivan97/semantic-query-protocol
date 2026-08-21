@@ -175,6 +175,10 @@ final class QueryHandlers {
                 n.put("type", c.type().name().toLowerCase());
                 Json.putOrNull(n, "unit", c.unit());
                 Json.putOrNull(n, "displayName", c.displayName());
+                // decimal 列的精度自述。null 表示【说不清】而不是 0 ——
+                // 前端据此决定要不要再舍入，见 docs/semantics.md §3.2
+                if (c.scale() == null) n.putNull("scale"); else n.put("scale", c.scale());
+                Json.putOrNull(n, "roundingMode", c.roundingMode());
             }
             // 列式，不是行式。schema[i] / columns[i] / select[i] 按下标对齐，
             // 转置交给前端 —— 行式结构会把列名按「行数 × 列数」重复传输

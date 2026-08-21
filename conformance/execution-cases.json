@@ -310,7 +310,7 @@
     },
     {
       "name": "agg/avg-and-max",
-      "why": "同一个度量用两种聚合。allowedAggs 声明了 sum/avg/max，三者都要真能跑。【已记录的引擎差异】：AVG 的结果标度两边不同——MySQL 给 6 位小数，Postgres 给 16 位。数学值相同、字符串形态不同。协议规定 decimal 以字符串承载以避免 double 精度损失，但【没有规定标度】，于是同一个查询换个引擎，调用方按字符串比对就会失配。这是协议层的一个真实空缺，不是翻译 bug，因此记录而不修——修它需要协议为每种聚合定义 decimal 标度语义。",
+      "why": "同一个度量用两种聚合。allowedAggs 声明了 sum/avg/max，三者都要真能跑。【已记录的引擎差异】：AVG 的结果标度两边不同——MySQL 给 6 位小数，Postgres 给 16 位，数学值相同、字符串形态不同。协议对此的规定不是「钉死一个标度」，而是【结果必须自述】（docs/semantics.md §3.2）：schema 带上 scale 与 roundingMode，调用方据此决定要不要再舍入。所以这里的 expectBy 覆盖是【被 schema 解释过的】差异，不是没人管的差异——两边的 scale 各自钉在 expect 里。注意 scale 是从送出去的字符串里数出来的，不是问 ResultSetMetaData：pgjdbc 对无约束 numeric 一律报 scale=0，连真的是 2 位的 SUM 也报 0，照抄元数据就是给调用方一个自信的谎话。",
       "model": "hotel_trade",
       "dialects": ["mysql", "postgres"],
       "query": {
@@ -326,8 +326,10 @@
       "expect": {
         "schema": [
           { "name": "city", "kind": "dimension", "type": "string" },
-          { "name": "gmv_avg", "kind": "measure", "type": "decimal", "unit": "CNY", "displayName": "成交金额" },
-          { "name": "gmv_max", "kind": "measure", "type": "decimal", "unit": "CNY", "displayName": "成交金额" }
+          { "name": "gmv_avg", "kind": "measure", "type": "decimal", "unit": "CNY", "displayName": "成交金额",
+            "scale": 6, "roundingMode": "HALF_UP" },
+          { "name": "gmv_max", "kind": "measure", "type": "decimal", "unit": "CNY", "displayName": "成交金额",
+            "scale": 2, "roundingMode": "HALF_UP" }
         ],
         "rows": [
           ["北京", "750.000000", "1200.00"],
@@ -337,6 +339,13 @@
       },
       "expectBy": {
         "postgres": {
+          "schema": [
+            { "name": "city", "kind": "dimension", "type": "string" },
+            { "name": "gmv_avg", "kind": "measure", "type": "decimal", "unit": "CNY", "displayName": "成交金额",
+              "scale": 16, "roundingMode": "HALF_UP" },
+            { "name": "gmv_max", "kind": "measure", "type": "decimal", "unit": "CNY", "displayName": "成交金额",
+              "scale": 2, "roundingMode": "HALF_UP" }
+          ],
           "rows": [
             ["北京", "750.0000000000000000", "1200.00"],
             ["上海", "833.3333333333333333", "1000.00"],

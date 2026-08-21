@@ -30,6 +30,20 @@ public interface Dialect {
      */
     EngineSpec engineSpec();
 
+    /**
+     * 本引擎在需要舍入 decimal 时用的模式。
+     *
+     * <p><b>这是方言对自己引擎的声明，不是测出来的</b> —— JDBC 没有这个信息，
+     * {@code ResultSetMetaData} 一个字都不说。与能力声明同一个道理：
+     * 引擎知识由最清楚它的那一层给出，而不是让调用方去猜。
+     *
+     * <p>MySQL 与 Postgres 的 decimal 舍入都是 half-up（远离零），
+     * 所以默认值就是它。行为不同的方言必须覆盖 —— 报错了的声明比没有声明更糟。
+     */
+    default String roundingMode() {
+        return "HALF_UP";
+    }
+
     /** 标识符引用。 */
     String quote(String identifier);
 

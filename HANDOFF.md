@@ -374,6 +374,37 @@ Postgres  ERROR       column "hotel_trade.member_level" must appear in the GROUP
 响应里、文档写没写 —— 看**有没有代码读它并据此改变行为**。
 前两样在这三个洞里都齐全，唯独最后一样没有。
 
+### 第八轮：规定写好了，只是没人实现
+
+`AVG` 的标度跨引擎不一致（MySQL 6 位、Postgres 16 位），执行用例里一直挂着一条
+`expectBy` 覆盖，`why` 写的是「协议层的一个真实空缺，因此记录而不修」。
+
+**那句话是错的。** 协议早就规定了这件事怎么办 ——
+[语义细则 §3.2](docs/semantics.md) 明写「聚合结果的 scale 由引擎声明，
+不由协议规定……取而代之的要求是**结果必须自述**」，连 `proto` 里
+`ColumnSchema` 的字段 6 / 7（`scale` / `rounding_mode`）都定义好了，还带着一段注释。
+
+没实现的只有代码：Java 的 `ColumnSchema` record 两个字段都没有，
+`JdbcExecutor` 不填，控制台不发，前端类型里也没有。**规定写在两处，实现零处。**
+
+这是本 worktree 第四个同形状的洞，而且是最讽刺的一个 —— 前三个至少还能说
+「没人想清楚该怎么办」，这个是想清楚了、写下来了、连字段号都占好了，然后没接线。
+
+修法就是照着 §3.2 实现。**实现时踩到一个必须记下来的坑**：
+
+> `ResultSetMetaData.getScale()` **不能用**。pgjdbc 对无约束 `numeric` 一律报
+> `precision=0, scale=0` —— 连真的是 2 位小数的 `SUM(gmv)` 也报 0。
+> MySQL 那侧准，但一处准一处不准就等于不能用：照抄元数据会给调用方一个
+> **自信的谎话**，比不说更糟。
+
+所以 scale 从**送出去的那串字符**里数出来 —— 协议承载的就是字符串，
+描述对象和承载形态对齐。各行不一致时报 `null`（说不清）而不是最大值。
+`roundingMode` 由方言声明，因为 JDBC 根本没有这个信息。
+
+`agg/avg-and-max` 那条 `expectBy` 覆盖**留着**，但性质变了：
+现在两边的 `scale` 各自钉在 `expect` 里，那处差异是**被 schema 解释过的**，
+不再是没人管的。
+
 ---
 
 ## 7. 已知的坑（我踩过的）
@@ -385,6 +416,7 @@ Postgres  ERROR       column "hotel_trade.member_level" must appear in the GROUP
 | MySQL 8.4 移除了 `--skip-character-set-client-handshake` | 连变量形态也没了，服务端堵不住，只能在 init 脚本里 `SET NAMES utf8mb4` |
 | `mvn exec:java` 用的是本地仓库的 jar | 改完 engine-jdbc 后不 `install` 就起 console，跑的还是旧代码。现象是「代码明明改了但行为没变」。`scripts/console.sh` 里已经带上 install |
 | 字符串断言证明不了 SQL 是对的 | 三个此前全绿的缺陷都是执行用例抓出来的，见 §6 末尾 |
+| **驱动的元数据会理直气壮地说错** | pgjdbc 对无约束 `numeric` 报 `scale=0`，连真的是 2 位的 `SUM` 也报 0；MySQL 同样的查询报得准。**一处准一处不准就等于不能用** —— 照抄会给调用方一个自信的谎话。要自述精度就从送出去的字符串里数 |
 | **`valid: true` 不等于「跑得起来」** | `cases.json` 断言的是校验器的裁决，不是查询的可执行性。旗舰用例 `valid/full-query` 因此绿了很久，而它生成的 SQL 两个引擎都不接受。**展示性的用例尤其要配执行用例** —— 它是别人照着抄的那一份 |
 | **「客户端已经拦了」不等于拦住了** | `groupable` 那条洞就是这么留下来的：前端不给按钮、控制台端点返回 403，看起来处处都拦着，而 `/api/query` 完全敞开。判断一条规则有没有落地，看的是**协议校验器里有没有**，不是界面上点不点得到 |
 | **同名函数不同义，而且不报错** | `CONCAT` 在 MySQL 传染 NULL、在 Postgres 忽略 NULL。照名字翻译得到的是一个合法、成功、**结果不同**的查询。见 §6 第四轮 |
@@ -418,7 +450,7 @@ Postgres  ERROR       column "hotel_trade.member_level" must appear in the GROUP
 | `Explain` 成本预估 | 返回固定值 |
 | Arrow 结果编码 | 协议已定义，是纯工程量 |
 | SDK 代码生成 | schema 已就位，接生成器即可 |
-| 除零与 decimal 舍入的实际计算 | 语义已在 [语义细则](docs/semantics.md) 规范，等引擎 |
+| 除零的实际计算 | 语义已在 [语义细则](docs/semantics.md) 规范，等引擎。decimal 的精度自述已实现，见 §6 第八轮 |
 | `OFFSET_EXCEEDS_MAX` | 唯一未覆盖的错误码。协议用游标分页，请求里没有 offset，该限制只能由引擎解码游标时执行。**保留码而非删除**，是为了让引擎侧报错有同族标识 |
 
 ### 那个协议层空缺已经补上

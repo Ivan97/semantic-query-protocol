@@ -27,14 +27,14 @@ SqlBuilder 把 `Literal.Date` 绑成字符串（分区键那条路径要求它�
 ## 两个引擎已经查出来的差异
 
 `conformance/execution-cases.json` 的 36 条在两个引擎上各跑一遍，
-**34 条逐字节一致**。四处分歧，只有一处最终留在 `expectBy` 里：
+**34 条逐字节一致**。四处分歧，只有一处最终留在 `expectBy` 里，而它现在是自述的：
 
 | 分歧 | 性质 | 处置 |
 |---|---|---|
 | `LIKE ... ESCAPE '\\'` 在 Postgres 报 `22025 invalid escape string` | **翻译 bug**：反斜杠加倍是 MySQL/Hive 的字符串字面量语义，Postgres 在 `standard_conforming_strings=on` 下不认 | 已修，转义符的字面量渲染下放给 Dialect |
 | **`concat()` 的 NULL 语义相反**：MySQL 的 `CONCAT` 遇 NULL 返回 NULL，Postgres 的 `concat()` **忽略 NULL**（当空串） | **同名不同义**，照函数名翻译会得到一个合法、成功、结果不同的查询 | 已修，Postgres 侧改用 `\|\|` 操作符；`computed/concat-propagates-null` 钉住它 |
 | **JSON 抽取的返回形态**：MySQL 的 `JSON_EXTRACT` 返回 JSON 值（字符串带引号），Postgres 的 `jsonb_extract_path_text` 返回 text | **闭集必须钉死返回形态**，否则就是方言差异泄漏给调用方 | 已修，约定「一律去引号的字符串」，MySQL 侧自己补 `JSON_UNQUOTE` |
-| `AVG` 标度：MySQL 6 位、Postgres 16 位 | **协议空缺**：协议规定 decimal 用字符串承载，却没规定标度 | 记录在 `expectBy` 里，未修 |
+| `AVG` 标度：MySQL 6 位、Postgres 16 位 | **引擎本色**，不是 bug。协议对此的规定是[「结果必须自述」](../docs/semantics.md#scale-from-values)而不是钉死一个标度 | `expectBy` 覆盖留着，但两边的 `scale` 各自钉在 `expect` 里 —— 这处差异现在是**被 schema 解释过的** |
 
 中间那条值得单看一眼：照名字翻译的话，`channel` 为 NULL 的两行会被并进
 `gold/` 与 `bronze/` 两个分组里 —— **总额仍然是 7500**，分组数从 6 变 7，
