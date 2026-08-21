@@ -249,7 +249,22 @@ class ModelRegistry:
 # ----------------------------------------------------------------- 读取（宽松）
 
 
-def load_model(path: str | Path) -> ModelSpec:
+def load_engines(directory: str | Path) -> dict[str, EngineSpec]:
+    """加载引擎画像目录。
+
+    画像属于**引擎**而非模型 —— 一份画像被所有跑在该引擎上的模型共享。
+    这正是「未声明的能力默认拒绝」划得来的原因：成本只是「每个引擎写一次」。
+    """
+    out: dict[str, EngineSpec] = {}
+    for f in sorted(Path(directory).glob("*.json")):
+        with open(f, encoding="utf-8") as fh:
+            spec = _engine_from_dict(json.load(fh))
+        if spec is not None:
+            out[spec.family] = spec
+    return out
+
+
+def load_model(path: str | Path, engines: dict[str, EngineSpec] | None = None) -> ModelSpec:
     """从 JSON 文件读取模型定义。
 
     与查询读取器不同，这里是宽松的：模型定义是服务端配置，由运维掌控，
@@ -257,10 +272,27 @@ def load_model(path: str | Path) -> ModelSpec:
     对自家配置文件用同一套标准只会徒增摩擦。
     """
     with open(path, encoding="utf-8") as fh:
-        return model_from_dict(json.load(fh))
+        return model_from_dict(json.load(fh), engines)
 
 
-def model_from_dict(d: dict) -> ModelSpec:
+def _engine_from_dict(e: dict) -> EngineSpec | None:
+    """解析一份引擎画像。inline 与独立文件共用这段。"""
+    if not isinstance(e, dict):
+        return None
+    caps = {}
+    for k, val in (e.get("capabilities") or {}).items():
+        if k in Capability._value2member_map_ and val in CapabilitySupport._value2member_map_:
+            caps[Capability(k)] = CapabilitySupport(val)
+    hs = tuple(
+        HintSpec(name=h.get("name", ""), type=h.get("type", "int"),
+                 min=h.get("min"), max=h.get("max"),
+                 values=tuple(h.get("values", [])),
+                 unit=h.get("unit"), description=h.get("description"))
+        for h in (e.get("hints") or []))
+    return EngineSpec(family=e.get("family", ""), capabilities=caps, hints=hs)
+
+
+def model_from_dict(d: dict, engines: dict[str, EngineSpec] | None = None) -> ModelSpec:
     fields = []
     for f in d.get("fields", []):
         aggs = frozenset(Agg(a) for a in f.get("allowedAggs", []) if a in Agg._value2member_map_)
@@ -313,18 +345,16 @@ def model_from_dict(d: dict) -> ModelSpec:
 
     engine = None
     e = d.get("engine")
-    if isinstance(e, dict):
-        caps = {}
-        for k, val in (e.get("capabilities") or {}).items():
-            if k in Capability._value2member_map_ and val in CapabilitySupport._value2member_map_:
-                caps[Capability(k)] = CapabilitySupport(val)
-        hs = tuple(
-            HintSpec(name=h.get("name", ""), type=h.get("type", "int"),
-                     min=h.get("min"), max=h.get("max"),
-                     values=tuple(h.get("values", [])),
-                     unit=h.get("unit"), description=h.get("description"))
-            for h in (e.get("hints") or []))
-        engine = EngineSpec(family=e.get("family", ""), capabilities=caps, hints=hs)
+    if isinstance(e, str):
+        # 按名引用共享画像。引用不存在的画像必须**启动即失败** ——
+        # 静默置空会让能力检查悄悄关掉，那正是这套设计要消灭的失败模式。
+        if not engines or e not in engines:
+            raise ValueError(
+                f'Model "{d.get("name")}" references engine profile "{e}", '
+                f"but it was not found in {sorted(engines or [])}.")
+        engine = engines[e]
+    elif isinstance(e, dict):
+        engine = _engine_from_dict(e)
 
     return ModelSpec(
         name=d.get("name", ""),

@@ -25,6 +25,25 @@
 **只在 Java 侧做**：Dialect 是 Executor 内部的一层，不是协议的一部分，
 因此不需要跨语言一致。Python 侧继续只做校验器与网关。
 
+### 画像是共享的，不是每个模型抄一份
+
+```
+engines/mysql.json
+engines/maxcompute.json
+```
+
+模型按 family 名引用：
+
+```json
+{ "name": "hotel_trade", "engine": "maxcompute", "fields": [ ... ] }
+```
+
+**引用一个不存在的画像必须启动即失败** —— 静默置空会让能力检查悄悄关掉，
+那正是这套设计要消灭的失败模式。两侧都会抛异常并列出可用画像。
+
+画像文件由 Dialect 导出，有测试盯着它别漂移：一旦方言改了能力却忘了重新导出，
+`EngineProfileTest` 就红。
+
 ### 引擎画像来自 Dialect，不是手写 JSON
 
 ```java

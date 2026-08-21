@@ -42,7 +42,7 @@ scripts/test.sh      # 跑 Java 与 Python 两套测试
 单独运行：
 
 ```bash
-cd java   && mvn test                                  # 245 项
+cd java   && mvn test                                  # 248 项
 cd python && ./.venv/bin/python -m pytest -q           # 260 项
 cd python && ./.venv/bin/python -m sqp.server          # gRPC 服务，默认 :50051
 cd python && ./.venv/bin/python -m sqp.gateway         # 紧凑绑定 HTTP 网关，默认 :8080
@@ -88,6 +88,10 @@ OP_NOT_ALLOWED_ON_FIELD @ /where/type — Operator "like" is not allowed on fiel
 ## 目录结构
 
 ```
+engines/            引擎画像 —— 由 Dialect 导出，模型按 family 名共享引用
+  mysql.json
+  maxcompute.json
+
 schema/             规范形式与模型定义的 JSON Schema —— **可执行契约，非文档摆设**
   query.schema.json   规范形式查询
   model.schema.json   模型定义
@@ -166,6 +170,7 @@ docs/               见上表
 | 执行提示白名单 | `EngineSpec.hint()` —— 未声明即拒绝；引擎原生名一律不接受 |
 | 模型配错要在加载期发现 | `ModelLinter` —— 例如必需分区键指向不可过滤的字段，该模型每次查询都会被拒 |
 | 能力声明来自 Dialect | `Dialect.engineSpec()` —— 声明与实现同一份代码负责，不会漂移 |
+| 画像共享而非每模型一份 | `engines/*.json` 按 family 引用；引用缺失的画像启动即失败 |
 | 值永不进入 SQL 文本 | `SqlBuilder` —— 每个字面量变 `?` 进参数列表，占位符数与参数数严格相等 |
 | 每端点一方法，零重载 | `api/QueryService.java` 六方法；元数据发现拆为 `ModelCatalog` |
 
@@ -199,8 +204,8 @@ gRPC 在 status 非 OK 时会丢弃响应体，而错误信封（含 JSON Pointe
 ## 测试
 
 ```
-Java   245 项  （129 条一致性用例 + 84 条 schema 对账 + 32 项专项，含 SQL 生成）
-Python 260 项  （同样 129 条用例 + 84 条 schema 对账 + 30 项专项 + 17 项 gRPC/网关）
+Java   248 项  （129 条一致性用例 + 84 条 schema 对账 + 35 项专项，含 SQL 生成）
+Python 263 项  （同样 129 条用例 + 84 条 schema 对账 + 33 项专项 + 17 项 gRPC/网关）
 ```
 
 两个实现在全部 129 条用例上逐字节一致：紧凑绑定连**脱糖产出的规范形式**

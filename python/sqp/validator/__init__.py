@@ -26,7 +26,7 @@ from .reader import QueryReader
 from .spec import (
     Capability, CapabilitySupport, EngineSpec, FieldSpec, Limits, ModelRegistry,
     HintSpec, ModelSpec, OperatorSpec, PartitionKey, PhysicalBinding, WeekStart,
-    load_model, model_from_dict,
+    load_engines, load_model, model_from_dict,
 )
 
 __all__ = [
@@ -38,7 +38,7 @@ __all__ = [
     "Capability", "CapabilitySupport", "EngineSpec", "WeekStart",
     "PartitionKey", "PhysicalBinding", "HintSpec", "HintValue",
     "ModelRegistry", "ModelSpec", "FieldSpec", "OperatorSpec", "Limits",
-    "load_model", "model_from_dict",
+    "load_model", "load_engines", "model_from_dict",
     "Query", "Page", "OrderBy", "RequestContext", "QueryOptions",
     "DimensionProjection", "MeasureProjection",
     "And", "Or", "Not", "Comparison", "InList", "Between", "NullCheck",

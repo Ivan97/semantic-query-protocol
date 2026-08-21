@@ -1,0 +1,22 @@
+{
+  "family" : "mysql",
+  "capabilities" : {
+    "nullsOrdering" : "emulated",
+    "caseInsensitiveMatch" : "native",
+    "filteredMeasure" : "native",
+    "comparePeriod" : "unsupported",
+    "scopeAll" : "native",
+    "timeFill" : "unsupported",
+    "orPredicate" : "native",
+    "notPredicate" : "native",
+    "cursorPagination" : "native"
+  },
+  "hints" : [ {
+    "name" : "maxExecutionMs",
+    "type" : "int",
+    "min" : 100,
+    "max" : 300000,
+    "unit" : "ms",
+    "description" : "单条 SQL 最长执行时间"
+  } ]
+}
