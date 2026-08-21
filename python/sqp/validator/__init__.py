@@ -12,7 +12,7 @@
 """
 
 from .ast import (
-    Agg, And, ArgRule, Between, BoundValue, Cluster, Comparison, DimensionProjection,
+    Agg, And, ArgRule, Between, BoundValue, Comparison, DimensionProjection,
     Extension, FieldKind, Fn, InList, Literal, MeasureProjection, Not, NullCheck,
     HintValue, Or, OrderBy, Page, Query, QueryOptions, RequestContext, Ret, Scope,
     TextMatch, Unbounded, ValueType,
@@ -44,7 +44,7 @@ __all__ = [
     "DimensionProjection", "MeasureProjection",
     "And", "Or", "Not", "Comparison", "InList", "Between", "NullCheck",
     "TextMatch", "Extension", "Literal", "BoundValue", "Unbounded",
-    "ValueType", "FieldKind", "Agg", "Cluster", "Scope",
+    "ValueType", "FieldKind", "Agg", "Scope",
     "Fn", "Ret", "ArgRule",
     "ExprCall", "ExprConst", "ExprFieldRef", "ExprNative",
 ]

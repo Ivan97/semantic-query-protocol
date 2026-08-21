@@ -181,7 +181,6 @@ public final class ModelSpecReader {
                 allowedOps,
                 allowedAggs,
                 Agg.fromWire(text(f, "defaultAgg", null)),
-                Cluster.fromWire(text(f, "cluster", "auto")),
                 expr(f.get("expr"), text(f, "name", "")));
     }
 

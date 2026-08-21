@@ -147,7 +147,6 @@ function baseFields(): FieldSpec[] {
       filterable: true,
       allowedAggs: ['sum', 'avg', 'max'],
       defaultAgg: 'sum',
-      cluster: 'auto',
       allowedOps: ['gt', 'gte', 'lt', 'lte', 'between'],
     },
     {
@@ -158,7 +157,6 @@ function baseFields(): FieldSpec[] {
       filterable: true,
       allowedAggs: ['sum'],
       defaultAgg: 'sum',
-      cluster: 'auto',
       allowedOps: ['gt', 'gte'],
     },
     {

@@ -48,7 +48,7 @@
 
     { "name": "gmv", "kind": "measure", "type": "decimal", "unit": "CNY",
       "displayName": "成交金额", "selectable": true, "filterable": true,
-      "allowedAggs": ["sum", "avg", "max"], "defaultAgg": "sum", "cluster": "auto",
+      "allowedAggs": ["sum", "avg", "max"], "defaultAgg": "sum",
       "allowedOps": ["gt", "gte", "lt", "lte", "between"] }
   ],
 

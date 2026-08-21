@@ -138,13 +138,6 @@
         "defaultAgg": {
           "$ref": "#/$defs/agg"
         },
-        "cluster": {
-          "enum": [
-            "auto",
-            "true",
-            "false"
-          ]
-        },
         "expr": {
           "description": "计算字段的取值表达式。属于物理绑定（方言四分法 ④）：和表名、分区列一样是纯服务端配置，不出现在 GetModel 的响应里。调用方看到的仍是一个普通字段。fn 走中性函数闭集（可移植），bindings 走逐方言原生 SQL（显式的引擎绑定），二者互斥。",
           "$ref": "#/$defs/fieldExpr"

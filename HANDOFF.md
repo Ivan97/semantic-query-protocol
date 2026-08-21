@@ -351,6 +351,29 @@ Postgres  ERROR       column "hotel_trade.member_level" must appear in the GROUP
 并且给这条合法形态**配了执行用例**跑两个引擎。展示用例尤其该跑起来，
 因为它是别人照着抄的那一份。
 
+### 第七轮：删掉一个声明，比留着一个不生效的声明好
+
+`groupable` 是「规则抄了三份、唯独没在该在的那层」，`cluster` 更彻底：
+**一份都没有。**
+
+`Cluster{auto,true,false}` 在 proto / schema / 双语言里都有，`ModelJson` 还把它
+发给前端当 UI 契约，文档写着「推断不了时的逃生口」—— 而读它的只有
+`FieldSpec.isClustered`，那个方法两侧都零调用。实测 `cluster:"true"` 的维度谓词
+照样进 WHERE。那段死代码的 `AUTO` 分支本身还是错的（它认为「不在 GROUP BY 里的
+维度」属于组级，照此 `SELECT SUM(gmv) WHERE city='北京'` 会生成没有 GROUP BY 的
+`HAVING city=?`）—— **幸亏它是死的**。
+
+选了删而不是补，理由是<b>它想解决的问题其实是查询期的</b>：有用的那一半是
+`cluster:false`，即「按单笔 gmv ≥ 500 过滤」而不是「按组内总额过滤」。
+那是调用方每次查询的决定，不该由模型一次性定死。模型级 flag 是
+**对的问题、错的形状**，补上去只会把错误的形状固化成兼容包袱。
+
+那个表达力缺口是真的，已单独记进 §8 等待处置。proto 字段号 12 已 `reserved`。
+
+**这一轮的通用教训**：判断一个声明有没有活着，别看它有没有被解析、有没有出现在
+响应里、文档写没写 —— 看**有没有代码读它并据此改变行为**。
+前两样在这三个洞里都齐全，唯独最后一样没有。
+
 ---
 
 ## 7. 已知的坑（我踩过的）
@@ -389,7 +412,7 @@ Postgres  ERROR       column "hotel_trade.member_level" must appear in the GROUP
 | **`submit()` 只报第一条 violation** | README 把「一次报全部问题」列为设计要点，SDK 这条路径却退回成首个即报。根因是形状：信封里 warnings 是列表、error 是单数。控制台因为自己单独跑了一遍校验器所以不受影响，直接用 SDK 的人拿不到全部 |
 | **输出别名会进入 SQL 文本** | 仓库的安全论点写成「没有值能进入 SQL 文本」，实际依赖的是更弱的**「标识符转义正确」**：`as` 来自请求，校验器只查重复，字符集与长度都不限。已实测反引号翻倍转义是对的（注入打不进去），但两件事要补：文档措辞与现实对齐；一致性套件里加别名转义用例 —— 现在**一条都没有**。另外 `MaxComputeDialect.quote` 是 MySQL 那份的逐字复制，而 MaxCompute 永远跑不到执行用例 |
 | **逐方言绑定的内容验不了** | `expr.bindings` 是不透明 SQL，装载期只能检查「当前引擎有没有这一份」。返回类型对不对、引用了哪些列，一概验不了。这不是实现偷懒，是这种形态的固有代价 —— 也正是它应当罕见的理由。要缓解只能靠执行用例（已配）或者接引擎做 `EXPLAIN` |
-| **`cluster` 声明了、导出了、文档写了，没有任何人读** | 与 `groupable` 同一类，但更彻底。`Cluster{auto,true,false}` 在 proto / schema / 双语言里都有，`ModelJson` 还把它发给前端当 UI 契约，[数据模型](docs/data-model.md) 写着「逃生口留在模型侧」—— 而读它的只有 `FieldSpec.isClustered`，**那个方法两侧都零调用**。实测：`cluster:"true"` 的维度谓词照样进 WHERE，`cluster:"false"` 的度量谓词照样进 HAVING，声明完全不起作用。更麻烦的是那段死代码的 AUTO 规则**本身是错的**（它认为「不在 GROUP BY 里的维度」属于组级，照此 `SELECT SUM(gmv) WHERE city='北京'` 会生成没有 GROUP BY 的 `HAVING city=?`）。三个选项：实现它（`Clustering.landsInHaving` 读 `cluster`，AUTO 保持现有的 `kind==MEASURE`）、从协议里删掉它、或者继续放着 —— 第三个与本仓库的立场冲突。**需要拍板** |
+| **协议说不出「单笔 ≥ 500」** | 度量谓词永远是后聚合的：`gmv >= 500` 一定生成 `HAVING SUM(gmv) >= 500`，没法表达「只统计单笔 ≥ 500 的订单」。这是删 `cluster` 时暴露出来的真实缺口 —— `cluster:false` 本来想解决它，但预聚合还是后聚合是**查询期**的选择，模型级 flag 是错的形状。补它是协议变更：在度量谓词上加一个查询期标记，双语言校验器 + `cases.json` + 三个方言 + 执行用例 |
 | **前端没有任何测试** | 没有 vitest、没有 Playwright。目前的保证只有 `tsc strict` + 构建 + 一次人眼确认。三处「类型对但行为错」的高风险点见 §2。优先级低于协议侧，但改前端时要知道自己没有网 |
 | 异步任务生命周期 | `Get`/`Watch` 走内存字典，无调度、无超时回收 |
 | `Explain` 成本预估 | 返回固定值 |

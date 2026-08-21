@@ -22,12 +22,6 @@ option java_outer_classname = "ModelProto";
 // AUTO 覆盖 99% 的情况；保留手动覆盖，是给窗口函数、派生列这类
 // 推断不了的边角留的逃生口 —— 注意逃生口开在模型定义上，
 // 而不是开给调用方，这样既有弹性又不把执行细节泄漏进请求。
-enum Cluster {
-  CLUSTER_AUTO  = 0;
-  CLUSTER_TRUE  = 1;
-  CLUSTER_FALSE = 2;
-}
-
 message FieldSpec {
   string    name         = 1;
   FieldKind kind         = 2;
@@ -51,7 +45,9 @@ message FieldSpec {
 
   repeated Agg allowed_aggs = 10;
   Agg          default_agg  = 11;
-  Cluster      cluster      = 12;
+  // 12 曾经是 Cluster cluster —— 声明了却没有任何实现读它，已移除。
+  // 字段号保留：重用它会让旧客户端把新字段解析成 cluster。
+  reserved 12;
 }
 
 // 扩展运算符声明。不声明元数与值类型，校验器和前端就无法处理它。

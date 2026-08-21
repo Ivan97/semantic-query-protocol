@@ -1,7 +1,6 @@
 package dev.sqp.meta;
 
 import dev.sqp.model.*;
-import java.util.List;
 import java.util.Objects;
 import java.util.Set;
 
@@ -36,7 +35,6 @@ public record FieldSpec(
         Set<String> allowedOps,
         Set<Agg> allowedAggs,
         Agg defaultAgg,
-        Cluster cluster,
         FieldExpr expr) {
 
     public FieldSpec {
@@ -45,7 +43,6 @@ public record FieldSpec(
         Objects.requireNonNull(type, "FieldSpec.type");
         allowedOps  = Set.copyOf(allowedOps  == null ? Set.of() : allowedOps);
         allowedAggs = Set.copyOf(allowedAggs == null ? Set.of() : allowedAggs);
-        if (cluster == null) cluster = Cluster.AUTO;
     }
 
     /** 计算字段：值由 {@link #expr()} 算出，而不是取同名物理列。 */
@@ -58,18 +55,5 @@ public record FieldSpec(
 
     public boolean allowsAgg(Agg agg) {
         return allowedAggs.contains(agg);
-    }
-
-    /**
-     * 该字段上的条件应落 WHERE 还是 HAVING。
-     * 由字段性质推导，不由调用方标记 —— 让调用方标记就必然出现
-     * 「标记与实际不符」的冲突，而冲突时以谁为准是讲不清楚的。
-     */
-    public boolean isClustered(List<String> groupByFields) {
-        return switch (cluster) {
-            case TRUE  -> true;
-            case FALSE -> false;
-            case AUTO  -> kind == FieldKind.MEASURE || !groupByFields.contains(name);
-        };
     }
 }

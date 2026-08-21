@@ -35,12 +35,6 @@ class Agg(str, Enum):
     COUNT_DISTINCT = "countDistinct"
 
 
-class Cluster(str, Enum):
-    AUTO = "auto"
-    TRUE = "true"
-    FALSE = "false"
-
-
 class Ret(str, Enum):
     """返回类型的求法。多态只此一种，不做泛化 —— 泛化的代价是两边校验器都要跟着长。"""
 

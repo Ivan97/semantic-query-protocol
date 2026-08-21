@@ -149,7 +149,6 @@
         "max"
       ],
       "defaultAgg": "sum",
-      "cluster": "auto",
       "allowedOps": [
         "gt",
         "gte",
@@ -168,7 +167,6 @@
         "sum"
       ],
       "defaultAgg": "sum",
-      "cluster": "auto",
       "allowedOps": [
         "gt",
         "gte"

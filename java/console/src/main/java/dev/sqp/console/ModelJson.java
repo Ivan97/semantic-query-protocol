@@ -99,7 +99,6 @@ final class ModelJson {
 
         Agg d = f.defaultAgg();
         Json.putOrNull(n, "defaultAgg", d == null ? null : d.name().toLowerCase());
-        n.put("cluster", f.cluster().name().toLowerCase());
         return n;
     }
 

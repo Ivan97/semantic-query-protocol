@@ -56,8 +56,6 @@ export type Direction = (typeof Direction)[keyof typeof Direction];
 export const NullsOrder = { FIRST: 'first', LAST: 'last' } as const;
 export type NullsOrder = (typeof NullsOrder)[keyof typeof NullsOrder];
 
-export const Cluster = { AUTO: 'auto', TRUE: 'true', FALSE: 'false' } as const;
-export type Cluster = (typeof Cluster)[keyof typeof Cluster];
 
 /** 能力三态。没有第四种「静默降级」—— 见 docs/dialect.md#capabilities。 */
 export const Support = {
@@ -267,7 +265,6 @@ export interface FieldSpec {
   allowedOps: string[];
   allowedAggs?: Agg[];
   defaultAgg?: Agg;
-  cluster?: Cluster;
 }
 
 export interface OperatorSpec {

@@ -121,7 +121,7 @@ web/
 | **④ SQL 预览** | 三件事：SQL 从 `hardenedAst` 对应的查询生成（行级安全已 AND 进去，可见证据是「漏配的是模型不是调用点」）；每个字面量都是 `?`，参数单独列出、**不拼回文本**；`valid:false` 时 `sql: null` —— 校验不过就没有 SQL | [dialect.md · 注入免疫](../docs/dialect.md) |
 | **④ hardenedAst** | 与 AST 页同一个渲染组件。把请求原样的 AST 与 `hardenedAst` 一比，**多出来的那个叶子就是被注入的谓词**，界面上标成「注入」。这棵树只读 —— 它的 pointer 与请求不在同一个坐标系 | [API.md §6](API.md) |
 | **④ 方言对比** | 语法差异藏起来，能力差异说出来。同一查询在 mysql / maxcompute 下并排，`DATE()` vs `DATETRUNC()`、`ISNULL()` vs `IF(… IS NULL)`、`order_time` vs `ds` 一眼可见 | [dialect.md · 同一个查询两份 SQL](../docs/dialect.md) |
-| **⑤ AST 视图** | `clause` 由「字段是不是聚合结果」**推导**，不由调用方标记 —— 标记就必然出现调用方标错、和引擎打架。WHERE / HAVING 用两种颜色区分。点节点用 `pointer` 反查控件，与 ③ 共用同一套定位机制 | [data-model.md · Cluster](../docs/data-model.md) |
+| **⑤ AST 视图** | `clause` 由「字段是不是聚合结果」**推导**，不由调用方标记 —— 标记就必然出现调用方标错、和引擎打架。WHERE / HAVING 用两种颜色区分。点节点用 `pointer` 反查控件，与 ③ 共用同一套定位机制 | [data-model.md · 谓词落 WHERE 还是 HAVING](../docs/data-model.md) |
 | **⑥ 结果表格** | 结果是**列式**的：`select[i]` / `schema[i]` / `columns[i]` 按下标对齐，是同一个对应关系。转置在前端做 —— 行式结构会把列名按「行数 × 列数」重复传输。`nulls[i]` 为 true 的单元格画成 `∅ null`，与空字符串区分 | [data-model.md · 结果列式编码](../docs/data-model.md) |
 | **⑥ 截断与翻页** | `truncatedBy` 不压成一个布尔：`requestLimit` 能接着翻（`nextCursor` → `page.cursor`），`policyLimit` 是模型上限削掉的、**后端不给游标**，所以界面也不给「下一页」，而是说清楚翻不出剩下的 | `JdbcExecutor` 注释 |
 | **⑦ 引擎能力面板** | 能力**三态**，没有第四种「静默降级」。`unsupported` 的能力对应的构建器控件直接禁用并说明原因 —— 让用户在点「运行」之前就知道这个引擎表达不了 | [dialect.md#capabilities](../docs/dialect.md) |

@@ -128,7 +128,7 @@ UI 上值得显示 —— 逐方言原生绑定的代价就是「模型绑死在
     "displayName": "成交金额", "unit": "CNY",
     "selectable": true, "filterable": true, "groupable": false, "temporal": false,
     "allowedOps": ["gt", "gte", "lt", "lte", "between"],
-    "allowedAggs": ["sum", "avg", "max"], "defaultAgg": "sum", "cluster": "auto"
+    "allowedAggs": ["sum", "avg", "max"], "defaultAgg": "sum"
   }],
   "operators": [{ "name": "x:geo:within", "arity": 2,
                   "valueTypes": ["decimal", "decimal"], "description": "..." }],

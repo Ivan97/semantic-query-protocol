@@ -11,7 +11,7 @@ from pathlib import Path
 
 from enum import Enum
 
-from .ast import Agg, Cluster, FieldKind, Fn, Literal, ValueType
+from .ast import Agg, FieldKind, Fn, Literal, ValueType
 
 
 class Capability(str, Enum):
@@ -179,7 +179,6 @@ class FieldSpec:
     allowed_ops: frozenset[str] = frozenset()
     allowed_aggs: frozenset[Agg] = frozenset()
     default_agg: Agg | None = None
-    cluster: Cluster = Cluster.AUTO
     #: 非空即**计算字段**：值不来自同名列，而是由表达式算出来。
     #: 这对调用方完全透明 —— 它看到的还是一个普通字段，安全边界与 UI 契约一件不变。
     expr: object | None = None
@@ -194,19 +193,6 @@ class FieldSpec:
 
     def allows_agg(self, agg: Agg) -> bool:
         return agg in self.allowed_aggs
-
-    def is_clustered(self, group_by_fields: list[str]) -> bool:
-        """条件应落 WHERE 还是 HAVING —— 由字段性质推导，不由调用方标记。
-
-        让调用方标记就必然出现「标记与实际不符」的冲突，
-        而冲突时以谁为准是讲不清楚的。推导则天然无冲突。
-        """
-        if self.cluster is Cluster.TRUE:
-            return True
-        if self.cluster is Cluster.FALSE:
-            return False
-        return self.kind is FieldKind.MEASURE or self.name not in group_by_fields
-
 
 @dataclass(frozen=True, slots=True)
 class OperatorSpec:
@@ -470,7 +456,6 @@ def model_from_dict(d: dict, engines: dict[str, EngineSpec] | None = None) -> Mo
                 allowed_ops=frozenset(f.get("allowedOps", [])),
                 allowed_aggs=aggs,
                 default_agg=Agg(f["defaultAgg"]) if f.get("defaultAgg") else None,
-                cluster=Cluster(f.get("cluster", "auto")),
                 expr=_expr(f.get("expr"), f["name"]),
             )
         )
