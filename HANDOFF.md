@@ -25,17 +25,16 @@ gRPC 服务端 + HTTP 网关 + SQL 方言层 + 跨语言一致性套件。
 ## 2. 当前状态
 
 ```
-Java   248 项测试   Python 263 项测试   全绿
-129 条一致性用例，两个实现逐字节一致
+Java   288 项测试   Python 263 项测试   全绿
+158 条一致性用例（129 条跨语言 + 29 条执行）
 56 个错误码 / 6 个告警码，55 个被用例覆盖
-11 篇文档（README + HANDOFF + docs/ 9 篇），内部链接零失效
-工作区干净，全部已提交
+Java 拆成四个 Maven 模块，依赖单向
 ```
 
 | 模块 | 状态 |
 |---|---|
 | 协议定义（proto + JSON Schema） | ✅ |
-| 规范形式绑定（Canonical JSON） | ✅ 双语言 |
+| 规范形式绑定（Canonical JSON） | ✅ 双语言，**只有读没有写**（见 §8） |
 | 紧凑形式绑定（query string） | ✅ 双语言 + HTTP 网关 |
 | protobuf 绑定 | ✅ Python（gRPC 服务端） |
 | 校验器 | ✅ 双语言，结构 + 语义两趟 |
@@ -44,7 +43,22 @@ Java   248 项测试   Python 263 项测试   全绿
 | 分区裁剪约束 | ✅ |
 | 模型定义 lint | ✅ 双语言 |
 | SQL 方言层 | ✅ **仅 Java**（MySQL / MaxCompute） |
-| 真实执行引擎 | ❌ 见 §8 |
+| **JDBC 执行器** | ✅ 接本地 MySQL，29 条用例断言结果集 |
+| **控制台服务端 + React 前端** | ✅ 开发用，非生产组件 |
+| 生产级执行引擎 | ❌ 见 §8 |
+
+### Java 模块划分
+
+拆模块不是为了好看，是为了让一条设计决定**在结构上无法被违背**。
+`HANDOFF §5` 写着「Dialect 只在 Java 侧，它是 Executor 内部的一层，不是协议的一部分」——
+以前这是注释，现在是依赖方向：
+
+```
+console  ->  engine-jdbc  ->  sdk  ->  protocol
+```
+
+`protocol` 不依赖 `engine-jdbc`，所以协议层**永远不可能**引用到某个具体方言。
+反向引用直接编译失败。注释会漂移，依赖方向不会。
 
 ---
 
@@ -53,7 +67,19 @@ Java   248 项测试   Python 263 项测试   全绿
 ```bash
 cd /Users/ivan97/workspace/semantic-query-protocol
 scripts/setup.sh      # 建 venv、装依赖、生成 protobuf 绑定
+docker compose -f docker/compose.yaml up -d --wait   # 本地 MySQL :13306
 scripts/test.sh       # 跑两侧全部测试
+```
+
+**执行用例需要 MySQL 容器**。没起容器时它们**跳过而不是失败** ——
+不该让没起容器的人以为代码坏了。但反过来：只看到 PASS 不代表执行用例跑过了，
+要看 Skipped 计数。
+
+想看界面（模型浏览 / 查询构建 / SQL 预览 / AST 视图）：
+
+```bash
+scripts/console.sh                     # Java 服务端 :8090（会顺带拉起 MySQL）
+cd web && npm install && npm run dev    # 前端 :5173
 ```
 
 **Java 需要 JDK 21**（用了 sealed interface + record）。本机是
@@ -77,11 +103,17 @@ curl "localhost:8080/v1/models/hotel_trade/rows?select=city&mobile.op=like&mobil
 schema/          JSON Schema —— 可执行契约，不是文档摆设
 engines/         引擎画像，由 Java Dialect 导出
 proto/sqp/v1/    protobuf 定义 + gRPC 服务
-conformance/     129 条跨语言用例 + 3 个模型 fixture      ← 核心资产
-java/            DTO / 服务接口 / 校验器 / 紧凑绑定 / SQL 方言
+conformance/     129 条跨语言用例 + 29 条执行用例 + 3 个模型 fixture   ← 核心资产
+java/            四个 Maven 模块（见 §2）
+  protocol/        协议层。不知道任何引擎的存在
+  sdk/             接口与信封 DTO
+  engine-jdbc/     方言 + JDBC 执行器。不是协议的一部分
+  console/         测试用 HTTP 服务端，非生产组件
 python/          校验器 / protobuf 适配 / gRPC 服务端 / HTTP 网关
+web/             React 控制台
+docker/          本地 MySQL：compose + 建表 + 种子数据
 docs/            9 篇设计文档
-scripts/         setup / test / gen-proto
+scripts/         setup / test / console / gen-proto
 ```
 
 **要改协议，先改 `conformance/`。**见 §6。
@@ -105,7 +137,10 @@ scripts/         setup / test / gen-proto
 | 能力三态，没有第四种「静默降级」 | 引擎自作主张换近似实现是最难查的 bug | [方言适配](docs/dialect.md#capabilities) |
 | hint 白名单 + 中立命名，绝不自由透传 | 绑死引擎 / 无法审计 / 是注入面 | [方言适配](docs/dialect.md#hints) |
 | 引擎画像由 Dialect 给出，不手写 | 声明与实现同一份代码负责，不会漂移 | [方言适配](docs/dialect.md) |
-| Dialect 只在 Java 侧 | 它是 Executor 内部的一层，不是协议的一部分 | 本文 §2 |
+| Dialect 只在 Java 侧 | 它是 Executor 内部的一层，不是协议的一部分。**已由模块边界强制**：protocol 不依赖 engine-jdbc | 本文 §2 |
+| 结果列式而非行式 | 行式结构把列名按「行数 × 列数」重复传输，宽结果集下体积差 3–10 倍 | `Column` 类注释 |
+| 结果值统一用字符串承载 | 类型由 schema 给出。中途经过一次 double 就再也回不来了 | `Column` 类注释 |
+| 行数上限兜底在 Executor，不在 SqlBuilder | `page` 可选，不写 limit 时生成的 SQL 里没有 LIMIT。**别去 SqlBuilder 里补** —— 那是为保护一个消费者改所有人共用的生成语义。上限落在会撑爆的那一层（`ps.setMaxRows`），且撞上时报 `truncatedBy: policyLimit` 而非静默截断 | `JdbcExecutor` 类注释 |
 | 行级安全声明式，不是命令式钩子 | 漏配的是模型（数量少两个数量级），不是调用点 | [架构](docs/architecture.md) |
 | 每端点一方法，零重载 | 对照 `OlapAdHocQueryService` 9 重载与 Bean Searcher 20 方法 | [接口定义](docs/api.md) |
 
@@ -124,6 +159,7 @@ scripts/         setup / test / gen-proto
    - 规范形式规则 → `conformance/cases.json`
    - 紧凑形式 → `compact-cases.json`
    - 能力 / 分区 / 提示 / lint → 各自的文件
+   - **SQL 生成对不对 → `execution-cases.json`**（断言结果集，仅 Java）
 2. 加错误码：`java/…/validate/ErrorCode.java` + `python/sqp/validator/errors.py`
 3. 实现：
    - **结构性**（不需要模型元数据）→ `json/QueryReader.java` + `validator/reader.py`
@@ -138,13 +174,69 @@ scripts/         setup / test / gen-proto
 **验证不要只看「两边都绿」**：把两边逐条输出 dump 出来 `diff`。
 这个仓库历史上每一批都这么验的。
 
+### 关于 SQL 生成，字符串断言是不够的
+
+`SqlGenerationTest` 的断言全是字符串比对。字符串对能证明的只有
+「生成的字符串长这样」，证明不了这串 SQL 引擎能解析，更证明不了它算得对。
+
+引入 `execution-cases.json`（真连 MySQL、逐行比对结果）时，
+立刻抓出三个此前**全绿**的缺陷：
+
+| 缺陷 | 为什么字符串断言看不见 | 表现 |
+|---|---|---|
+| MySQL 方言忽略 `PartitionKey.format` | SQL 文本里那个位置只是 `?`，格式化发生在参数值上 | `ds = '2026-01-05'` 打在 `'20260105'` 上，**静默返回空集**；带聚合时更隐蔽，返回的是一行 NULL 而不是零行 |
+| HAVING 用裸列名 | 别名恰好等于字段名时 MySQL 会解析成 SELECT 别名，蒙混过关 | 别名一改就 `Unknown column 'gmv' in 'having clause'` |
+| 优化器提示放在 `SELECT` 之前 | 文本里确实有那串提示 | MySQL 当成普通注释，提示走完「白名单 → 校验 → 中立名映射」整条链路后**无声作废** |
+
+三个都是同一类：**失败是静默的**。这正是协议反复要挡的东西，
+而它们能活到今天，恰恰因为验证手段停在了字符串层面。
+
+**新增方言时，务必给它配执行用例**，别只加字符串断言。
+
+### 第二轮：修 bug 会引入 bug
+
+上面第二条（HAVING 用裸列名）的修复本身又引入了一个更糟的：
+改成按「同名字段的默认聚合」拼 `SUM(col)`，于是**带条件的度量**在 select 里是
+`SUM(CASE WHEN channel='app' THEN gmv END)`、在 HAVING 里却是 `SUM(gmv)` ——
+过滤打在一个用户根本看不见的数上。结果里那一列写着 1400，筛选条件写着 ≥2000，
+而它通过了，因为它未过滤的总和是 2300。
+
+而且是**倒退**：旧代码那个「别名碰巧对」的写法在这个场景下语义反而是正确的。
+
+教训值得单记：去掉「依赖别名」之后，正确的依赖对象是**投影本身**，
+不是「同名字段的默认聚合」。现在的规则是三段式 ——
+有同名输出列就用它；只有一种聚合形态就用那一种；
+多种形态又没有同名列就**报错**（`AmbiguousMeasureException` → `INVALID_REQUEST`），
+因为「均值 ≥ 1500」和「总和 ≥ 1500」是两个不同的问题，挑一个是在替调用方做决定。
+
+**同一批还查出几处同类形状**，都已修，列在这里是因为它们的形状会反复出现：
+
+| 形状 | 具体表现 |
+|---|---|
+| `default ->` 吃掉 sealed 的穷尽性保护 | `PartitionValues.raw` 把 record 的 toString 当分区值绑进去，`ds >= 'Relative[expr=-P1D, ...]'`。改成穷尽 switch：加新字面量类型会**编译失败**，而不是运行时悄悄错 |
+| 解不出来就当默认值 | 游标解析失败返回 `offset=0`，也就是「回到第一页」，而调用方以为在翻第 51 页。现在报错 |
+| 缓存键少了维度 | 幂等键只按调用方给的字符串查，不比对 tenant / actor / 查询指纹 —— 两个前端都用 `"retry-1"` 就会拿到对方的结果集，且校验与行级安全全在那个 return 之后 |
+| 二选一写成了三元表达式 | 模型声明了 rowFilter 时，主体级 provider 再也不会被调用。加一条过滤等于摘掉另一条 |
+| 端点自己拼 SQL 就在管道之外 | 候选值联想绕过了 `allowedOps`（`mobile` 不许前缀匹配，却能从联想接口一个字符一个字符试出来）也没有行级安全。已改成走 `ValidatingQueryService` —— **只要一个端点自己拼 SQL，它就永远在那条「不可绕过的链」之外，漏掉哪一条只是时间问题** |
+
+**一致性套件的覆盖缺口也是真的**：这些能被执行用例抓到的问题之所以没被抓到，
+是因为 27 条用例恰好绕开了它们（filtered measure 从不与 HAVING 同时出现、
+没有一条对同一度量用两种聚合、执行套件直接调 executor 因而完全绕开了
+`ValidatingQueryService`）。已补齐。
+
+**推论：新增 SQL 生成分支时，和新增方言一样要配执行用例。**
+
 ---
 
 ## 7. 已知的坑（我踩过的）
 
 | 坑 | 说明 |
 |---|---|
-| **默认拒绝会抓住你的 fixture** | 踩过 3 次：写用例时用了一个不允许该运算符的字段，报错是对的，错的是 fixture |
+| **默认拒绝会抓住你的 fixture** | 踩过 4 次：写用例时用了一个不允许该运算符的字段（或漏了 `like` 的 `escape`），报错是对的，错的是 fixture |
+| **MySQL 容器的中文是双重编码的，而且看起来是对的** | 镜像自带客户端默认 `character_set_client=latin1`，init 脚本的 UTF-8 被按 latin1 读入再转 utf8mb4；因为 `character_set_results` 也是 latin1，用同一个客户端 SELECT 出来又对称解回去，**显示完全正确**。第一次核对 fixture 就是这么被骗过去的。验证中文要看 `HEX()` 与 `LENGTH()`，不要看显示的字。详见 [docker/README](docker/README.md#charset) |
+| MySQL 8.4 移除了 `--skip-character-set-client-handshake` | 连变量形态也没了，服务端堵不住，只能在 init 脚本里 `SET NAMES utf8mb4` |
+| `mvn exec:java` 用的是本地仓库的 jar | 改完 engine-jdbc 后不 `install` 就起 console，跑的还是旧代码。现象是「代码明明改了但行为没变」。`scripts/console.sh` 里已经带上 install |
+| 字符串断言证明不了 SQL 是对的 | 三个此前全绿的缺陷都是执行用例抓出来的，见 §6 末尾 |
 | Jackson `IntNode(50) ≠ LongNode(50)` | 比较 JSON 时要用数值感知比较器，见 `CompactConformanceTest.NUMERIC_AWARE` |
 | 断言 SQL 无注入要写准 | 别名 `gmv_vip` 含 `vip`（按子串查误报）；`DATETRUNC(x,'dd')` 的 `'dd'` 是方言常量（按「无字符串字面量」查误判）。**断言对象是「请求来的值」** |
 | `fromWire(x)` 返回 null 的 API 形状 | 天然诱导静默降级。这个仓库因此出过 7 个洞，现已堵上并有用例 |
@@ -160,13 +252,52 @@ scripts/         setup / test / gen-proto
 
 | 项 | 为什么没做 |
 |---|---|
-| 真实执行引擎 | `EchoExecutor` 按 select 形状造结构正确的假数据。接真引擎需要集群和授权 |
+| 生产级执行引擎 | **MySQL 已接通**（`JdbcExecutor` + Docker）。MaxCompute 这类仍需集群与授权，因此它的方言只能继续靠字符串断言 + 人工审 —— 这个不对称是要接受的 |
+| 规范形式 writer | Java 只有 `QueryReader`（JSON → Query），没有反向的。因此 `Query` 回写不成 JSON，控制台的 explain 只能返回 AST 树而不是加固后的规范形式。补上它不难，且能顺带做 round-trip 用例 |
+| Python 侧执行 | `EchoExecutor` 仍按 select 形状造假数据。Python 没有方言层（这是刻意的），要执行就得先决定方言层是否跨语言 |
+| **MySQL 游标是 offset，且不要求 ORDER BY** | 游标里编的就是行偏移，把 offset 的全部不稳定性继承了（并发写、优化器换计划都会让两次 LIMIT/OFFSET 的行序不同），只是套了层 base64。改成 keyset 分页要求游标编排序键值、且拒绝无全序 ORDER BY 的查询 —— 是设计变更，不该顺手做 |
+| **`bytesScanned` 恒为 0** | 「扫了 0 字节」与「不知道扫了多少」在结构上分不开，任何基于它的成本闸门都会一律放行。协议在别处的态度是三态而不是二态，这里也该是 null。但 `QueryStats` 用的是 `long` 不是 `Long`，改成可空是 SDK 的形状变更 |
+| **`submit()` 只报第一条 violation** | README 把「一次报全部问题」列为设计要点，SDK 这条路径却退回成首个即报。根因是形状：信封里 warnings 是列表、error 是单数。控制台因为自己单独跑了一遍校验器所以不受影响，直接用 SDK 的人拿不到全部 |
+| **输出别名会进入 SQL 文本** | 仓库的安全论点写成「没有值能进入 SQL 文本」，实际依赖的是更弱的**「标识符转义正确」**：`as` 来自请求，校验器只查重复，字符集与长度都不限。已实测反引号翻倍转义是对的（注入打不进去），但两件事要补：文档措辞与现实对齐；一致性套件里加别名转义用例 —— 现在**一条都没有**。另外 `MaxComputeDialect.quote` 是 MySQL 那份的逐字复制，而 MaxCompute 永远跑不到执行用例 |
 | 异步任务生命周期 | `Get`/`Watch` 走内存字典，无调度、无超时回收 |
 | `Explain` 成本预估 | 返回固定值 |
 | Arrow 结果编码 | 协议已定义，是纯工程量 |
 | SDK 代码生成 | schema 已就位，接生成器即可 |
 | 除零与 decimal 舍入的实际计算 | 语义已在 [语义细则](docs/semantics.md) 规范，等引擎 |
 | `OFFSET_EXCEEDS_MAX` | 唯一未覆盖的错误码。协议用游标分页，请求里没有 offset，该限制只能由引擎解码游标时执行。**保留码而非删除**，是为了让引擎侧报错有同族标识 |
+
+### 一个协议层的空缺（新发现，未修，需要你拍板）
+
+OR 里混合**行级谓词**与**组级谓词**，且那个维度不在 GROUP BY 里时，
+校验期放行，执行期由引擎报错：
+
+```json
+"select": [ { "kind": "measure", "measure": "gmv", "as": "total" } ],
+"where":  { "type": "or", "operands": [
+             { "type": "eq",  "field": "city", "value": { "t": "string", "v": "北京" } },
+             { "type": "gte", "field": "gmv",  "value": { "t": "decimal", "v": "500" } } ] }
+```
+
+生成 `HAVING (\`city\` = ? OR SUM(\`gmv\`) >= ?)`，没有 GROUP BY，
+MySQL 报 `Unknown column 'city' in 'having clause'`。
+
+这个查询**语义本身就是病的**：「gmv 总和，条件是（这一行的 city 是北京 或 总和 >= 500）」——
+OR 的两侧在不同的聚合层级上，没法一致求值。
+
+按仓库自己的原则，这应当在**校验期**拒绝而不是让引擎抛：
+「让引擎在运行时抛一个 `ODPS-0130071` 远不如在校验期告诉调用方」（[方言适配](docs/dialect.md)）。
+
+**没有直接修**，因为这是协议变更而不是实现修补：要加新错误码、
+要在双语言校验器里实现、要配一致性用例。规则怎么定也有取舍 ——
+是「OR 两侧的聚合层级必须一致」，还是更宽的「组级谓词引用的维度必须在 GROUP BY 里」。
+两者拒绝的集合不一样。这个决定该你来做。
+
+现状不算危险：**它是响亮地失败，不是静默地给错结果**。
+
+其余边界组合已验证正常：`NOT` 套度量生成 `HAVING NOT (SUM(...) >= ?)`；
+同一度量在 select 里用两种聚合时，HAVING 取列序上第一个（确定且与结果列一致）。
+
+---
 
 **时区库差异**是已知的跨实现边界：Java 21 有 604 个时区、Python 3.12 有 598 个。
 常用时区一致，冷门时区可能一边认一边不认。要彻底消除需内置白名单，
@@ -178,10 +309,13 @@ scripts/         setup / test / gen-proto
 
 按「决策成本」排，不是按工作量：
 
-1. **接一个真实引擎跑通端到端** —— 需要你的环境与授权，这是唯一卡在外部条件上的
+1. **规范形式 writer** —— 纯工程，且能顺带做 JSON → Query → JSON 的 round-trip 用例，
+   补上协议绑定目前只有单向的缺口。控制台的 explain 也就能返回真正的加固后查询
 2. **SDK 生成** —— schema 已就位，纯工程
-3. **Arrow 编码** —— 纯工程
-4. **异步生命周期** —— 需要决定用什么做任务存储
+3. **Arrow 编码** —— 纯工程。现在有真数据了，这件事才有意义
+4. **异步生命周期** —— 需要决定用什么做任务存储。同样，有了真引擎才谈得上「长任务」
+5. **接生产引擎** —— 仍然卡在你的环境与授权上。但本地 MySQL 已经把
+   「生成的 SQL 到底对不对」这个最大的未验证假设消掉了大半
 
 如果目标是**在现有系统上落地**而不是继续完善这个参考实现，
 [适用场景 · 引入路径](docs/use-cases.md) 里那四步更值得看：

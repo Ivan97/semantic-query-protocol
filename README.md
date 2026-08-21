@@ -42,10 +42,18 @@ scripts/setup.sh     # 建 venv、装依赖、生成 protobuf 绑定
 scripts/test.sh      # 跑 Java 与 Python 两套测试
 ```
 
+想看生成的 SQL 真的跑起来、并且有个界面：
+
+```bash
+docker compose -f docker/compose.yaml up -d --wait   # 本地 MySQL，:13306
+scripts/console.sh                                    # Java 服务端 :8090
+cd web && npm install && npm run dev                  # 控制台前端 :5173
+```
+
 单独运行：
 
 ```bash
-cd java   && mvn test                                  # 248 项
+cd java   && mvn test                                  # 288 项
 cd python && ./.venv/bin/python -m pytest -q           # 263 项
 cd python && ./.venv/bin/python -m sqp.server          # gRPC 服务，默认 :50051
 cd python && ./.venv/bin/python -m sqp.gateway         # 紧凑绑定 HTTP 网关，默认 :8080
@@ -106,14 +114,27 @@ proto/sqp/v1/       规范数据模型与 gRPC 服务定义
   model.proto         语义模型元数据、字段能力、资源上限
   service.proto       QueryService 九方法、结果、错误
 
-java/               Java 21 —— DTO、服务接口、校验器
-  dev/sqp/model/      sealed interface + record 的语义模型（23）
-  dev/sqp/meta/       模型元数据（5）
-  dev/sqp/api/        服务接口与结果类型（15）
-  dev/sqp/json/       规范形式读取：严格模式 + JSON Pointer 追踪（3）
-  dev/sqp/validate/   校验器（6）
-  dev/sqp/compact/    紧凑绑定解析器（2）
-  dev/sqp/sql/        Dialect + SqlBuilder + MySQL/MaxCompute 参考实现（5）
+java/               Java 21 —— 四个 Maven 模块，依赖单向：
+                    console -> engine-jdbc -> sdk -> protocol
+
+  protocol/         协议层。除 Jackson 外零依赖，【不知道任何引擎的存在】
+    dev/sqp/model/      sealed interface + record 的语义模型（24）
+    dev/sqp/meta/       模型元数据与字段能力（13）
+    dev/sqp/json/       规范形式读取：严格模式 + JSON Pointer 追踪（3）
+    dev/sqp/validate/   校验器（8）
+    dev/sqp/compact/    紧凑绑定解析器（2）
+
+  sdk/              调用方与实现方共用的那一层
+    dev/sqp/api/        服务接口、响应信封、错误模型、执行引擎 SPI（15）
+
+  engine-jdbc/      引擎侧。【不是协议的一部分】—— 模块边界让这句话
+                    不再只是注释：protocol 不依赖它，因此协议层
+                    永远不可能引用到某个具体方言
+    dev/sqp/sql/        Dialect + SqlBuilder + MySQL/MaxCompute 参考实现（7）
+    dev/sqp/jdbc/       JdbcExecutor —— 把生成的 SQL 真的交给引擎执行（1）
+
+  console/          测试用 HTTP 服务端，给 web/ 下的控制台供数（8）
+                    不是生产组件：无鉴权、无限流、只绑回环
 
 python/             Python 3.12 —— 校验器、protobuf 适配器、gRPC 服务端
   sqp/validator/      与 Java 结构同构的校验器（含紧凑绑定解析器 compact.py）
@@ -130,6 +151,13 @@ conformance/        跨语言一致性套件
   partition-cases.json        分区裁剪约束 12 条用例
   hint-cases.json             执行提示白名单 12 条用例
   lint-cases.json             模型定义 lint 17 条用例
+  execution-cases.json        执行 29 条用例 —— 断言【结果集】而不是 SQL 文本
+
+docker/             本地 MySQL：compose + 建表 + 种子数据
+                    期望值可手算复核，见 docker/README.md
+
+web/                React 控制台。模型浏览、查询构建、校验定位、
+                    SQL 预览、AST 视图、结果表格
 
 docs/               见上表
 ```
@@ -207,8 +235,8 @@ gRPC 在 status 非 OK 时会丢弃响应体，而错误信封（含 JSON Pointe
 ## 测试
 
 ```
-Java   248 项  （129 条一致性用例 + 84 条 schema 对账 + 35 项专项，含 SQL 生成）
-Python 263 项  （同样 129 条用例 + 84 条 schema 对账 + 33 项专项 + 17 项 gRPC/网关）
+Java   288 项  （protocol 235 + engine-jdbc 47 + console 6）
+Python 263 项  （129 条用例 + 84 条 schema 对账 + 33 项专项 + 17 项 gRPC/网关）
 ```
 
 两个实现在全部 129 条用例上逐字节一致：紧凑绑定连**脱糖产出的规范形式**
@@ -217,15 +245,26 @@ Python 263 项  （同样 129 条用例 + 84 条 schema 对账 + 33 项专项 + 
 **schema 是可执行契约**：两个语言各自的 JSON Schema 校验器，对全部 84 条查询的
 结构性裁决必须与各自读取器**完全一致** —— 一边接受另一边拒绝就是漂移，测试会红。
 
+**执行用例断言结果集，不断言 SQL 文本**。`execution-cases.json` 的 29 条会把
+Dialect 生成的 SQL 交给真实 MySQL 执行，逐行比对结果 ——
+字符串断言能证明「生成的字符串长这样」，证明不了这串 SQL 引擎能解析、
+更证明不了它算得对。这组在没起 Docker 时**跳过而不是失败**，
+所以只看到 PASS 不代表它们跑过了，要看 Skipped 计数。
+
+引入这一组时立刻抓出了三个此前全绿的缺陷：MySQL 方言忽略分区值格式声明
+（静默返回空集）、HAVING 引用裸列名（别名与字段名不同时报 Unknown column）、
+优化器提示放在 `SELECT` 之前（被当成注释静默丢弃）。
+
 ---
 
 ## 未实现的部分
 
-参考实现聚焦于**协议与校验**，不含真实执行引擎。诚实标注，避免误以为已就绪：
+参考实现聚焦于**协议与校验**。诚实标注，避免误以为已就绪：
 
 | 项 | 状态 |
 |---|---|
-| 真实执行引擎 | `EchoExecutor` 按 select 形状造结构正确的假数据 |
+| 真实执行引擎 | **MySQL 已接通**（`JdbcExecutor` + Docker 容器），29 条执行用例逐行比对结果。生产级引擎（MaxCompute 等）仍需集群与授权；Python 侧的 `EchoExecutor` 仍是造假数据 |
+| 规范形式 writer | Java 只有 `QueryReader`（JSON → Query），没有反向的 writer，因此 Query 无法回写成规范形式 JSON |
 | 异步任务生命周期 | `Get` / `Watch` 走内存字典，无真正调度 |
 | `Explain` 成本预估 | 返回固定值 |
 | Arrow 结果编码 | 协议已定义，未实现 |
