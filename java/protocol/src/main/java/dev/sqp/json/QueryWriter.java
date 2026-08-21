@@ -126,7 +126,7 @@ public final class QueryWriter {
                 if (d.fill() != null) {
                     ObjectNode f = n.putObject("fill");
                     if (d.fill().mode() != null) f.put("mode", d.fill().mode().wire());
-                    if (d.fill().range() != null) f.put("range", d.fill().range());
+                    if (d.fill().range() != null) f.put("range", d.fill().range().wire());
                 }
                 n.put("as", d.as());
             }

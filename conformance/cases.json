@@ -2279,6 +2279,66 @@
       "expect": {
         "valid": true
       }
+    },
+    {
+      "name": "valid/fill-range-data-bounds",
+      "note": "range 是封闭集合的两个合法取值之一。queryBounds 补到请求范围的两端，dataBounds 只补实际有数据的首尾之间 —— 折线图上前者会在两头拖出一段零，后者干脆不显示那段时间。「这段时间没有业务」与「这段时间没有数据」是两回事。",
+      "query": {
+        "model": "hotel_trade",
+        "select": [
+          {
+            "kind": "dimension",
+            "field": "order_time",
+            "granularity": "day",
+            "fill": {
+              "mode": "zero",
+              "range": "dataBounds"
+            },
+            "as": "ds"
+          }
+        ],
+        "context": {
+          "tenant": "fliggy",
+          "actor": "user:1",
+          "purpose": "test"
+        }
+      },
+      "expect": {
+        "valid": true
+      }
+    },
+    {
+      "name": "err/fill-range-unknown",
+      "note": "range 此前是自由字符串，取值只写在 proto 的注释里（// \"queryBounds\" | \"dataBounds\"）而无人执行：两个读取器都是取到就用、取不到给默认值，JSON Schema 也只写 type: string。于是这条查询一路绿灯。「未知枚举值不得静默丢弃」这条不变量此前只落到了六个【类型就是 enum】的字段上，漏掉的正是这个伪装成字符串的。",
+      "query": {
+        "model": "hotel_trade",
+        "select": [
+          {
+            "kind": "dimension",
+            "field": "order_time",
+            "granularity": "day",
+            "fill": {
+              "mode": "zero",
+              "range": "totalNonsense"
+            },
+            "as": "ds"
+          }
+        ],
+        "context": {
+          "tenant": "fliggy",
+          "actor": "user:1",
+          "purpose": "test"
+        }
+      },
+      "expect": {
+        "valid": false,
+        "violations": [
+          {
+            "code": "ENUM_VALUE_UNKNOWN",
+            "target": "/select/0/fill/range"
+          }
+        ]
+      }
     }
   ]
 }

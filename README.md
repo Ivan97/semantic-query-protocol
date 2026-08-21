@@ -53,8 +53,8 @@ cd web && npm install && npm run dev                  # 控制台前端 :5173
 单独运行：
 
 ```bash
-cd java   && mvn test                                  # 493 项
-cd python && ./.venv/bin/python -m pytest -q           # 388 项
+cd java   && mvn test                                  # 503 项
+cd python && ./.venv/bin/python -m pytest -q           # 398 项
 cd python && ./.venv/bin/python -m sqp.server          # gRPC 服务，默认 :50051
 cd python && ./.venv/bin/python -m sqp.gateway         # 紧凑绑定 HTTP 网关，默认 :8080
 ```
@@ -236,17 +236,17 @@ gRPC 在 status 非 OK 时会丢弃响应体，而错误信封（含 JSON Pointe
 ## 测试
 
 ```
-Java   493 项  （protocol 322 + sdk 35 + engine-jdbc 127 + console 9）
-Python 388 项
+Java   503 项  （protocol 328 + sdk 38 + engine-jdbc 128 + console 9）
+Python 398 项
 ```
 
-`conformance/` 里 **166 条跨语言用例**驱动两个实现（另有 46 条执行用例仅 Java 侧跑）。
+`conformance/` 里 **169 条跨语言用例**驱动两个实现（另有 46 条执行用例仅 Java 侧跑）。
 其余是各语言自有的专项测试：schema 对账、gRPC / 网关、writer 的 round-trip 与幂等。
 
-两个实现在全部 166 条用例上逐字节一致：紧凑绑定连**脱糖产出的规范形式**
+两个实现在全部 169 条用例上逐字节一致：紧凑绑定连**脱糖产出的规范形式**
 都完全相同，能力校验连 **warnings** 都完全相同。
 
-**schema 是可执行契约**：两个语言各自的 JSON Schema 校验器，对全部 99 条查询的
+**schema 是可执行契约**：两个语言各自的 JSON Schema 校验器，对全部 101 条查询的
 结构性裁决必须与各自读取器**完全一致** —— 一边接受另一边拒绝就是漂移，测试会红。
 
 **执行用例断言结果集，不断言 SQL 文本**。`execution-cases.json` 的 38 条 × 2 个引擎会把
@@ -278,7 +278,7 @@ MySQL 的 `CONCAT` 传染 NULL —— 照函数名翻译会得到一个合法、
 | Arrow 结果编码 | 协议已定义，未实现 |
 | 紧凑绑定的执行 | 解析与校验已实现；网关未接执行引擎 |
 | `maxOffset` 执行 | 校验器不产生该错误，留给引擎（[原因](docs/api.md#关于-offset_exceeds_max)） |
-| 时间序列缺口补齐（`fill`） | 协议已定义，校验器只做能力检查，无实际补齐 —— 交给前端自己补，月粒度与闰日上出错是迟早的事 |
+| 时间序列缺口补齐（`fill`） | 协议已定义，校验器只做能力检查，无实际补齐 —— 交给前端自己补，月粒度与闰日上出错是迟早的事。**但生成器不会静默丢掉它**：表达不了就抛 `QUERY_NOT_TRANSLATABLE` |
 
 ---
 

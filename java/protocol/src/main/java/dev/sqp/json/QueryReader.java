@@ -173,7 +173,12 @@ public final class QueryReader {
         if (n == null || !n.isObject()) return null;
         strict(n, ptr, K_FILL);
         FillMode m = enumOf(n, "mode", ptr, FillMode::fromWire, wires(FillMode.values()));
-        return m == null ? null : new Fill(m, str(n, "range", "queryBounds"));
+        // range 走 enumOf：未知取值报 ENUM_VALUE_UNKNOWN，绝不静默当成默认值。
+        // 键缺失才落到 QUERY_BOUNDS
+        FillRange r = n.has("range")
+                ? enumOf(n, "range", ptr, FillRange::fromWire, wires(FillRange.values()))
+                : FillRange.QUERY_BOUNDS;
+        return m == null ? null : new Fill(m, r);
     }
 
     private Compare readCompare(JsonNode n, String ptr) {

@@ -208,7 +208,17 @@ export type Predicate =
 
 export interface FillSpec {
   mode: 'zero' | 'null' | 'previous';
-  range?: string;
+  /**
+   * 缺口补到哪儿为止。省略等同 `queryBounds`。
+   *
+   * `queryBounds` 补到**请求的时间范围**两端，`dataBounds` 只补**实际有数据**的
+   * 首尾之间。折线图上前者会在两头拖出一段零，后者干脆不显示那段时间 ——
+   * 「这段时间没有业务」与「这段时间没有数据」是两回事。
+   *
+   * 这里此前是 `string`，与协议一致地不设限；而协议那边的取值只写在
+   * proto 的注释里、零处执行，`range: "totalNonsense"` 一路绿灯。现在是封闭集合。
+   */
+  range?: 'queryBounds' | 'dataBounds';
 }
 export interface DimensionProjection {
   kind: typeof FieldKind.DIMENSION;

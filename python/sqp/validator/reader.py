@@ -59,6 +59,10 @@ _ENUMS = {
     "direction":    frozenset({"asc", "desc"}),
     "nulls":        frozenset({"first", "last"}),
     "mode":         frozenset({"zero", "null", "previous"}),
+    # fill.range。此前它是自由字符串，取值只写在 proto 的注释里
+    # （// "queryBounds" | "dataBounds"）而无人执行 —— 「未知枚举值不得静默丢弃」
+    # 这条不变量漏掉了它，因为它在类型上不是 enum 而是 string
+    "range":        frozenset({"queryBounds", "dataBounds"}),
     "output":       frozenset({"value", "delta", "ratio"}),
 }
 
@@ -157,7 +161,10 @@ class QueryReader:
             if isinstance(fill, dict):
                 self._strict(fill, ptr(p, "fill"), K_FILL)
                 fm = self._enum(fill, "mode", ptr(p, "fill"))
-                fr = _s(fill, "range", "queryBounds")
+                # 未知取值报 ENUM_VALUE_UNKNOWN，绝不静默当成默认值。
+                # 键缺失才落到 queryBounds
+                fr = (self._enum(fill, "range", ptr(p, "fill"))
+                      if "range" in fill else "queryBounds")
             return DimensionProjection(fld, _s(n, "as", fld), gran, fm, fr,
                                        date_part=part)
 

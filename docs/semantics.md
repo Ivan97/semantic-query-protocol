@@ -184,6 +184,45 @@ Postgres 走 `ISODOW`）。**名字里带 `DAYOFWEEK` 的那个恰恰是错的�
 `err/date-part-week-of-year-is-not-in-the-closed-set` 钉成可执行的 ——
 哪天有人把它加进来而没处理上面两件事，那条用例会红。
 
+### 1.8 缺口补齐的范围
+
+<a id="fill"></a>
+
+`fill` 说的是「时间序列里没有数据的那些点怎么办」，两个字段：
+
+| 字段 | 取值 |
+|---|---|
+| `mode` | `zero` / `null` / `previous` |
+| `range` | `queryBounds`（缺省） / `dataBounds` |
+
+`range` 决定补到哪儿为止。请求 `2026-01-01..2026-03-31`、而数据只落在
+`01-05` 到 `02-02` 之间时：
+
+| | 补出来的范围 |
+|---|---|
+| `queryBounds` | `01-01 … 03-31`，两头的空档也补 |
+| `dataBounds` | `01-05 … 02-02`，只补中间的窟窿 |
+
+差别不是美观问题：折线图用 `queryBounds` 会在两端拖出一段零，用 `dataBounds`
+则完全不显示那段时间 —— **「这段时间没有业务」与「这段时间没有数据」是两回事**，
+只有发起查询的人知道自己问的是哪个。
+
+> **`range` 曾经是个自由字符串。** 取值写在 proto 的注释里
+> （`// "queryBounds" | "dataBounds"`），而**没有任何一处执行它**：两个读取器
+> 都是「取到就用，取不到给默认值」，JSON Schema 也只写了 `type: string`。
+> 于是 `range: "totalNonsense"` 一路绿灯。
+>
+> [§1.9](#enum-holes) 那条「未知枚举值不得静默丢弃」此前只落到了六个
+> **类型就是 enum** 的字段上 —— 唯独漏了这一个，因为它伪装成字符串。
+> **按名字找洞会漏掉伪装成别的类型的那个。**
+
+省略 `range` 时规范形式里会**显式补上** `"queryBounds"`，与 `between` 的
+`lowerInclusive`、`textMatch` 的 `ignoreCase` 同一条规矩：可省的默认值一律显式化，
+否则指纹会依赖调用方写没写。
+
+**本仓库不实现补齐本身**（两个方言都把 `timeFill` 声明为 `unsupported`）。
+但生成器<b>不会静默丢掉它</b> —— 见 [方言适配](dialect.md)：表达不了就拒绝。
+
 ---
 
 ## 2. 同环比
@@ -314,10 +353,20 @@ pgjdbc 对无约束的 `numeric` 一律报 `precision=0, scale=0` —— 连真�
 | 时区必须是有效 IANA 名 | `TIMEZONE_UNKNOWN` | `err/timezone-unknown` |
 | 枚举字段不得出现未定义取值 | `ENUM_VALUE_UNKNOWN` | 7 条 `err/enum-*` |
 
-**枚举那一组是补上的一个真实缺口。**此前 `granularity: "fortnight"` 会被
-**静默丢弃** —— 查询按原始粒度分组，结果行数完全不同，但看上去毫无异常。
-同类问题在 `agg`、`scope`、`direction`、`nulls`、`fill.mode`、`compare.output`
-上各有一处，共 7 个洞，现已全部堵住并写入用例。
+**枚举那一组是补上的一个真实缺口。**
+
+<a id="enum-holes"></a>
+
+此前 `granularity: "fortnight"` 会被**静默丢弃** —— 查询按原始粒度分组，
+结果行数完全不同，但看上去毫无异常。同类问题在 `agg`、`scope`、`direction`、
+`nulls`、`fill.mode`、`compare.output` 上各有一处，共 7 个洞。
+
+> **那次统计漏了一个。** 清单是按「类型是 enum 的字段」列的，
+> 而 [`fill.range`](#fill) 在 proto 里的类型是 `string`，取值只写在注释里
+> （`// "queryBounds" | "dataBounds"`）—— 它躲过了那一轮，
+> 又活了很久才被发现。**按名字或按类型找洞，都会漏掉伪装成别的东西的那个。**
+>
+> 现在是 8 个，全部堵住并写入用例。
 
 守不住的（求值算法、钳位、除零）只能靠这篇文档 + 引擎实现时对照。
 它们是 [Dialect 层](dialect.md) 的验收标准。

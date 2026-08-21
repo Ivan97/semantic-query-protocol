@@ -66,6 +66,20 @@ _DATE_PART = {
     common_pb2.DATE_PART_QUARTER_OF_YEAR: "quarterOfYear",
 }
 
+#: 时间序列缺口补齐。此前 proto_adapter 【压根没读 fill】——
+#: DimensionProjection 里两个字段都写死 None，于是 gRPC 调用方传的 fill
+#: 在进校验器之前就没了：既不会补齐，也不会报 CAPABILITY_NOT_SUPPORTED。
+_FILL_MODE = {
+    query_pb2.FILL_MODE_ZERO: "zero",
+    query_pb2.FILL_MODE_NULL: "null",
+    query_pb2.FILL_MODE_PREVIOUS: "previous",
+}
+
+_FILL_RANGE = {
+    query_pb2.FILL_RANGE_QUERY_BOUNDS: "queryBounds",
+    query_pb2.FILL_RANGE_DATA_BOUNDS: "dataBounds",
+}
+
 _SORT = {
     common_pb2.SORT_DIRECTION_ASC: "asc",
     common_pb2.SORT_DIRECTION_DESC: "desc",
@@ -199,8 +213,9 @@ def query_from_pb(pb: query_pb2.Query, v: Violations) -> Query:
                 field=d.field,
                 alias=proj.alias or d.field,
                 granularity=_GRANULARITY.get(d.granularity),
-                fill_mode=None,
-                fill_range=None,
+                fill_mode=(_FILL_MODE.get(d.fill.mode) if d.HasField("fill") else None),
+                fill_range=(_FILL_RANGE.get(d.fill.range, "queryBounds")
+                            if d.HasField("fill") else None),
                 date_part=_DATE_PART.get(d.date_part),
             ))
         elif kind == "measure":

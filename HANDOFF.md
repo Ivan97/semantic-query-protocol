@@ -25,8 +25,8 @@ gRPC 服务端 + HTTP 网关 + SQL 方言层 + 跨语言一致性套件。
 ## 2. 当前状态
 
 ```
-Java   493 项测试   Python 388 项测试   全绿
-212 条一致性用例（166 条跨语言 + 46 条执行，执行侧跑两个引擎）
+Java   503 项测试   Python 398 项测试   全绿
+215 条一致性用例（169 条跨语言 + 46 条执行，执行侧跑两个引擎）
 68 个错误码 / 6 个告警码，67 个被用例覆盖（未覆盖的只有 OFFSET_EXCEEDS_MAX，见 §8）
 Java 拆成四个 Maven 模块，依赖单向
 ```
@@ -130,7 +130,7 @@ curl "localhost:8080/v1/models/hotel_trade/rows?select=city&mobile.op=like&mobil
 schema/          JSON Schema —— 可执行契约，不是文档摆设
 engines/         引擎画像，由 Java Dialect 导出
 proto/sqp/v1/    protobuf 定义 + gRPC 服务
-conformance/     166 条跨语言用例 + 46 条执行用例 + 4 个模型 fixture   ← 核心资产
+conformance/     169 条跨语言用例 + 46 条执行用例 + 4 个模型 fixture   ← 核心资产
 java/            四个 Maven 模块（见 §2）
   protocol/        协议层。不知道任何引擎的存在
   sdk/             接口与信封 DTO
@@ -633,6 +633,57 @@ def test_explain_estimates_before_executing(stub):
 > 不能是某个看着合理的具体值。** 那一轮是 pgjdbc 理直气壮地报 `scale=0`，
 > 这一轮是我们自己理直气壮地报 `bytesScanned=0`。
 
+### 第十五轮：按类型清点，会漏掉伪装成别的类型的那个
+
+[语义细则](docs/semantics.md#enum-holes)里写着：「未知枚举值不得静默丢弃」这条
+补上了 7 个洞（`granularity` / `agg` / `scope` / `direction` / `nulls` /
+`fill.mode` / `compare.output`），「**现已全部堵住**」。
+
+那个统计漏了一个。`fill.range` 的取值也是封闭集合 —— 写在 proto 的注释里：
+
+```protobuf
+string   range = 2;  // "queryBounds" | "dataBounds"
+```
+
+**注释里的封闭集合，零处执行。** 两个读取器都是 `str(n, "range", "queryBounds")`
+取到就用，JSON Schema 只写 `type: string`。探针一试，`range: "totalNonsense"`
+和空串都一路绿灯。
+
+它躲过那一轮清点的原因很具体：**清单是按「类型是 enum 的字段」列的**，
+而它在类型上是 `string`。按名字找、按类型找，都会漏掉伪装成别的东西的那个。
+
+> 这也是这个仓库自己的规矩没被遵守的一处 —— CLAUDE.md 写着
+> 「可枚举的值就该是 enum，不要散落字符串字面量」。现在它是
+> `FillRange`，proto 侧 `reserved 2` 换新字段号（改类型不改号会让旧客户端
+> 把 varint 当 length-delimited 读）。
+
+**顺着 `fill` 查下去，还有两处同族的。**
+
+**一、`SqlBuilder` 的类注释断言了一件不成立的事：**
+
+> 本仓库两个方言都把这三项声明为 unsupported，**校验期就已拒绝，因此这里永远见不到**。
+
+后半句只在**模型声明了引擎画像**时成立。没有画像的模型会整体跳过能力检查
+（刻意的，「存量模型不受影响」），于是 `fill` / `compare` / `scope=all`
+能走到生成器，然后被<b>静默丢掉</b>。三种后果各不相同，共同点是都很像对的：
+
+| 丢掉的 | 结果 |
+|---|---|
+| `fill` | 时间序列带着窟窿返回，折线图断开 |
+| `compare` | 同环比那一列不存在，而 schema 里还写着它 |
+| `scope=all` | 「全量合计」悄悄变成「本页合计」，数字小一截且完全说得通 |
+
+控制台碰不到（`Catalog.withEngine` 会注入画像），但 Python 那边**根本没有方言层，
+模型永远是裸的**。补法不是改策略，是<b>让那句注释变成真的</b>：生成不出来就抛，
+与 `MySqlDialect.function(SPLIT_PART)` 同一条原则。
+
+**二、`proto_adapter` 压根没读 `fill`**，两个字段写死 `None`。gRPC 调用方传的
+`fill` 在进校验器之前就没了 —— 既不会补齐，也不会报 `CAPABILITY_NOT_SUPPORTED`。
+
+> **这一轮的方法论收获**：「已全部堵住」这类总结句，值得回头按<b>语义</b>
+> 而不是按<b>类型</b>重数一遍。同样，「因此这里永远见不到」这种断言，
+> 要问的是它的前提在不在 —— 而不是它当初写下时对不对。
+
 ---
 
 ## 7. 已知的坑（我踩过的）
@@ -644,6 +695,7 @@ def test_explain_estimates_before_executing(stub):
 | MySQL 8.4 移除了 `--skip-character-set-client-handshake` | 连变量形态也没了，服务端堵不住，只能在 init 脚本里 `SET NAMES utf8mb4` |
 | `mvn exec:java` 用的是本地仓库的 jar | 改完 engine-jdbc 后不 `install` 就起 console，跑的还是旧代码。现象是「代码明明改了但行为没变」。`scripts/console.sh` 里已经带上 install |
 | 字符串断言证明不了 SQL 是对的 | 三个此前全绿的缺陷都是执行用例抓出来的，见 §6 末尾 |
+| **「已全部堵住」这类总结句要按语义重数** | `fill.range` 是第 8 个枚举洞，躲过了当初那次清点，因为清单是按「类型是 enum」列的而它是 `string`。同理「因此这里永远见不到」要问前提在不在 —— 见 §6 第十五轮 |
 | **断言写成「必须大于 0」会把编出来的数字钉牢** | `assert resp.estimated_bytes_scanned > 0` 保护的正是服务端写死的那个 `4_200_000_000`，而 `docs/examples.md` 还把它当真实输出印出来。**给「自述类」字段写断言时，先问这个值是量出来的还是编出来的** —— 见 §6 第十四轮 |
 | **Postgres 静默把标识符截到 63 字节** | 只发一条 NOTICE，不报错；而且按<b>字节</b>算，22 个汉字就超了。MySQL 不截。这个差异漏不进协议契约（执行器按下标读列），但两个别名前 63 字节相同时，`ORDER BY` 会撞上 `is ambiguous` —— 见 §6 第十二轮 |
 | **`tsc --noEmit` 在这个前端上什么都不检查** | `web/` 用 project references，根 `tsconfig.json` 只有 `references` 没有 `files`，所以 `--noEmit` 是空转、**永远绿**。要用 `npx tsc -b --force`（即 `npm run typecheck`）。我拿空转的绿报过一次「类型检查干净」，实际有 4 个未导入的类型错误 |
@@ -657,7 +709,7 @@ def test_explain_estimates_before_executing(stub):
 | **端口被上一轮的进程占着** | 控制台起不来时不会大声报错，`curl` 打到的是**上一个会话遗留的旧进程**，于是「代码明明改了但行为没变」。判断依据：`fieldCount` 之类的数字对不上。先 `lsof -ti :8090 \| xargs kill` |
 | Jackson `IntNode(50) ≠ LongNode(50)` | 比较 JSON 时要用数值感知比较器，见 `CompactConformanceTest.NUMERIC_AWARE` |
 | 断言 SQL 无注入要写准 | 别名 `gmv_vip` 含 `vip`（按子串查误报）；`DATETRUNC(x,'dd')` 的 `'dd'` 是方言常量（按「无字符串字面量」查误判）。**断言对象是「请求来的值」** |
-| `fromWire(x)` 返回 null 的 API 形状 | 天然诱导静默降级。这个仓库因此出过 7 个洞，现已堵上并有用例 |
+| `fromWire(x)` 返回 null 的 API 形状 | 天然诱导静默降级。这个仓库因此出过 8 个洞，现已堵上并有用例。**第 8 个（`fill.range`）躲了很久**：清点时是按「类型是 enum 的字段」列的，而它在 proto 里是 `string` —— 按类型找洞会漏掉伪装成别的类型的那个 |
 | classpath glob 匹配到 sources jar | 手写 `-cp` 时要排除 `*-sources.jar` |
 | 带圈数字开头的 Markdown 标题 | 不同渲染器锚点不一致，已改用 `<a id>` 显式锚点 |
 | Python venv | 一律用 `python/.venv`，别装全局（历史上装崩过一次 protobuf，已修复） |
@@ -823,7 +875,7 @@ MySQL 只能用 `SUBSTRING_INDEX` 凑，而越界时 `split_part` 给空串、�
 **另有三样直接让模型加载失败**，不是产生 violation：函数名拼错、
 `fn` 与 `bindings` 同时出现或都不出现、常量用了 date/timestamp/relative。
 理由是宽松处理会让 `expr` 变成 null，字段静默退化成同名裸列 ——
-查出来是另一列的值，而且一路绿着。本仓库为 `fromWire` 返回 null 这种形状出过 7 个洞。
+查出来是另一列的值，而且一路绿着。本仓库为 `fromWire` 返回 null 这种形状出过 8 个洞。
 
 **踩到的两处见 §6 第四轮**（同名函数不同义）。方法论收获：闭集里每个函数的
 返回类型、NULL 行为、边界行为都必须写死，写不死就说明它不该进闭集。
@@ -887,30 +939,33 @@ MaxCompute 那一份仍然只有字符串断言 —— 这是 §8 里那个已�
 
 ## 10. 下一步的候选
 
-§6 第五到第十轮把「声明了没人执行」那一类洞清了一遍；第十一到十四轮之后，
+§6 第五到第十轮把「声明了没人执行」那一类洞清了一遍；第十一到十五轮之后，
 [§9 的函数支持](#functions)三个阶段收尾了、别名转义补上了用例、
-`submit` 不再只报首条、成本数字也不再撒谎。下面这些是别的类型。
+`submit` 不再只报首条、成本数字不再撒谎、`fill.range` 这个伪装成字符串的
+枚举洞也堵上了。
 
-按「决策成本」排，不是按工作量：
+**剩下的没有一件是「照着做就行」的** —— 每一件都要先拍一个板：
 
-1. **前端补测试** —— 现在一个都没有（没 vitest、没 Playwright）。
-   而 `web/src/api/mock/` 是协议规则的**客户端复刻**，第五轮那个形状还在那儿：
-   `validate.ts` / `sql.ts` / `engine.ts` 各自有一份分桶逻辑。
-   最近三轮都是靠 `tsc -b` 和人眼接住的，下一次未必。
-   三处「类型对但行为错」的高风险点见 §2。**现在是清单里最该做的一件**
-2. **`fill` 只有能力检查没有实现** —— 协议定义了 `zero`/`null`/`previous`，
-   校验器只查引擎支不支持，没有任何一处真的补齐缺口。
-   现在文档写清楚了「交给前端补」，但那句话本身该不该是答案是个未决问题
-3. **引擎画像里加标识符限制** —— 见 §8。别名长度、允许的字符集这些是
+1. **引擎画像里加标识符限制** —— 见 §8。别名长度、允许的字符集这些是
    逐引擎不同的硬限制，现在协议一概不管。做成画像的一项（像 `capabilities`
-   和 `hints` 那样）就能在校验期说清楚，代价是画像形状变更 + 三份画像 + 双语言
-4. **SDK 生成 / Arrow 编码** —— 纯工程，schema 与协议都已就位
-5. **异步生命周期** —— 需要先决定用什么做任务存储。
-   `Get` / `Watch` 现在走内存字典，无调度、无超时回收
+   和 `hints` 那样）就能在校验期说清楚。**要拍的板**：这算不算能力差异 ——
+   我在第十二轮的判断是「那是响亮的失败，不值得为它发明限制」，
+   要推翻这个判断得有新证据
+2. **`fill` 到底该不该由服务端补** —— 现在的答案是「交给前端」，写在
+   `Fill` 的类注释里。生成器已经不再静默丢它了（表达不了就抛），
+   所以这不再是个洞，而是一个**未决的设计问题**：跨引擎实现补齐要用窗口函数
+   加日历表，代价不小；不实现则 `timeFill` 这个能力永远是 unsupported
+3. **异步生命周期** —— `Get` / `Watch` 走内存字典，无调度、无超时回收。
+   **要拍的板**：任务存储用什么
+4. **SDK 生成 / Arrow 编码** —— 纯工程，schema 与协议都已就位。
+   **要拍的板**：Arrow 要不要引依赖
+5. **前端补测试** —— 没有 vitest、没有 Playwright，`web/src/api/mock/` 是
+   协议规则的客户端复刻（第五轮那个形状还在）。
+   **你已经明确说过先不做** —— 记在这里免得下一棒又把它排到最前面
 6. **接生产引擎** —— 仍然卡在你的环境与授权上。本地两个引擎已经把
    「生成的 SQL 到底对不对」这个最大的未验证假设消掉了大半，
-   但 MaxCompute 方言至今一行都没被执行过。
-   顺带：`bytesScanned` 与 `Explain` 估算要变成真数字，也得从这里来
+   但 MaxCompute 方言至今一行都没被执行过；
+   `bytesScanned` 与 `Explain` 估算要变成真数字，也得从这里来
 
 ## 11. 一句话总结
 

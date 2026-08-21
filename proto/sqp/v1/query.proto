@@ -67,9 +67,28 @@ enum FillMode {
   FILL_MODE_PREVIOUS = 3;
 }
 
+// 补齐的时间范围。
+//
+// 这里此前是 `string range = 2`，取值用注释写着「queryBounds | dataBounds」——
+// 一个封闭集合，声明在注释里，【零处执行】。两个读取器都是
+// str(n, "range", "queryBounds") 原样收下，JSON Schema 也只写 type: string，
+// 于是 range 传什么都合法。
+//
+// 「未知枚举值不得静默丢弃」这条不变量此前只落到了六个【类型是 enum】的字段上
+// （agg / scope / direction / nulls / fill.mode / compare.output）——
+// 唯独漏了这一个，因为它在类型上是 string。
+//
+// 字段号 2 保留：重用它会让旧客户端把 varint 当成 length-delimited 读。
+enum FillRange {
+  FILL_RANGE_UNSPECIFIED  = 0;  // 缺省，等同 QUERY_BOUNDS
+  FILL_RANGE_QUERY_BOUNDS = 1;  // 补到【请求的时间范围】的两端
+  FILL_RANGE_DATA_BOUNDS  = 2;  // 只补到【实际有数据】的首尾之间
+}
+
 message Fill {
-  FillMode mode  = 1;
-  string   range = 2;  // "queryBounds" | "dataBounds"
+  FillMode  mode  = 1;
+  reserved  2;                  // 曾经是 string range
+  FillRange range = 3;
 }
 
 message MeasureProjection {

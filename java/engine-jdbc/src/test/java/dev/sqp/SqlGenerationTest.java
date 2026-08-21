@@ -118,6 +118,65 @@ class SqlGenerationTest {
         assertFalse(a.sql().substring(0, a.sql().indexOf("HAVING")).contains("HAVING"));
     }
 
+    // ------------------------------------------------ 表达不了就拒绝，不静默丢弃
+
+    /**
+     * 没有引擎画像的模型上，{@code fill} / {@code compare} / {@code scope=all}
+     * 能一路走到生成器 —— 而它一样都生成不出来。
+     *
+     * <p>{@code SqlBuilder} 的类注释曾经写着「校验期就已拒绝，因此这里永远见不到」。
+     * <b>那句话只在模型声明了引擎画像时成立</b>：能力检查在没有画像时
+     * <b>整体跳过</b>（刻意的，「存量模型不受影响」）。控制台会用
+     * {@code Catalog.withEngine} 注入画像所以碰不到，但直接用 SDK 注册一个
+     * 裸模型的人会碰到 —— Python 那边根本没有方言层，模型永远是裸的。
+     *
+     * <p>丢掉它们的后果是<b>看着完全正常的错结果</b>，三种各不相同：
+     * 时间序列带着窟窿返回、schema 里写着的同环比列不存在、
+     * 「全量合计」悄悄变成「本页合计」。所以现在一律抛。
+     */
+    @Test
+    void whatThisBuilderCannotExpressIsRefusedNotDropped() throws Exception {
+        // 刻意【不】注入引擎画像 —— 那正是这条路径的前提
+        ModelSpec bare = ModelSpecReader.fromPath(
+                conformanceDir().resolve("model.hotel_trade.json"));
+        assertFalse(bare.hasEngine(), "这条用例的前提是模型没有引擎画像");
+
+        record Case(String name, String json, String expected) {}
+        for (Case c : List.of(
+                new Case("fill", """
+                    { "model": "hotel_trade",
+                      "select": [ { "kind": "dimension", "field": "order_time",
+                                    "granularity": "day", "as": "ds",
+                                    "fill": { "mode": "zero" } } ],
+                      "context": { "tenant": "t", "actor": "a", "purpose": "p" } }
+                    """, "fill needs window functions"),
+                new Case("compare", """
+                    { "model": "hotel_trade",
+                      "select": [ { "kind": "measure", "measure": "gmv", "as": "g",
+                                    "compare": { "offset": "P7D" } } ],
+                      "context": { "tenant": "t", "actor": "a", "purpose": "p" } }
+                    """, "compare needs window functions"),
+                new Case("scope=all", """
+                    { "model": "hotel_trade",
+                      "select": [ { "kind": "measure", "measure": "gmv", "as": "g",
+                                    "scope": "all" } ],
+                      "context": { "tenant": "t", "actor": "a", "purpose": "p" } }
+                    """, "scope=all needs window functions"))) {
+
+            // 校验期确实放行了 —— 这正是问题所在
+            ModelRegistry reg = new ModelRegistry().register(bare);
+            ValidationResult vr = new QueryValidator(reg).validate(M.readTree(c.json()));
+            assertTrue(vr.valid(),
+                    () -> c.name() + " 没有引擎画像时校验期本就放行: " + vr.violations());
+
+            IllegalArgumentException e = assertThrows(IllegalArgumentException.class,
+                    () -> new SqlBuilder(new MySqlDialect()).build(vr.query(), bare),
+                    c.name() + " 生成不出来就该拒绝，不能悄悄不生成");
+            assertTrue(e.getMessage().contains(c.expected()),
+                    () -> c.name() + " 的报错要说清是哪一样东西: " + e.getMessage());
+        }
+    }
+
     // -------------------------------------------------------------- 别名转义
 
     /**

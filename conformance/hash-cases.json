@@ -225,6 +225,37 @@
       "canonical": "{\"model\":\"hotel_trade\",\"select\":[{\"kind\":\"dimension\",\"field\":\"order_time\",\"datePart\":\"monthOfYear\",\"as\":\"mon\"},{\"kind\":\"measure\",\"measure\":\"gmv\",\"as\":\"gmv\"}],\"context\":{\"tenant\":\"fliggy\",\"actor\":\"user:1\",\"purpose\":\"demo\"}}",
       "semanticCanonical": "{\"model\":\"hotel_trade\",\"select\":[{\"kind\":\"dimension\",\"field\":\"order_time\",\"datePart\":\"monthOfYear\",\"as\":\"mon\"},{\"kind\":\"measure\",\"measure\":\"gmv\",\"as\":\"gmv\"}]}",
       "queryHash": "sha256:7ee6b7a375b1fc2d"
+    },
+{
+      "name": "hash/fill-defaults-range-to-query-bounds",
+      "why": "请求里【没写】range，规范形式里必须有 range:\"queryBounds\" —— 与 between 的 lowerInclusive、textMatch 的 ignoreCase 同一条规矩：可省的默认值在规范形式里一律显式化，否则指纹会依赖调用方写没写。顺带钉住 fill 在维度投影里的位置：granularity 之后、as 之前。",
+      "query": {
+        "model": "hotel_trade",
+        "select": [
+          {
+            "kind": "dimension",
+            "field": "order_time",
+            "granularity": "day",
+            "fill": {
+              "mode": "zero"
+            },
+            "as": "ds"
+          },
+          {
+            "kind": "measure",
+            "measure": "gmv",
+            "as": "gmv"
+          }
+        ],
+        "context": {
+          "tenant": "fliggy",
+          "actor": "user:1",
+          "purpose": "demo"
+        }
+      },
+      "canonical": "{\"model\":\"hotel_trade\",\"select\":[{\"kind\":\"dimension\",\"field\":\"order_time\",\"granularity\":\"day\",\"fill\":{\"mode\":\"zero\",\"range\":\"queryBounds\"},\"as\":\"ds\"},{\"kind\":\"measure\",\"measure\":\"gmv\",\"as\":\"gmv\"}],\"context\":{\"tenant\":\"fliggy\",\"actor\":\"user:1\",\"purpose\":\"demo\"}}",
+      "semanticCanonical": "{\"model\":\"hotel_trade\",\"select\":[{\"kind\":\"dimension\",\"field\":\"order_time\",\"granularity\":\"day\",\"fill\":{\"mode\":\"zero\",\"range\":\"queryBounds\"},\"as\":\"ds\"},{\"kind\":\"measure\",\"measure\":\"gmv\",\"as\":\"gmv\"}]}",
+      "queryHash": "sha256:175487c1911ad4f1"
     }
   ]
 }

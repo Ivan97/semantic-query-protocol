@@ -25,7 +25,17 @@ import java.util.*;
  *
  * <p>参考实现的边界：WHERE / HAVING 的拆分只处理顶层 AND；不生成 compare、
  * fill、scope=all 对应的窗口函数（本仓库两个方言都把这三项声明为 unsupported，
- * 校验期就已拒绝，因此这里永远见不到）。
+ * 校验期就已拒绝）。
+ *
+ * <p><b>「因此这里永远见不到」这句话曾经写在上面，而它是假的</b> ——
+ * 只在模型声明了引擎画像时成立。没有画像的模型会整体跳过能力检查
+ * （刻意的，「存量模型不受影响」），于是这三样东西<b>能走到这里</b>，
+ * 然后被静默丢掉：请求说「缺口补零」，SQL 里什么都没有，结果带着窟窿返回，
+ * 没有异常也没有告警。
+ *
+ * <p>所以现在<b>生成不出来就拒绝</b>，不静默丢弃 —— 与
+ * {@code MySqlDialect.function(SPLIT_PART)} 抛异常是同一条原则：
+ * 翻译不了的东西，宁可大声说不会，也不要悄悄换一个近似的。
  */
 public final class SqlBuilder {
 
@@ -82,6 +92,7 @@ public final class SqlBuilder {
     private String selectList(Query q, ModelSpec model, List<String> groupBy, List<Object> params) {
         List<String> cols = new ArrayList<>();
         for (Projection p : q.select()) {
+            refuseWhatThisBuilderCannotExpress(p);
             switch (p) {
                 case Projection.Dimension d -> {
                     String expr = column(model, d.field());
@@ -99,6 +110,51 @@ public final class SqlBuilder {
             }
         }
         return String.join(", ", cols);
+    }
+
+    /**
+     * 这个生成器表达不了的三样东西，一律拒绝而不是悄悄不生成。
+     *
+     * <p>正常情况下校验期就拦住了 —— 两个方言都把它们声明为 {@code unsupported}。
+     * 但那条检查在<b>模型没有引擎画像时整体跳过</b>，于是它们能走到这里。
+     * 静默丢弃的后果是一个<b>看着完全正常的错结果</b>：
+     *
+     * <ul>
+     *   <li>{@code fill} 被丢 → 时间序列带着窟窿返回，折线图断开，没人知道是漏了</li>
+     *   <li>{@code compare} 被丢 → 同环比那一列直接不存在，而 schema 里还写着它</li>
+     *   <li>{@code scope = ALL} 被丢 → 「全量合计」悄悄变成「本页合计」，
+     *       数字小一截而且完全说得通</li>
+     * </ul>
+     *
+     * <p>抛 {@link IllegalArgumentException} 而不是别的：{@code JdbcExecutor}
+     * 把它映射成 {@code QUERY_NOT_TRANSLATABLE} / {@code INVALID_REQUEST} ——
+     * 是这个查询要的东西这个引擎给不了，不是服务端坏了，重试没有意义。
+     */
+    private static void refuseWhatThisBuilderCannotExpress(Projection p) {
+        switch (p) {
+            case Projection.Dimension d -> {
+                if (d.fill() != null) {
+                    throw new IllegalArgumentException(
+                            "fill needs window functions this builder does not emit; projection \""
+                            + d.as() + "\" asked for gap filling. Dropping it would return a "
+                            + "series with holes and no error.");
+                }
+            }
+            case Projection.Measure m -> {
+                if (m.compare() != null) {
+                    throw new IllegalArgumentException(
+                            "compare needs window functions this builder does not emit; projection \""
+                            + m.as() + "\" asked for a period comparison. Dropping it would leave "
+                            + "a column that the schema still advertises.");
+                }
+                if (m.scope() == Scope.ALL) {
+                    throw new IllegalArgumentException(
+                            "scope=all needs window functions this builder does not emit; projection \""
+                            + m.as() + "\" asked for a grand total. Dropping it would silently turn "
+                            + "it into a page total — a smaller number that still looks right.");
+                }
+            }
+        }
     }
 
     /**

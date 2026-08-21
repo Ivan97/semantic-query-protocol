@@ -25,6 +25,7 @@
     "direction":   { "enum": ["asc", "desc"] },
     "nulls":       { "enum": ["first", "last"] },
     "fillMode":    { "enum": ["zero", "null", "previous"] },
+    "fillRange":   { "enum": ["queryBounds", "dataBounds"] },
     "compareOutput": { "enum": ["value", "delta", "ratio"] },
     "anchor":      { "enum": ["now", "today", "weekStart", "monthStart", "quarterStart", "yearStart"] },
     "duration":    { "type": "string",
@@ -82,7 +83,7 @@
               "required": ["mode"],
               "properties": {
                 "mode":  { "$ref": "#/$defs/fillMode" },
-                "range": { "type": "string" }
+                "range": { "$ref": "#/$defs/fillRange" }
               }
             }
           }

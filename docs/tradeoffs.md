@@ -299,7 +299,8 @@ RESERVED_OP_SUFFIXES = frozenset({"alwaystrue", "alwaysfalse", "true", "false", 
 规范形式的读取器此前对所有枚举字段都用「解析失败即返回 null」的写法。
 后果是 `granularity: "fortnight"` 被**静默丢弃** —— 查询按原始粒度分组，
 结果行数完全不同，但看上去毫无异常。同类问题在 `agg`、`scope`、`direction`、
-`nulls`、`fill.mode`、`compare.output` 上各有一处，共 7 个洞。
+`nulls`、`fill.mode`、`compare.output` 上各有一处，共 7 个洞 ——
+**这个统计当时漏了一个**：`fill.range` 在 proto 里的类型是 `string`，取值只写在注释里，躲过了那一轮清点。现在是 8 个，见[语义细则](semantics.md#enum-holes)。
 
 值得注意的是**紧凑绑定没有这个问题** —— 它从一开始就是显式校验封闭集合的。
 两种绑定对同一件事采取了不同的严格程度，而且不严的那个是「主」绑定。
@@ -355,4 +356,4 @@ RESERVED_OP_SUFFIXES = frozenset({"alwaystrue", "alwaysfalse", "true", "false", 
 | 除零与 decimal 舍入的实际计算 | 语义已规范（[语义细则](semantics.md)），无引擎实现；时间求值已在 `RelativeTimeEvaluator` 落地 |
 | 紧凑绑定的执行 | 解析与校验已实现；网关未接执行引擎 |
 | `maxOffset` 执行 | 校验器不产生，留给引擎 |
-| 时间序列缺口补齐（`fill`） | 协议已定义，校验器只做能力检查，无实际补齐 |
+| 时间序列缺口补齐（`fill`） | 协议已定义，校验器只做能力检查，无实际补齐。生成器表达不了就拒绝，不静默丢弃 |
