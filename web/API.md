@@ -290,6 +290,10 @@ AST 压根没建起来）。
 
 ## 7. `POST /api/query`
 
+> 响应里的 `violations` 是**全部**校验问题（恒存在，成功时为空数组），
+> `error` 是其中的头条。此前控制台把这个键写死成空数组 —— 因为它自己
+> 另外跑了一遍校验器取 violations，压根没读信封里的那一份。
+
 请求 `{ "query": {...}, "dialect": "mysql", "idempotencyKey": null }`，响应：
 
 ```jsonc

@@ -141,10 +141,36 @@ final class QueryHandlers {
             out.putNull("queryId");
             out.putNull("queryHash");
             out.put("status", "FAILED");
-            out.set("violations", violations(r.result.violations()));
+            List<Violation> vs = r.result.violations();
+            out.set("violations", violations(vs));
+            // error 是 violations 的第一条 —— 与信封那条不变量一致。
+            // 少了它，同一个端点的两条失败路径会给出两种形状：
+            // 走这里（控制台自己的校验）没有 error，走 submit 的信封有。
+            // 前端要么两边都判、要么在某一条上悄悄读到 undefined
+            if (vs.isEmpty()) {
+                out.putNull("error");
+            } else {
+                Violation first = vs.get(0);
+                ObjectNode err = out.putObject("error");
+                err.put("code", first.code());
+                err.put("category", first.category().wire());
+                Json.putOrNull(err, "message", first.message());
+                Json.putOrNull(err, "target", first.target());
+                err.put("retryable", first.retryable());
+            }
             out.set("warnings", warnings(r.result.warnings()));
             out.putNull("schema");
             out.putNull("columns");
+            // 空的 stats 而不是缺这个键 —— 前端的 QueryResponse 类型里它是必填的，
+            // 缺键就得在某处读到 undefined。mock 那边一直发的是 EMPTY_STATS，
+            // 真后端不发，于是「mock 下正常、连真后端就炸」
+            ObjectNode st = out.putObject("stats");
+            st.put("rowCount", 0);
+            st.put("truncated", false);
+            st.putNull("truncatedBy");
+            st.putNull("nextCursor");
+            st.put("bytesScanned", 0);
+            st.put("elapsedMs", 0);
             out.putNull("sql");
             Json.send(ex, 200, out);
             return;
@@ -171,7 +197,7 @@ final class QueryHandlers {
         out.put("queryId", resp.queryId());
         out.put("queryHash", ValidatingQueryService.queryHash(q));
         out.put("status", resp.status().name());
-        out.set("violations", Json.arr());
+        out.set("violations", envelopeViolations(resp.violations()));
         out.set("warnings", warnings(r.result.warnings()));
         out.set("sql", sql(stmt));
 
@@ -307,6 +333,30 @@ final class QueryHandlers {
             // JSON Pointer —— 前端据此把错误定位到具体控件
             Json.putOrNull(n, "target", v.target());
             n.put("retryable", v.retryable());
+        }
+        return arr;
+    }
+
+    /**
+     * 信封里的 violations。
+     *
+     * <p>与上面那个是同一种 JSON 形状，只是来源不同：上面来自控制台自己跑的
+     * 校验器（{@code Violation}），这里来自 {@code submit} 的响应信封
+     * （{@code SqpError}，多带一个 traceId）。
+     *
+     * <p>此前这一处是<b>写死的空数组</b>。走到这里时查询确实已经校验通过了，
+     * 所以看不出问题 —— 但那是在替信封做假设：真有一天 submit 因为别的原因
+     * 判定失败（例如加固之后才暴露的问题），界面会显示 FAILED 而一条原因都没有。
+     */
+    private static ArrayNode envelopeViolations(List<dev.sqp.api.SqpError> es) {
+        ArrayNode arr = Json.arr();
+        for (dev.sqp.api.SqpError e : es) {
+            ObjectNode n = arr.addObject();
+            n.put("code", e.code());
+            n.put("category", e.category().wire());
+            Json.putOrNull(n, "message", e.message());
+            Json.putOrNull(n, "target", e.target());
+            n.put("retryable", e.retryable());
         }
         return arr;
     }

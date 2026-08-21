@@ -14,8 +14,12 @@ import java.util.Optional;
  * 原本装数据的字段变成空的，转而去看另外两个字段。同一个方法签名下藏着
  * 两种语义，调用方无从防御。
  *
- * @param queryHash 规范形式的确定性指纹。用于结果缓存、并发查询合并、
- *                  以及审计时快速判定「这两次查询是不是同一个」。
+ * @param queryHash  规范形式的确定性指纹。用于结果缓存、并发查询合并、
+ *                   以及审计时快速判定「这两次查询是不是同一个」。
+ * @param error      头条错误。引擎故障（超时、SQL 被拒）天然只有一条。
+ * @param violations 校验失败时的<b>全部</b>问题；引擎故障时为空。
+ *                   <b>不变量：非空时 {@code violations.get(0)} 必须就是
+ *                   {@code error}</b> —— 见构造器，写不一致会直接抛。
  */
 public record QueryResponse(
         String queryId,
@@ -24,13 +28,32 @@ public record QueryResponse(
         QueryResult result,
         QueryStats stats,
         List<Warning> warnings,
-        SqpError error) {
+        SqpError error,
+        List<SqpError> violations) {
 
+    /**
+     * <p>「一次报全部问题」是本协议的不变量之一，而这个信封此前<b>装不下第二条</b>：
+     * 只有单数的 {@code error}。校验器早就把全部问题收集好了，是到这一层被
+     * {@code violations.get(0)} 截掉的 —— 于是直接调 {@code submit} 的人
+     * 修一个、重提、再撞下一个。
+     *
+     * <p>加字段而不是把 {@code error} 改成列表：老客户端只读 {@code error}
+     * 仍然工作，而「查询写错了 5 处」与「集群挂了」也不至于被压成同一种形状。
+     *
+     * <p>两者一致性<b>在这里强制</b>，不是靠工厂方法自觉 —— 非法状态不可表示。
+     */
     public QueryResponse {
         Objects.requireNonNull(queryId, "QueryResponse.queryId");
         Objects.requireNonNull(status, "QueryResponse.status");
         warnings = List.copyOf(warnings == null ? List.of() : warnings);
+        violations = List.copyOf(violations == null ? List.of() : violations);
         if (stats == null) stats = QueryStats.EMPTY;
+        if (!violations.isEmpty() && !violations.get(0).equals(error)) {
+            throw new IllegalArgumentException(
+                    "violations 非空时，error 必须是它的第一条 —— 否则读 error 的"
+                    + "老客户端与读 violations 的新客户端会看到两个不同的故事。"
+                    + " error=" + error + " violations[0]=" + violations.get(0));
+        }
     }
 
     public boolean succeeded() { return status == QueryStatus.SUCCEEDED; }
@@ -39,15 +62,31 @@ public record QueryResponse(
     public Optional<SqpError> errorOpt()     { return Optional.ofNullable(error); }
 
     public static QueryResponse running(String queryId, String hash) {
-        return new QueryResponse(queryId, hash, QueryStatus.RUNNING, null, QueryStats.EMPTY, List.of(), null);
+        return new QueryResponse(queryId, hash, QueryStatus.RUNNING, null, QueryStats.EMPTY,
+                                 List.of(), null, List.of());
     }
 
     public static QueryResponse succeeded(String queryId, String hash, QueryResult r,
                                           QueryStats s, List<Warning> w) {
-        return new QueryResponse(queryId, hash, QueryStatus.SUCCEEDED, r, s, w, null);
+        return new QueryResponse(queryId, hash, QueryStatus.SUCCEEDED, r, s, w, null, List.of());
     }
 
+    /** 单条失败 —— 引擎故障走这条：超时、SQL 被拒、连不上，都只有一条。 */
     public static QueryResponse failed(String queryId, String hash, SqpError e) {
-        return new QueryResponse(queryId, hash, QueryStatus.FAILED, null, QueryStats.EMPTY, List.of(), e);
+        return new QueryResponse(queryId, hash, QueryStatus.FAILED, null, QueryStats.EMPTY,
+                                 List.of(), e, List.of());
+    }
+
+    /**
+     * 校验失败 —— <b>全部</b>问题一次给出。
+     *
+     * <p>{@code error} 取第一条，让只读 {@code error} 的调用方仍然拿得到东西。
+     */
+    public static QueryResponse invalid(String queryId, String hash, List<SqpError> violations) {
+        if (violations == null || violations.isEmpty()) {
+            throw new IllegalArgumentException("invalid() 至少要有一条 violation");
+        }
+        return new QueryResponse(queryId, hash, QueryStatus.FAILED, null, QueryStats.EMPTY,
+                                 List.of(), violations.get(0), violations);
     }
 }

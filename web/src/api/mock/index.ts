@@ -288,6 +288,8 @@ export const mockApi: SqpApi = {
         bytesScanned: 0,
         elapsedMs: 12,
       },
+      // 成功时恒为空数组，不是省略 —— 调用方不必区分「没有问题」与「没这个字段」
+      violations: [],
       warnings: verdict.warnings,
       error: null,
       sql,

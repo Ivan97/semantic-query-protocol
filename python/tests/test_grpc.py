@@ -107,8 +107,10 @@ def test_between_presence_distinguishes_missing_from_unbounded(stub):
     assert resp2.status == service_pb2.QUERY_STATUS_SUCCEEDED
 
 
-def test_validate_returns_all_violations_at_once(stub):
-    q = query_pb2.Query(
+#: 四个各自独立的问题。抽出来是为了让下面两条用例用【同一个查询】——
+#: Validate 与 Submit 的差别只该在「做不做」，不该在「报多少」。
+def _four_problems():
+    return query_pb2.Query(
         model="hotel_trade",
         select=[
             query_pb2.Projection(
@@ -120,13 +122,56 @@ def test_validate_returns_all_violations_at_once(stub):
         page=query_pb2.Page(limit=99999),
         context=_ctx(),
     )
-    resp = stub.Validate(service_pb2.ValidateRequest(query=q))
+
+
+_FOUR_CODES = {"FIELD_NOT_FOUND", "DUPLICATE_ALIAS", "AGG_NOT_ALLOWED", "LIMIT_EXCEEDS_MAX"}
+
+
+def test_validate_returns_all_violations_at_once(stub):
+    resp = stub.Validate(service_pb2.ValidateRequest(query=_four_problems()))
 
     assert resp.valid is False
     codes = {v.code for v in resp.violations}
-    assert {"FIELD_NOT_FOUND", "DUPLICATE_ALIAS", "AGG_NOT_ALLOWED", "LIMIT_EXCEEDS_MAX"} <= codes
+    assert _FOUR_CODES <= codes
     # 每条都带 JSON Pointer
     assert all(v.target.startswith("/") for v in resp.violations)
+
+
+def test_submit_reports_all_violations_not_just_the_first(stub):
+    """与上一条是同一个查询、同一批问题 —— 差别只在走哪个端点。
+
+    「一次报全部问题」列在协议的不变量表里，而 Submit 此前违反它：
+    ValidateResponse.violations 早就是 repeated，QueryResponse 却只有单数的
+    error。校验器其实已经把全部问题算出来了，是信封装不下、取了 [0] 才丢的。
+    直接调 Submit 的人只能修一个、重提、再撞下一个。
+
+    两个实现的校验器给出同一批 violation，这一点由 conformance/ 的跨语言
+    用例保证；这条用例管的是【信封有没有把它们带出来】。
+    """
+    resp, call = stub.Submit.with_call(
+        service_pb2.SubmitRequest(query=_four_problems()))
+
+    assert resp.status == service_pb2.QUERY_STATUS_FAILED
+    codes = {v.code for v in resp.violations}
+    assert _FOUR_CODES <= codes, f"Submit 应当一次报全部，实际: {codes}"
+    assert all(v.target.startswith("/") for v in resp.violations)
+
+    # 不变量：只读 error 的老客户端仍然拿得到东西，而且与 violations[0] 是同一条。
+    # 两处不一致的话，新旧客户端会看到两个不同的故事。
+    assert resp.error == resp.violations[0]
+
+    # trailing metadata 仍然是单数 —— 它是给网关按类别路由用的，不是给人读的
+    md = dict(call.trailing_metadata())
+    assert md["sqp-error-code"] == resp.error.code
+    assert md["sqp-error-category"] == "INVALID_REQUEST"
+
+
+def test_successful_submit_carries_no_violations(stub):
+    """成功的响应里 violations 必须是空的 —— 免得调用方去翻一个恒空的字段。"""
+    resp = stub.Submit(service_pb2.SubmitRequest(query=_valid_query()))
+    assert resp.status == service_pb2.QUERY_STATUS_SUCCEEDED
+    assert list(resp.violations) == []
+    assert resp.error.code == ""
 
 
 def test_explain_estimates_before_executing(stub):

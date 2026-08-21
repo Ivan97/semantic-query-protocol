@@ -25,7 +25,7 @@ service QueryService {
 
 | 方法 | 用途 | 关键性质 |
 |---|---|---|
-| `Submit` | 提交查询 | 同步/异步共用同一个信封 |
+| `Submit` | 提交查询 | 同步/异步共用同一个信封；校验失败时 **`violations` 一次给全部** |
 | `Get` | 取状态与结果 | 与 Submit 返回同一类型 |
 | `Watch` | 进度流 | 与 Submit 返回同一类型 |
 | `Cancel` | 取消执行中的查询 | 运维底线，不是可选项 |
@@ -52,9 +52,36 @@ message QueryResponse {
   QueryResult      result     = 4;   // status = SUCCEEDED 时存在
   QueryStats       stats      = 5;
   repeated Warning warnings   = 6;
-  Error            error      = 7;   // status = FAILED 时存在
+  Error            error      = 7;   // 头条错误，status = FAILED 时存在
+  repeated Error   violations = 8;   // 校验失败时的【全部】问题
 }
 ```
+
+### error 与 violations
+
+**「一次报全部问题」是本协议的不变量之一，而这个信封曾经装不下第二条。**
+
+`ValidateResponse.violations` 早就是 `repeated`，`QueryResponse` 却只有单数的
+`error`。两个参考实现其实都已经把全部问题算出来了 —— 是信封装不下，
+各自取了 `[0]`。于是直接 `Submit` 的调用方只能修一个、重提、再撞下一个，
+正是本协议在别处反复批评的那种挤牙膏。
+
+现在是两个字段并存，各有各的用途：
+
+| 字段 | 什么时候有 | 用途 |
+|---|---|---|
+| `error` | 任何 `FAILED` | 头条。引擎故障（超时、SQL 被拒、连不上）天然只有一条 |
+| `violations` | 仅校验失败 | 全部问题，逐条带 JSON Pointer，前端可同时高亮多个控件 |
+
+**不变量：`violations` 非空时，`error` 必须等于 `violations[0]`。**
+Java 侧由 `QueryResponse` 的构造器强制，写不一致直接抛 —— 非法状态不可表示。
+
+> 为什么加字段而不是把 `error` 改成 `repeated`：老客户端只读 `error`，
+> 加字段不破坏它们；而且「查询写错了 5 处」与「集群挂了」不该被压成同一种形状，
+> 前者要逐条改，后者只能重试。
+
+gRPC 的 trailing metadata 仍然是**单数**的（见下面「gRPC 的取舍」）——
+它是给网关按类别路由用的，不是给人读的。
 
 调用方用 `options.wait_ms` 声明愿意同步等多久：
 

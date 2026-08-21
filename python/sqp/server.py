@@ -145,10 +145,13 @@ class QueryService(service_pb2_grpc.QueryServiceServicer):
                 ("sqp-error-retryable", "1" if first.retryable else "0"),
                 ("sqp-grpc-equivalent", _GRPC_STATUS[first.category].name),
             ))
+            # violations 给【全部】，error 给第一条 —— 只读 error 的老客户端
+            # 仍然拿得到东西。两处必须一致，否则新旧客户端会看到两个不同的故事。
             return service_pb2.QueryResponse(
                 query_id=_new_id(), query_hash=qhash,
                 status=service_pb2.QUERY_STATUS_FAILED,
                 error=_error_pb(first),
+                violations=[_error_pb(x) for x in violations],
             )
 
         model = self.registry.get(ast_query.model)

@@ -188,8 +188,18 @@ export interface QueryResponse {
   schema: ColumnSchema[];
   columns: ResultColumn[];
   stats: QueryStats;
-  violations?: Violation[];
+  /**
+   * 校验失败时的**全部**问题；引擎故障或成功时为空数组。
+   *
+   * 不再是可选的：控制台此前把这个键写死成空数组，因为它自己另外跑了一遍
+   * 校验器，压根没读信封里的那一份。现在它来自 `submit` 的响应，恒存在。
+   *
+   * 不变量：非空时 `violations[0]` 就是 `error`。只读 `error` 的调用方
+   * 仍然拿得到东西，两处不会讲两个不同的故事。
+   */
+  violations: Violation[];
   warnings: Warning[];
+  /** 头条错误。引擎故障（超时、SQL 被拒）天然只有一条。 */
   error: QueryError | null;
   sql: SqlPlan | null;
 }

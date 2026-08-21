@@ -110,6 +110,18 @@ message QueryResponse {
   QueryStats         stats      = 5;
   repeated Warning   warnings   = 6;
   Error              error      = 7;  // status = FAILED 时存在
+
+  // 校验失败时的【全部】问题。ValidateResponse 早就是 repeated 了，
+  // 而这里此前只有单数的 error —— 于是直接 Submit 的调用方只能一次拿一条，
+  // 修一个、重提、再撞下一个。两个参考实现其实都已经把全部问题算出来了，
+  // 是信封装不下，各自取了 [0]。
+  //
+  // 不变量：violations 非空时，error 必须等于 violations[0]。
+  // 保留 error 而不是把它改成 repeated，有两个理由：
+  //   * 老客户端只读 error，加字段不破坏它们；
+  //   * 引擎故障（超时、SQL 被拒）天然是单数，压进列表反而模糊了
+  //     「查询写错了 5 处」与「集群挂了」的区别。
+  repeated Error     violations = 8;
 }
 
 message SubmitRequest {

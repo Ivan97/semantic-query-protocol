@@ -53,8 +53,8 @@ cd web && npm install && npm run dev                  # 控制台前端 :5173
 单独运行：
 
 ```bash
-cd java   && mvn test                                  # 482 项
-cd python && ./.venv/bin/python -m pytest -q           # 385 项
+cd java   && mvn test                                  # 488 项
+cd python && ./.venv/bin/python -m pytest -q           # 387 项
 cd python && ./.venv/bin/python -m sqp.server          # gRPC 服务，默认 :50051
 cd python && ./.venv/bin/python -m sqp.gateway         # 紧凑绑定 HTTP 网关，默认 :8080
 ```
@@ -190,7 +190,7 @@ docs/               见上表
 | 核心闭集 + 声明式扩展 | `x:` 命名空间 + `ModelSpec.operators` 声明元数与值类型 |
 | 键缺失 ≠ 显式无界 | `QueryReader` 的 `has("lower")`；proto 侧的 `HasField` |
 | 严格模式 | `QueryReader.strict()` —— 未知字段一律报错 |
-| 一次报全部问题 | `Violations` 收集器，而非首个即抛 |
+| 一次报全部问题 | `Violations` 收集器，而非首个即抛。信封里 `violations` 逐条带 JSON Pointer；`error` 是其中的头条，供只读单数字段的老客户端 |
 | JSON Pointer 定位 | 由遍历路径推导，DTO 不携带源位置 |
 | 两种绑定，一个语义 | `proto_adapter.py` / `compact.py` —— pb、JSON、query string 转成同一棵 AST，共用一个校验器 |
 | 紧凑形式报错指向参数名 | `compact.py` 的溯源表：`/where/type` → `mobile.op` |
@@ -236,8 +236,8 @@ gRPC 在 status 非 OK 时会丢弃响应体，而错误信封（含 JSON Pointe
 ## 测试
 
 ```
-Java   482 项  （protocol 322 + sdk 25 + engine-jdbc 126 + console 9）
-Python 385 项
+Java   488 项  （protocol 322 + sdk 31 + engine-jdbc 126 + console 9）
+Python 387 项
 ```
 
 `conformance/` 里 **166 条跨语言用例**驱动两个实现（另有 46 条执行用例仅 Java 侧跑）。
