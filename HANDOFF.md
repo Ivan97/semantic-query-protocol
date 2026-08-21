@@ -44,8 +44,28 @@ Java 拆成四个 Maven 模块，依赖单向
 | 模型定义 lint | ✅ 双语言 |
 | SQL 方言层 | ✅ **仅 Java**（MySQL / MaxCompute） |
 | **JDBC 执行器** | ✅ 接本地 MySQL，29 条用例断言结果集 |
-| **控制台服务端 + React 前端** | ✅ 开发用，非生产组件 |
+| **控制台服务端** | ✅ 开发用，非生产组件（无鉴权、无限流、只绑回环） |
+| **React 前端** | ⚠️ 构建通过、契约对齐、端点逐个验证过；**渲染层没被人眼看过**（见下） |
 | 生产级执行引擎 | ❌ 见 §8 |
+
+### 前端的验证边界
+
+`npm run build` 过（tsc strict + vite build），每个端点也都经 Vite 代理
+对真实后端验过响应形状。但**没有人真的打开过那个界面** ——
+组件是否渲染正确、交互是否符合预期，目前只有类型检查和构建的保证。
+
+所以第一件事应该是：
+
+```bash
+docker compose -f docker/compose.yaml up -d --wait
+scripts/console.sh                     # :8090
+cd web && npm run dev                   # :5173，然后打开看
+```
+
+看的时候优先确认这几处 —— 它们是最容易「类型对但行为错」的：
+**校验错误有没有定位到具体控件**（靠 `violations[].target` 这个 JSON Pointer）、
+**AST 视图里 WHERE / HAVING 是不是两种颜色**、
+**结果表格的 NULL 单元格有没有和空字符串区分开**。
 
 ### Java 模块划分
 
