@@ -294,7 +294,7 @@ sqp-grpc-equivalent  INVALID_ARGUMENT
 | `HINT_TYPE_MISMATCH` | `/options/hints/splitSize` | 值类型与声明不符 |
 | `HINT_OUT_OF_RANGE` | `/options/hints/priority` | 超出 min/max 或不在封闭取值内 |
 
-详见 [方言适配 · 执行提示](dialect.md#-执行提示白名单化中立命名)。
+详见 [方言适配 · 执行提示](dialect.md#hints)。
 
 ### 物理绑定
 
