@@ -1,0 +1,250 @@
+/** 控制台 HTTP 契约的 TypeScript 映射。逐条对应 web/API.md。 */
+
+import type {
+  DialectName,
+  EngineSpec,
+  FieldKind,
+  ModelSpec,
+  ModelSummary,
+  Query,
+  ValueType,
+} from '../protocol/types';
+
+/**
+ * `category` 的取值由后端定，前端不做闭集假设。
+ *
+ * API.md §4 说它是 `structural | semantic`，实测返回的是 `INVALID_REQUEST`。
+ * 这里用宽类型接住 —— 前端不靠它分趟，分趟的信息在 code 里。
+ */
+export interface Violation {
+  code: string;
+  category?: string;
+  message: string;
+  /** JSON Pointer，与 `ast.pointer` 同一坐标系。 */
+  target: string;
+  retryable?: boolean;
+}
+
+/**
+ * 告警**与违规不同形**：只有三个字段。
+ *
+ * 没有 `category`，也没有 `retryable` —— 告警不是错误，没有「该不该重试」
+ * 这回事。前端因此不能把两者当同一个类型糊在一起用。
+ */
+export interface Warning {
+  code: string;
+  target: string;
+  message: string;
+}
+
+/** 违规与告警都带 JSON Pointer，定位逻辑对两者一视同仁。 */
+export type Diagnostic = Violation | Warning;
+
+export interface HealthResponse {
+  status: string;
+  mysql: boolean;
+  /** 老版本服务端还回这个；方言清单现在由 /api/engines 唯一提供。 */
+  dialects?: string[];
+}
+
+export interface ModelsResponse {
+  models: ModelSummary[];
+}
+
+export interface ValidateResponse {
+  valid: boolean;
+  violations: Violation[];
+  warnings: Warning[];
+  /** 校验不过时为 null —— 没算出指纹，不是算出了一个空指纹。 */
+  queryHash: string | null;
+}
+
+export const AstNodeKind = {
+  QUERY: 'Query',
+  SELECT: 'Select',
+  DIMENSION: 'Dimension',
+  MEASURE: 'Measure',
+  WHERE: 'Where',
+  AND: 'And',
+  OR: 'Or',
+  NOT: 'Not',
+  COMPARISON: 'Comparison',
+  IN_LIST: 'InList',
+  BETWEEN: 'Between',
+  NULL_CHECK: 'NullCheck',
+  TEXT_MATCH: 'TextMatch',
+  EXTENSION: 'Extension',
+  ORDER_BY: 'OrderBy',
+  ORDER_TERM: 'OrderTerm',
+  PAGE: 'Page',
+  CONTEXT: 'Context',
+  OPTIONS: 'Options',
+} as const;
+export type AstNodeKind = (typeof AstNodeKind)[keyof typeof AstNodeKind];
+
+/**
+ * 谓词落 WHERE 还是 HAVING **由字段是不是聚合结果推导**，不由调用方标记。
+ * 这个字段是 AST 视图最值得展示的东西。
+ */
+export const Clause = { WHERE: 'WHERE', HAVING: 'HAVING' } as const;
+export type Clause = (typeof Clause)[keyof typeof Clause];
+
+export interface AstNode {
+  node: AstNodeKind;
+  label: string;
+  pointer: string;
+  field?: string | null;
+  fieldKind?: FieldKind | null;
+  valueType?: ValueType | null;
+  clause?: Clause | null;
+  detail?: Record<string, unknown>;
+  children?: AstNode[];
+}
+
+export interface AstResponse {
+  ok: boolean;
+  violations: Violation[];
+  warnings?: Warning[];
+  queryHash: string | null;
+  ast: AstNode | null;
+}
+
+export interface SqlParameter {
+  index: number;
+  value: string;
+  javaType: string;
+}
+
+export interface SqlPlan {
+  preamble?: string;
+  sql: string;
+  parameters: SqlParameter[];
+  /** 后端拼好的展示串（preamble + sql）。**参数不回填** —— 见 API.md §6.2。 */
+  display?: string;
+}
+
+export interface ExplainResponse {
+  valid: boolean;
+  violations: Violation[];
+  warnings: Warning[];
+  queryHash: string | null;
+  /** 行级安全谓词是否被注入。 */
+  rowFilterApplied: boolean;
+  /**
+   * 注入行级安全之后的查询，形状同 §5 的 `ast`。SQL 是从**它**生成的。
+   *
+   * 注意它的 pointer **不是请求的坐标系** —— 注入把原来的 where 往下推了一层，
+   * 请求里的 `/where/operands/0` 在这里变成 `/where/operands/0/operands/0`。
+   * 所以这棵树只读，不参与构建器的反向高亮。
+   */
+  hardenedAst: AstNode | null;
+  /** `valid:false` 时为 null —— 校验不过就没有 SQL。 */
+  sql: SqlPlan | null;
+}
+
+export const QueryStatus = {
+  SUCCEEDED: 'SUCCEEDED',
+  FAILED: 'FAILED',
+  RUNNING: 'RUNNING',
+} as const;
+export type QueryStatus = (typeof QueryStatus)[keyof typeof QueryStatus];
+
+export interface ColumnSchema {
+  name: string;
+  kind: FieldKind;
+  type: ValueType;
+  unit?: string | null;
+  displayName?: string | null;
+}
+
+/** 列式。`schema[i]` / `columns[i]` / 请求的 `select[i]` 按下标对齐。 */
+export interface ResultColumn {
+  values: string[];
+  nulls: boolean[];
+}
+
+export interface QueryError {
+  code: string;
+  message: string;
+  target?: string;
+  queryId?: string;
+}
+
+export interface QueryResponse {
+  queryId: string;
+  queryHash: string | null;
+  status: QueryStatus;
+  schema: ColumnSchema[];
+  columns: ResultColumn[];
+  stats: QueryStats;
+  violations?: Violation[];
+  warnings: Warning[];
+  error: QueryError | null;
+  sql: SqlPlan | null;
+}
+
+export interface QueryStats {
+  rowCount: number;
+  elapsedMs: number;
+  bytesScanned: number;
+  /** 结果被截断。`truncatedBy` 说明是被谁截的（requestLimit / 模型上限 / …）。 */
+  truncated?: boolean;
+  truncatedBy?: string | null;
+  /** 非空表示还有下一页：塞回 `page.cursor` 就是翻页。满页才给游标。 */
+  nextCursor?: string | null;
+}
+
+export interface FieldValue {
+  /** null 是一个真的取值（`channel` 有两行是 NULL），不是「没拿到」。 */
+  value: string | null;
+  /** 老版本服务端会给；新版本只回取值本身。 */
+  count?: number;
+}
+export interface FieldValuesResponse {
+  values: FieldValue[];
+  truncated: boolean;
+}
+
+export interface CompactResponse {
+  ok: boolean;
+  violations: Violation[];
+  warnings?: Warning[];
+  query: Query | null;
+  /**
+   * 由后端算。与「把这个 query 当规范形式提交给 /api/validate」得到的是
+   * 同一个值 —— 后端两条不同路径各算一次得到同一个指纹，这才是证据。
+   * 前端不再自己补算一遍。
+   */
+  queryHash?: string | null;
+}
+
+export interface EnginesResponse {
+  engines: EngineSpec[];
+}
+
+/** 控制台需要的全部后端能力。mock 与 HTTP 各实现一份。 */
+export interface SqpApi {
+  health(): Promise<HealthResponse>;
+  models(): Promise<ModelsResponse>;
+  /** `dialect` 影响未声明引擎画像的模型解析出哪一份能力。 */
+  model(name: string, dialect: DialectName): Promise<ModelSpec>;
+  validate(query: Query): Promise<ValidateResponse>;
+  ast(query: Query, dialect: DialectName): Promise<AstResponse>;
+  explain(query: Query, dialect: DialectName): Promise<ExplainResponse>;
+  runQuery(query: Query, dialect: DialectName): Promise<QueryResponse>;
+  fieldValues(model: string, field: string, prefix: string): Promise<FieldValuesResponse>;
+  compact(model: string, queryString: string): Promise<CompactResponse>;
+  engines(): Promise<EnginesResponse>;
+}
+
+/** 403 / 404 / 503 这类「越过声明边界」的传输层结果。 */
+export class ApiError extends Error {
+  constructor(
+    readonly status: number,
+    readonly code: string,
+    message: string,
+  ) {
+    super(message);
+    this.name = 'ApiError';
+  }
+}

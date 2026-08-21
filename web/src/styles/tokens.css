@@ -1,0 +1,133 @@
+/* 设计取向：开发者工具，不是营销页。信息密度优先，装饰一律砍掉。 */
+
+:root {
+  --bg: #0f1115;
+  --bg-panel: #161a21;
+  --bg-raised: #1c212a;
+  --bg-input: #11151b;
+  --border: #262c36;
+  --border-strong: #39414f;
+
+  --text: #d8dee9;
+  --text-dim: #97a1b0;
+  --text-faint: #6b7484;
+
+  --accent: #4c9aff;
+  --accent-dim: #2f5f9e;
+
+  --error: #ff6b6b;
+  --error-bg: #2a1518;
+  --warn: #ffb454;
+  --warn-bg: #2a2113;
+  --ok: #4ec9b0;
+  --ok-bg: #12241f;
+
+  /* 能力三态。没有第四种颜色，因为没有第四种状态。 */
+  --native: #4ec9b0;
+  --emulated: #ffb454;
+  --unsupported: #ff6b6b;
+
+  /* WHERE / HAVING —— AST 视图靠这两个颜色让推导可见 */
+  --clause-where: #4c9aff;
+  --clause-having: #c586c0;
+
+  --font-ui:
+    -apple-system, BlinkMacSystemFont, 'Segoe UI', 'PingFang SC', 'Hiragino Sans GB',
+    'Microsoft YaHei', sans-serif;
+  --font-mono: ui-monospace, SFMono-Regular, 'SF Mono', Menlo, Consolas, monospace;
+
+  --radius: 4px;
+  --gap: 8px;
+}
+
+* {
+  box-sizing: border-box;
+}
+
+html,
+body,
+#root {
+  height: 100%;
+  margin: 0;
+}
+
+body {
+  background: var(--bg);
+  color: var(--text);
+  font-family: var(--font-ui);
+  font-size: 13px;
+  line-height: 1.5;
+  -webkit-font-smoothing: antialiased;
+}
+
+button,
+input,
+select,
+textarea {
+  font: inherit;
+  color: inherit;
+}
+
+button {
+  background: var(--bg-raised);
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius);
+  padding: 3px 9px;
+  cursor: pointer;
+}
+
+button:hover:not(:disabled) {
+  border-color: var(--accent-dim);
+  background: #232a35;
+}
+
+button:disabled {
+  opacity: 0.4;
+  cursor: not-allowed;
+}
+
+button.primary {
+  background: var(--accent-dim);
+  border-color: var(--accent);
+  color: #eaf2ff;
+}
+
+input,
+select,
+textarea {
+  background: var(--bg-input);
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius);
+  padding: 3px 6px;
+  min-width: 0;
+}
+
+input:focus,
+select:focus,
+textarea:focus {
+  outline: 1px solid var(--accent);
+  outline-offset: -1px;
+}
+
+code,
+pre,
+.mono {
+  font-family: var(--font-mono);
+  font-size: 12px;
+}
+
+a {
+  color: var(--accent);
+}
+
+::-webkit-scrollbar {
+  width: 9px;
+  height: 9px;
+}
+::-webkit-scrollbar-thumb {
+  background: #2f3743;
+  border-radius: 5px;
+}
+::-webkit-scrollbar-track {
+  background: transparent;
+}
