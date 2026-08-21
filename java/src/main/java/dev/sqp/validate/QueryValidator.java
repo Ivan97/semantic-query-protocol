@@ -68,8 +68,57 @@ public final class QueryValidator {
         // 引擎能力检查。模型未声明 engine 时整体跳过 —— 存量模型不受影响。
         if (model.hasEngine()) checkCapabilities(q, model.engine(), v, warnings);
 
+        checkPartitions(q, model, v);
+
         return v.isEmpty() ? ValidationResult.ok(q, warnings)
                            : ValidationResult.failed(v.list(), warnings);
+    }
+
+    // ----------------------------------------------------------- 分区裁剪
+
+    /** 能裁剪分区的运算符。ne / notIn / isNull / like 都不算 —— 它们不缩小扫描范围。 */
+    private static final Set<String> PRUNING_OPS =
+            Set.of("eq", "in", "between", "gt", "gte", "lt", "lte");
+
+    /**
+     * 必需分区键必须被谓词覆盖，否则拒绝。
+     *
+     * <p>在协议层挡住，而不是让它跑起来扫几个 PB。这跟 {@code maxBytesScanned}
+     * 互补：后者是事后闸门，前者是事前拒绝。
+     */
+    private void checkPartitions(Query q, ModelSpec model, Violations v) {
+        if (model.physical() == null) return;
+        String target = Ptr.key(Ptr.ROOT, "where");
+        for (PartitionKey pk : model.physical().requiredKeys()) {
+            if (!covers(q.where(), pk.field())) {
+                v.add(ErrorCode.PARTITION_FILTER_REQUIRED, target,
+                      "Model \"" + model.name() + "\" requires a pruning filter on partition field \""
+                      + pk.field() + "\". Accepted operators: " + new TreeSet<>(PRUNING_OPS) + ".");
+            }
+        }
+    }
+
+    /**
+     * 谓词树是否「覆盖」某个字段，即能否据此裁剪分区。
+     *
+     * <ul>
+     *   <li>{@code AND} —— 任一子句覆盖即覆盖</li>
+     *   <li>{@code OR} —— <b>所有</b>子句都覆盖才覆盖（有一支不限定就得全扫）</li>
+     *   <li>{@code NOT} —— 一律不覆盖，取反不缩小范围</li>
+     * </ul>
+     *
+     * <p>OR 那条最容易写错：{@code A OR B} 里只有 A 带分区谓词，
+     * 引擎仍然要扫 B 覆盖的全部分区。
+     */
+    public static boolean covers(Predicate p, String field) {
+        if (p == null) return false;
+        return switch (p) {
+            case Predicate.And a -> a.operands().stream().anyMatch(c -> covers(c, field));
+            case Predicate.Or o -> !o.operands().isEmpty()
+                    && o.operands().stream().allMatch(c -> covers(c, field));
+            case Predicate.Not n -> false;
+            case Predicate.Leaf l -> l.field().equals(field) && PRUNING_OPS.contains(l.opName());
+        };
     }
 
     // ----------------------------------------------------------- 引擎能力

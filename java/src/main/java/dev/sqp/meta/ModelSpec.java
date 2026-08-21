@@ -19,7 +19,8 @@ public record ModelSpec(
         Limits limits,
         Predicate rowFilter,
         EngineSpec engine,
-        WeekStart weekStart) {
+        WeekStart weekStart,
+        PhysicalBinding physical) {
 
     public ModelSpec {
         Objects.requireNonNull(name, "ModelSpec.name");

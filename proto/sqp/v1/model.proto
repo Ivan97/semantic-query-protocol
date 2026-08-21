@@ -103,6 +103,25 @@ enum WeekStart {
   WEEK_START_SUNDAY = 1;
 }
 
+// 分区键。语义层字段到物理分区列的映射。
+//
+// 注意语义层与物理层的类型可以不同：MaxCompute 的 ds 通常是 yyyymmdd 字符串，
+// 但语义层仍应声明 order_time: date —— 调用方永远传标准日期，格式转换在
+// Dialect 里做。物理细节泄漏进语义层，等于把方言差异推给了每个调用方。
+message PartitionKey {
+  string field    = 1;   // 语义层字段名
+  string column   = 2;   // 物理分区列名
+  string format   = 3;   // 分区值格式，例如 "yyyyMMdd"
+  bool   required = 4;   // 为 true 时，查询必须带上能裁剪该分区的谓词
+}
+
+// 物理绑定。**纯服务端配置，不出现在 GetModel 的响应中** ——
+// 客户端不该知道底下是哪张表、哪个分区列。
+message PhysicalBinding {
+  string                table          = 1;
+  repeated PartitionKey partition_keys = 2;
+}
+
 message ModelSpec {
   string                name      = 1;
   string                display_name = 2;
@@ -123,4 +142,7 @@ message ModelSpec {
 
   // 周起始日，影响 granularity = week 的截断。见 docs/semantics.md §1.6。
   WeekStart week_start = 8;
+
+  // 物理绑定。与 row_filter 一样仅存在于服务端配置。
+  PhysicalBinding physical = 9;
 }

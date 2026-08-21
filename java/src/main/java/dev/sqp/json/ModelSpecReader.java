@@ -66,9 +66,21 @@ public final class ModelSpecReader {
             }
             engine = new EngineSpec(text(e, "family", ""), caps);
         }
+        PhysicalBinding physical = null;
+        JsonNode ph = n.get("physical");
+        if (ph != null && ph.isObject()) {
+            List<PartitionKey> pks = new ArrayList<>();
+            JsonNode arr = ph.get("partitionKeys");
+            if (arr != null) for (JsonNode k : arr) {
+                pks.add(new PartitionKey(text(k, "field", ""), text(k, "column", ""),
+                        text(k, "format", null), k.path("required").asBoolean(false)));
+            }
+            physical = new PhysicalBinding(text(ph, "table", null), pks);
+        }
+
         return new ModelSpec(text(n, "name", ""), text(n, "displayName", null),
                              fields, ops, limits, null, engine,
-                             WeekStart.fromWire(text(n, "weekStart", "monday")));
+                             WeekStart.fromWire(text(n, "weekStart", "monday")), physical);
     }
 
     private static FieldSpec field(JsonNode f) {

@@ -89,8 +89,27 @@ class QueryValidator:
         if model.engine is not None:
             self._capabilities(q, model.engine, v, warnings)
 
+        self._partitions(q, model, v)
+
         return ValidationResult(not v, tuple(v.items), tuple(warnings),
                                 q if not v else None)
+
+    # ------------------------------------------------------------ 分区裁剪
+
+    def _partitions(self, q: Query, model: ModelSpec, v: Violations) -> None:
+        """必需分区键必须被谓词覆盖，否则拒绝。
+
+        在协议层挡住，而不是让它跑起来扫几个 PB。这跟 ``maxBytesScanned``
+        互补：后者是事后闸门，前者是事前拒绝。
+        """
+        if model.physical is None:
+            return
+        target = ptr(ROOT, "where")
+        for pk in model.physical.required_keys():
+            if not covers(q.where, pk.field):
+                v.add(ErrorCode.PARTITION_FILTER_REQUIRED, target,
+                      f'Model "{model.name}" requires a pruning filter on partition field '
+                      f'"{pk.field}". Accepted operators: {sorted(PRUNING_OPS)}.')
 
     # ------------------------------------------------------------ 引擎能力
 
@@ -376,6 +395,33 @@ class QueryValidator:
 
 
 # ------------------------------------------------------------------- helper
+
+
+#: 能裁剪分区的运算符。ne / notIn / isNull / like 都不算 —— 它们不缩小扫描范围。
+PRUNING_OPS = frozenset({"eq", "in", "between", "gt", "gte", "lt", "lte"})
+
+
+def covers(node, field: str) -> bool:
+    """谓词树是否「覆盖」某个字段，即能否据此裁剪分区。
+
+    * ``AND`` —— 任一子句覆盖即覆盖
+    * ``OR``  —— **所有**子句都覆盖才覆盖（有一支不限定就得全扫）
+    * ``NOT`` —— 一律不覆盖，取反不缩小范围
+
+    OR 那条最容易写错：``A OR B`` 里只有 A 带分区谓词，
+    引擎仍然要扫 B 覆盖的全部分区。
+    """
+    if node is None:
+        return False
+    match node:
+        case And(operands=ops):
+            return any(covers(c, field) for c in ops)
+        case Or(operands=ops):
+            return bool(ops) and all(covers(c, field) for c in ops)
+        case Not():
+            return False
+        case _:
+            return getattr(node, "field", None) == field and node.op_name() in PRUNING_OPS
 
 
 def compatible(field_type: ValueType, literal_type: ValueType) -> bool:

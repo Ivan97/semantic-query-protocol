@@ -42,8 +42,8 @@ scripts/test.sh      # 跑 Java 与 Python 两套测试
 单独运行：
 
 ```bash
-cd java   && mvn test                                  # 97 项
-cd python && ./.venv/bin/python -m pytest -q           # 117 项
+cd java   && mvn test                                  # 114 项
+cd python && ./.venv/bin/python -m pytest -q           # 135 项
 cd python && ./.venv/bin/python -m sqp.server          # gRPC 服务，默认 :50051
 cd python && ./.venv/bin/python -m sqp.gateway         # 紧凑绑定 HTTP 网关，默认 :8080
 ```
@@ -115,6 +115,7 @@ conformance/        跨语言一致性套件
   cases.json                  规范形式 51 条用例 / 33 种错误码
   compact-cases.json          紧凑形式 28 条用例
   capability-cases.json       引擎能力三态 9 条用例
+  partition-cases.json        分区裁剪约束 12 条用例
 
 docs/               见上表
 ```
@@ -154,6 +155,7 @@ docs/               见上表
 | 资源上限只能收窄 | `min(request, model.limits)` |
 | 能力三态，无静默降级 | `EngineSpec.support()` —— native 放行 / emulated 发 warning / unsupported 拒绝 |
 | 未知枚举值不得静默丢弃 | `QueryReader.enumOf()` —— 键存在但取值未定义即报 `ENUM_VALUE_UNKNOWN` |
+| 分区必须可裁剪 | `QueryValidator.covers()` —— OR 需全部分支覆盖，NOT 一律不覆盖 |
 | 每端点一方法，零重载 | `api/QueryService.java` 六方法；元数据发现拆为 `ModelCatalog` |
 
 ---
@@ -186,11 +188,11 @@ gRPC 在 status 非 OK 时会丢弃响应体，而错误信封（含 JSON Pointe
 ## 测试
 
 ```
-Java   97 项   （规范 51 + 紧凑 28 + 能力 9 条一致性用例 + 9 项专项）
-Python 117 项  （同样 88 条用例 + 12 项专项 + 10 项 gRPC + 7 项 HTTP 网关）
+Java   114 项  （规范 51 + 紧凑 28 + 能力 9 + 分区 12 条一致性用例 + 14 项专项）
+Python 135 项  （同样 100 条用例 + 18 项专项 + 10 项 gRPC + 7 项 HTTP 网关）
 ```
 
-两个实现在全部 88 条用例上逐字节一致：紧凑绑定连**脱糖产出的规范形式**
+两个实现在全部 100 条用例上逐字节一致：紧凑绑定连**脱糖产出的规范形式**
 都完全相同，能力校验连 **warnings** 都完全相同。
 
 ---

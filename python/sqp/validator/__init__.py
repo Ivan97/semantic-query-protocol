@@ -18,21 +18,23 @@ from .ast import (
     Unbounded, ValueType,
 )
 from .compact import CompactParser, CompactResult
-from .core import QueryValidator, ValidationResult, compatible
+from .core import QueryValidator, ValidationResult, compatible, covers
 from .errors import (ErrorCategory, ErrorCode, ValidationWarning, Violation,
                      Violations, WarningCode)
 from .reader import QueryReader
 from .spec import (
     Capability, CapabilitySupport, EngineSpec, FieldSpec, Limits, ModelRegistry,
-    ModelSpec, OperatorSpec, WeekStart, load_model, model_from_dict,
+    ModelSpec, OperatorSpec, PartitionKey, PhysicalBinding, WeekStart,
+    load_model, model_from_dict,
 )
 
 __all__ = [
-    "QueryValidator", "ValidationResult", "QueryReader", "compatible",
+    "QueryValidator", "ValidationResult", "QueryReader", "compatible", "covers",
     "CompactParser", "CompactResult",
     "ErrorCode", "ErrorCategory", "Violation", "Violations",
     "ValidationWarning", "WarningCode",
     "Capability", "CapabilitySupport", "EngineSpec", "WeekStart",
+    "PartitionKey", "PhysicalBinding",
     "ModelRegistry", "ModelSpec", "FieldSpec", "OperatorSpec", "Limits",
     "load_model", "model_from_dict",
     "Query", "Page", "OrderBy", "RequestContext", "QueryOptions",

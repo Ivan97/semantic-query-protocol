@@ -50,6 +50,10 @@ public final class ErrorCode {
     public static final String ANCHOR_UNKNOWN     = "ANCHOR_UNKNOWN";
     public static final String TIMEZONE_UNKNOWN   = "TIMEZONE_UNKNOWN";
 
+    // —— 物理绑定 ——
+    /** 模型声明了必需分区键，但查询没有能裁剪它的谓词。 */
+    public static final String PARTITION_FILTER_REQUIRED = "PARTITION_FILTER_REQUIRED";
+
     // —— 引擎能力 ——
     public static final String CAPABILITY_NOT_SUPPORTED = "CAPABILITY_NOT_SUPPORTED";
 

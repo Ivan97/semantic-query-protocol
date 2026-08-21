@@ -11,7 +11,7 @@
 | ① **纯语法差异** | `LIMIT/OFFSET` vs `OFFSET..FETCH` vs `ROWNUM`；`DATE_TRUNC` vs `TRUNC`；标识符引号 | 引擎层 Dialect，协议完全不感知 | 未实现（无 Dialect 层） |
 | ② **能力差异** | 不支持 `NULLS LAST`、无真正的 OFFSET、没有 `ILIKE` | **必须上升到协议** | ✅ 已实现 |
 | ③ **执行提示** | `set odps.sql.mapper.split.size=256`、优先级、队列 | `options.hints`，白名单 + 中立命名 | 未实现 |
-| ④ **物理绑定** | 分区列 `ds`、表名、存储格式 | 模型定义里，客户端看不到 | 未实现 |
+| ④ **物理绑定** | 分区列 `ds`、表名、存储格式 | 模型定义里，客户端看不到 | ✅ 分区约束已实现 |
 
 混淆点通常在 ② 和 ③：能力差异被当成「引擎自己兜着」→ 静默降级；
 执行提示被当成「透传就行」→ 变成自由 KV 后门。
@@ -159,7 +159,7 @@
 
 ---
 
-## ④ 物理绑定：关起来（未实现）
+## ④ 物理绑定：关起来
 
 ```json
 "physical": {
@@ -179,10 +179,31 @@ MaxCompute 这类引擎上，分区没裁剪就是全表扫。应该在**协议�
 
 ```
 PARTITION_FILTER_REQUIRED @ /where
-Model "hotel_trade" requires a filter on partition field "order_time".
+Model "hotel_trade_part" requires a pruning filter on partition field "order_time".
+Accepted operators: [between, eq, gt, gte, in, lt, lte].
 ```
 
 这跟 `maxBytesScanned` 是互补的：后者是事后闸门，前者是事前拒绝。
+
+### 「覆盖」的判定
+
+不是「谓词里提到了这个字段」就算数。规则是递归的：
+
+| 节点 | 是否覆盖 |
+|---|---|
+| `AND` | **任一**子句覆盖即覆盖 |
+| `OR` | **所有**子句都覆盖才覆盖 |
+| `NOT` | 一律不覆盖 —— 取反不缩小范围 |
+| 叶子 | 字段匹配 **且** 运算符能裁剪 |
+
+能裁剪的运算符只有 `eq` `in` `between` `gt` `gte` `lt` `lte`。
+`ne`、`notIn`、`isNull`、`isNotNull`、`like` 都不算 —— 它们不缩小扫描范围。
+
+**OR 那条最容易写错**：`A OR B` 里只有 A 带分区谓词，引擎仍然要扫 B 覆盖的
+全部分区。空 `and`（恒真）同理不覆盖。
+
+判定逻辑作为公共工具导出（`QueryValidator.covers` / `validator.covers`），
+实现分区裁剪的引擎可以直接复用。
 
 ### 语义层与物理层的类型可以不同
 

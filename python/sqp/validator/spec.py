@@ -126,6 +126,34 @@ class Limits:
     max_bytes_scanned: int = 0
 
 
+@dataclass(frozen=True, slots=True)
+class PartitionKey:
+    """分区键：语义层字段到物理分区列的映射。
+
+    语义层与物理层的类型可以不同 —— MaxCompute 的 ``ds`` 通常是 ``yyyymmdd``
+    字符串，但语义层仍应声明 ``order_time: date``，调用方永远传标准日期，
+    格式转换在 Dialect 里做。**物理细节泄漏进语义层，等于把方言差异推给了
+    每个调用方。**
+    """
+
+    field: str
+    column: str = ""
+    format: str | None = None
+    required: bool = False
+
+
+@dataclass(frozen=True, slots=True)
+class PhysicalBinding:
+    """物理绑定。**纯服务端配置，不出现在对外的模型元数据中** ——
+    客户端不该知道底下是哪张表、哪个分区列。与 ``row_filter`` 同级。"""
+
+    table: str | None = None
+    partition_keys: tuple[PartitionKey, ...] = ()
+
+    def required_keys(self) -> list[PartitionKey]:
+        return [k for k in self.partition_keys if k.required]
+
+
 class WeekStart(str, Enum):
     """周起始日。影响 ``granularity = week`` 的截断。
 
@@ -149,6 +177,8 @@ class ModelSpec:
     engine: EngineSpec | None = None
     #: 周起始日，影响 granularity = week 的截断。见 docs/semantics.md §1.6。
     week_start: WeekStart = WeekStart.MONDAY
+    #: 物理绑定。纯服务端配置，不对外暴露。
+    physical: PhysicalBinding | None = None
     # 行级安全谓词。服务端始终把它与用户谓词树做 AND。
     # 仅存在于服务端配置，不出现在对外的模型元数据响应中。
     row_filter: object | None = None
@@ -237,6 +267,17 @@ def model_from_dict(d: dict) -> ModelSpec:
         max_bytes_scanned=int(lim.get("maxBytesScanned", 0)),
     )
 
+    physical = None
+    ph = d.get("physical")
+    if isinstance(ph, dict):
+        physical = PhysicalBinding(
+            table=ph.get("table"),
+            partition_keys=tuple(
+                PartitionKey(field=k.get("field", ""), column=k.get("column", ""),
+                             format=k.get("format"), required=bool(k.get("required", False)))
+                for k in ph.get("partitionKeys", [])),
+        )
+
     engine = None
     e = d.get("engine")
     if isinstance(e, dict):
@@ -256,4 +297,5 @@ def model_from_dict(d: dict) -> ModelSpec:
         week_start=(WeekStart(d["weekStart"])
                     if d.get("weekStart") in WeekStart._value2member_map_
                     else WeekStart.MONDAY),
+        physical=physical,
     )

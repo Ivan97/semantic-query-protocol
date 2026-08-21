@@ -231,7 +231,7 @@ sqp-grpc-equivalent  INVALID_ARGUMENT
 
 ## 错误码表
 
-38 个稳定错误码，37 个由校验器产生并被一致性套件覆盖。
+39 个稳定错误码，38 个由校验器产生并被一致性套件覆盖。
 
 ### 请求级
 
@@ -285,6 +285,12 @@ sqp-grpc-equivalent  INVALID_ARGUMENT
 | `TIMEZONE_UNKNOWN` | `/where/value/tz` | 不是有效的 IANA 时区名 |
 
 求值算法、钳位规则、除零约定见 [语义细则](semantics.md)。
+
+### 物理绑定
+
+| code | target 示例 | 触发条件 |
+|---|---|---|
+| `PARTITION_FILTER_REQUIRED` | `/where` | 模型声明了必需分区键，但查询没有能裁剪它的谓词。判定规则见 [方言适配](dialect.md#覆盖的判定) |
 
 ### 引擎能力
 

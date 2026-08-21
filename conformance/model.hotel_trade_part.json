@@ -1,0 +1,215 @@
+{
+  "name": "hotel_trade_part",
+  "displayName": "酒店交易（分区表）",
+  "weekStart": "monday",
+  "fields": [
+    {
+      "name": "seller_id",
+      "kind": "dimension",
+      "type": "int",
+      "selectable": true,
+      "filterable": true,
+      "groupable": true,
+      "allowedOps": [
+        "eq",
+        "ne",
+        "in",
+        "notIn"
+      ]
+    },
+    {
+      "name": "seller_nick",
+      "kind": "dimension",
+      "type": "string",
+      "displayName": "商家",
+      "selectable": true,
+      "filterable": true,
+      "groupable": true,
+      "allowedOps": [
+        "eq",
+        "in",
+        "startsWith"
+      ]
+    },
+    {
+      "name": "city",
+      "kind": "dimension",
+      "type": "string",
+      "selectable": true,
+      "filterable": true,
+      "groupable": true,
+      "allowedOps": [
+        "eq",
+        "in",
+        "notIn"
+      ]
+    },
+    {
+      "name": "mobile",
+      "kind": "dimension",
+      "type": "string",
+      "selectable": true,
+      "filterable": true,
+      "groupable": false,
+      "allowedOps": [
+        "eq",
+        "in"
+      ]
+    },
+    {
+      "name": "channel",
+      "kind": "dimension",
+      "type": "string",
+      "selectable": true,
+      "filterable": true,
+      "groupable": true,
+      "allowedOps": [
+        "eq",
+        "in",
+        "isNull",
+        "isNotNull"
+      ]
+    },
+    {
+      "name": "member_level",
+      "kind": "dimension",
+      "type": "string",
+      "selectable": true,
+      "filterable": true,
+      "groupable": true,
+      "allowedOps": [
+        "eq",
+        "in"
+      ]
+    },
+    {
+      "name": "order_time",
+      "kind": "dimension",
+      "type": "date",
+      "selectable": true,
+      "filterable": true,
+      "groupable": true,
+      "temporal": true,
+      "allowedOps": [
+        "between",
+        "eq",
+        "gt",
+        "gte",
+        "isNotNull",
+        "isNull",
+        "lt",
+        "lte",
+        "ne",
+        "notIn"
+      ]
+    },
+    {
+      "name": "note",
+      "kind": "dimension",
+      "type": "string",
+      "selectable": true,
+      "filterable": true,
+      "groupable": false,
+      "allowedOps": [
+        "like",
+        "startsWith"
+      ]
+    },
+    {
+      "name": "geo_point",
+      "kind": "dimension",
+      "type": "string",
+      "selectable": true,
+      "filterable": true,
+      "groupable": false,
+      "allowedOps": [
+        "x:geo:within"
+      ]
+    },
+    {
+      "name": "audit_note",
+      "kind": "dimension",
+      "type": "string",
+      "selectable": false,
+      "filterable": false,
+      "groupable": false,
+      "allowedOps": []
+    },
+    {
+      "name": "gmv",
+      "kind": "measure",
+      "type": "decimal",
+      "unit": "CNY",
+      "displayName": "成交金额",
+      "selectable": true,
+      "filterable": true,
+      "allowedAggs": [
+        "sum",
+        "avg",
+        "max"
+      ],
+      "defaultAgg": "sum",
+      "cluster": "auto",
+      "allowedOps": [
+        "gt",
+        "gte",
+        "lt",
+        "lte",
+        "between"
+      ]
+    },
+    {
+      "name": "book_quantity",
+      "kind": "measure",
+      "type": "int",
+      "selectable": true,
+      "filterable": true,
+      "allowedAggs": [
+        "sum"
+      ],
+      "defaultAgg": "sum",
+      "cluster": "auto",
+      "allowedOps": [
+        "gt",
+        "gte"
+      ]
+    },
+    {
+      "name": "internal_cost",
+      "kind": "measure",
+      "type": "decimal",
+      "selectable": false,
+      "filterable": false,
+      "allowedAggs": [],
+      "allowedOps": []
+    }
+  ],
+  "operators": [
+    {
+      "name": "x:geo:within",
+      "arity": 2,
+      "valueTypes": [
+        "decimal",
+        "decimal"
+      ],
+      "description": "以给定坐标为中心的半径范围内"
+    }
+  ],
+  "limits": {
+    "maxSize": 1000,
+    "maxOffset": 100000,
+    "timeoutMs": 120000,
+    "maxBytesScanned": 500000000000
+  },
+  "physical": {
+    "table": "fliggy_dw.dwd_htl_trade_di",
+    "partitionKeys": [
+      {
+        "field": "order_time",
+        "column": "ds",
+        "format": "yyyyMMdd",
+        "required": true
+      }
+    ]
+  }
+}

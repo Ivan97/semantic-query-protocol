@@ -1,0 +1,124 @@
+{
+  "model": "hotel_trade_part",
+  "note": "分区裁剪约束。「覆盖」的判定：AND 任一子句覆盖即覆盖；OR 需全部子句覆盖；NOT 一律不覆盖。",
+  "coveringOps": ["eq", "in", "between", "gt", "gte", "lt", "lte"],
+  "nonCoveringOps": ["ne", "notIn", "isNull", "isNotNull", "like", "startsWith", "endsWith"],
+  "cases": [
+    {
+      "name": "part/eq-covers",
+      "query": { "model": "hotel_trade_part",
+        "select": [ { "kind": "dimension", "field": "city", "as": "c" } ],
+        "where": { "type": "eq", "field": "order_time", "value": { "t": "date", "v": "2026-08-20" } },
+        "context": { "tenant": "t", "actor": "a", "purpose": "p" } },
+      "expect": { "valid": true, "violations": [] }
+    },
+    {
+      "name": "part/between-covers",
+      "query": { "model": "hotel_trade_part",
+        "select": [ { "kind": "dimension", "field": "city", "as": "c" } ],
+        "where": { "type": "between", "field": "order_time",
+                   "lower": { "t": "date", "v": "2026-08-01" },
+                   "upper": { "t": "date", "v": "2026-08-21" },
+                   "lowerInclusive": true, "upperInclusive": false },
+        "context": { "tenant": "t", "actor": "a", "purpose": "p" } },
+      "expect": { "valid": true, "violations": [] }
+    },
+    {
+      "name": "part/and-any-branch-covers",
+      "query": { "model": "hotel_trade_part",
+        "select": [ { "kind": "dimension", "field": "city", "as": "c" } ],
+        "where": { "type": "and", "operands": [
+          { "type": "eq", "field": "city", "value": { "t": "string", "v": "北京" } },
+          { "type": "gte", "field": "order_time", "value": { "t": "date", "v": "2026-08-01" } }
+        ] },
+        "context": { "tenant": "t", "actor": "a", "purpose": "p" } },
+      "expect": { "valid": true, "violations": [] }
+    },
+    {
+      "name": "part/or-all-branches-cover",
+      "query": { "model": "hotel_trade_part",
+        "select": [ { "kind": "dimension", "field": "city", "as": "c" } ],
+        "where": { "type": "or", "operands": [
+          { "type": "eq", "field": "order_time", "value": { "t": "date", "v": "2026-08-20" } },
+          { "type": "eq", "field": "order_time", "value": { "t": "date", "v": "2026-08-21" } }
+        ] },
+        "context": { "tenant": "t", "actor": "a", "purpose": "p" } },
+      "expect": { "valid": true, "violations": [] }
+    },
+
+    {
+      "name": "part/err-no-where-at-all",
+      "query": { "model": "hotel_trade_part",
+        "select": [ { "kind": "dimension", "field": "city", "as": "c" } ],
+        "context": { "tenant": "t", "actor": "a", "purpose": "p" } },
+      "expect": { "valid": false,
+        "violations": [ { "code": "PARTITION_FILTER_REQUIRED", "target": "/where" } ] }
+    },
+    {
+      "name": "part/err-filter-on-other-field-only",
+      "query": { "model": "hotel_trade_part",
+        "select": [ { "kind": "dimension", "field": "city", "as": "c" } ],
+        "where": { "type": "eq", "field": "city", "value": { "t": "string", "v": "北京" } },
+        "context": { "tenant": "t", "actor": "a", "purpose": "p" } },
+      "expect": { "valid": false,
+        "violations": [ { "code": "PARTITION_FILTER_REQUIRED", "target": "/where" } ] }
+    },
+    {
+      "name": "part/err-or-one-branch-missing",
+      "query": { "model": "hotel_trade_part",
+        "select": [ { "kind": "dimension", "field": "city", "as": "c" } ],
+        "where": { "type": "or", "operands": [
+          { "type": "eq", "field": "order_time", "value": { "t": "date", "v": "2026-08-20" } },
+          { "type": "eq", "field": "city", "value": { "t": "string", "v": "上海" } }
+        ] },
+        "context": { "tenant": "t", "actor": "a", "purpose": "p" } },
+      "expect": { "valid": false,
+        "violations": [ { "code": "PARTITION_FILTER_REQUIRED", "target": "/where" } ] }
+    },
+    {
+      "name": "part/err-negation-does-not-prune",
+      "query": { "model": "hotel_trade_part",
+        "select": [ { "kind": "dimension", "field": "city", "as": "c" } ],
+        "where": { "type": "not",
+          "operand": { "type": "eq", "field": "order_time", "value": { "t": "date", "v": "2026-08-20" } } },
+        "context": { "tenant": "t", "actor": "a", "purpose": "p" } },
+      "expect": { "valid": false,
+        "violations": [ { "code": "PARTITION_FILTER_REQUIRED", "target": "/where" } ] }
+    },
+    {
+      "name": "part/err-isnotnull-does-not-prune",
+      "query": { "model": "hotel_trade_part",
+        "select": [ { "kind": "dimension", "field": "city", "as": "c" } ],
+        "where": { "type": "isNotNull", "field": "order_time" },
+        "context": { "tenant": "t", "actor": "a", "purpose": "p" } },
+      "expect": { "valid": false,
+        "violations": [ { "code": "PARTITION_FILTER_REQUIRED", "target": "/where" } ] }
+    },
+    {
+      "name": "part/err-filtered-measure-where-does-not-count",
+      "query": { "model": "hotel_trade_part",
+        "select": [ { "kind": "measure", "measure": "gmv",
+                      "where": { "type": "eq", "field": "order_time",
+                                 "value": { "t": "date", "v": "2026-08-20" } }, "as": "g" } ],
+        "context": { "tenant": "t", "actor": "a", "purpose": "p" } },
+      "expect": { "valid": false,
+        "violations": [ { "code": "PARTITION_FILTER_REQUIRED", "target": "/where" } ] }
+    },
+    {
+      "name": "part/err-empty-and-does-not-cover",
+      "query": { "model": "hotel_trade_part",
+        "select": [ { "kind": "dimension", "field": "city", "as": "c" } ],
+        "where": { "type": "and", "operands": [] },
+        "context": { "tenant": "t", "actor": "a", "purpose": "p" } },
+      "expect": { "valid": false,
+        "violations": [ { "code": "PARTITION_FILTER_REQUIRED", "target": "/where" } ] }
+    },
+    {
+      "name": "part/no-constraint-on-plain-model",
+      "query": { "model": "hotel_trade",
+        "select": [ { "kind": "dimension", "field": "city", "as": "c" } ],
+        "context": { "tenant": "t", "actor": "a", "purpose": "p" } },
+      "expect": { "valid": true, "violations": [] }
+    }
+  ]
+}
