@@ -42,8 +42,8 @@ scripts/test.sh      # 跑 Java 与 Python 两套测试
 单独运行：
 
 ```bash
-cd java   && mvn test                                  # 128 项
-cd python && ./.venv/bin/python -m pytest -q           # 150 项
+cd java   && mvn test                                  # 235 项
+cd python && ./.venv/bin/python -m pytest -q           # 260 项
 cd python && ./.venv/bin/python -m sqp.server          # gRPC 服务，默认 :50051
 cd python && ./.venv/bin/python -m sqp.gateway         # 紧凑绑定 HTTP 网关，默认 :8080
 ```
@@ -88,7 +88,11 @@ OP_NOT_ALLOWED_ON_FIELD @ /where/type — Operator "like" is not allowed on fiel
 ## 目录结构
 
 ```
-proto/sqp/v1/       规范数据模型与 gRPC 服务定义（62 个消息与枚举）
+schema/             规范形式与模型定义的 JSON Schema —— **可执行契约，非文档摆设**
+  query.schema.json   规范形式查询
+  model.schema.json   模型定义
+
+proto/sqp/v1/       规范数据模型与 gRPC 服务定义
   common.proto        字面量、枚举
   predicate.proto     谓词树（封闭判别式联合）
   query.proto         查询、投影、排序、分页
@@ -117,6 +121,7 @@ conformance/        跨语言一致性套件
   capability-cases.json       引擎能力三态 9 条用例
   partition-cases.json        分区裁剪约束 12 条用例
   hint-cases.json             执行提示白名单 12 条用例
+  lint-cases.json             模型定义 lint 17 条用例
 
 docs/               见上表
 ```
@@ -158,6 +163,7 @@ docs/               见上表
 | 未知枚举值不得静默丢弃 | `QueryReader.enumOf()` —— 键存在但取值未定义即报 `ENUM_VALUE_UNKNOWN` |
 | 分区必须可裁剪 | `QueryValidator.covers()` —— OR 需全部分支覆盖，NOT 一律不覆盖 |
 | 执行提示白名单 | `EngineSpec.hint()` —— 未声明即拒绝；引擎原生名一律不接受 |
+| 模型配错要在加载期发现 | `ModelLinter` —— 例如必需分区键指向不可过滤的字段，该模型每次查询都会被拒 |
 | 每端点一方法，零重载 | `api/QueryService.java` 六方法；元数据发现拆为 `ModelCatalog` |
 
 ---
@@ -190,12 +196,15 @@ gRPC 在 status 非 OK 时会丢弃响应体，而错误信封（含 JSON Pointe
 ## 测试
 
 ```
-Java   128 项  （规范 51 + 紧凑 28 + 能力 9 + 分区 12 + 提示 12 条用例 + 16 项专项）
-Python 150 项  （同样 112 条用例 + 21 项专项 + 10 项 gRPC + 7 项 HTTP 网关）
+Java   236 项  （129 条一致性用例 + 84 条 schema 对账 + 23 项专项）
+Python 260 项  （同样 129 条用例 + 84 条 schema 对账 + 30 项专项 + 17 项 gRPC/网关）
 ```
 
-两个实现在全部 112 条用例上逐字节一致：紧凑绑定连**脱糖产出的规范形式**
+两个实现在全部 129 条用例上逐字节一致：紧凑绑定连**脱糖产出的规范形式**
 都完全相同，能力校验连 **warnings** 都完全相同。
+
+**schema 是可执行契约**：两个语言各自的 JSON Schema 校验器，对全部 84 条查询的
+结构性裁决必须与各自读取器**完全一致** —— 一边接受另一边拒绝就是漂移，测试会红。
 
 ---
 

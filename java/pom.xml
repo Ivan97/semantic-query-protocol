@@ -24,6 +24,14 @@
       <version>${jackson.version}</version>
     </dependency>
 
+    <!-- JSON Schema 校验器。让 schema/ 下的 schema 成为可执行契约，而不是文档摆设。 -->
+    <dependency>
+      <groupId>com.networknt</groupId>
+      <artifactId>json-schema-validator</artifactId>
+      <version>1.5.7</version>
+      <scope>test</scope>
+    </dependency>
+
     <dependency>
       <groupId>org.junit.jupiter</groupId>
       <artifactId>junit-jupiter</artifactId>

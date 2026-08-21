@@ -57,6 +57,23 @@ public final class ErrorCode {
     // —— 引擎能力 ——
     public static final String CAPABILITY_NOT_SUPPORTED = "CAPABILITY_NOT_SUPPORTED";
 
+    // —— 模型定义 lint（不是查询错误 —— 这些在模型加载期就该被发现）——
+    public static final String MODEL_DUPLICATE_FIELD          = "MODEL_DUPLICATE_FIELD";
+    public static final String MODEL_AGG_ON_DIMENSION         = "MODEL_AGG_ON_DIMENSION";
+    public static final String MODEL_GROUPABLE_MEASURE        = "MODEL_GROUPABLE_MEASURE";
+    public static final String MODEL_MEASURE_NOT_AGGREGATABLE = "MODEL_MEASURE_NOT_AGGREGATABLE";
+    public static final String MODEL_DEFAULT_AGG_NOT_ALLOWED  = "MODEL_DEFAULT_AGG_NOT_ALLOWED";
+    public static final String MODEL_TEMPORAL_TYPE_MISMATCH   = "MODEL_TEMPORAL_TYPE_MISMATCH";
+    public static final String MODEL_UNDECLARED_EXTENSION_OP  = "MODEL_UNDECLARED_EXTENSION_OP";
+    public static final String MODEL_OPERATOR_ARITY_MISMATCH  = "MODEL_OPERATOR_ARITY_MISMATCH";
+    public static final String MODEL_PARTITION_FIELD_UNKNOWN  = "MODEL_PARTITION_FIELD_UNKNOWN";
+    /** 必需分区键指向的字段不可过滤或无可裁剪运算符 —— 该模型每次查询都会被拒。 */
+    public static final String MODEL_PARTITION_FIELD_UNUSABLE = "MODEL_PARTITION_FIELD_UNUSABLE";
+    public static final String MODEL_HINT_NAME_RESERVED       = "MODEL_HINT_NAME_RESERVED";
+    public static final String MODEL_HINT_RANGE_ON_NON_INT    = "MODEL_HINT_RANGE_ON_NON_INT";
+    public static final String MODEL_HINT_VALUES_ON_NON_STRING= "MODEL_HINT_VALUES_ON_NON_STRING";
+    public static final String MODEL_HINT_RANGE_INVERTED      = "MODEL_HINT_RANGE_INVERTED";
+
     // —— 执行提示 ——
     /** hint 未在引擎画像中声明。默认拒绝，绝不自由透传。 */
     public static final String HINT_NOT_DECLARED  = "HINT_NOT_DECLARED";

@@ -18,4 +18,7 @@ public final class WarningCode {
 
     /** 多事实表关联可能导致扇出重复计数。 */
     public static final String FANOUT_RISK = "FANOUT_RISK";
+
+    /** 引擎画像未覆盖全部能力，未声明的默认视为不支持。 */
+    public static final String MODEL_CAPABILITY_INCOMPLETE = "MODEL_CAPABILITY_INCOMPLETE";
 }

@@ -1,0 +1,533 @@
+{
+  "note": "模型定义 lint。JSON Schema 管形状，lint 管语义 —— 那些形状合法、但配出来根本没法用的模型。",
+  "cases": [
+    {
+      "name": "lint/clean-model",
+      "model": {
+        "name": "m",
+        "fields": [
+          {
+            "name": "city",
+            "kind": "dimension",
+            "type": "string",
+            "selectable": true,
+            "filterable": true,
+            "groupable": true,
+            "allowedOps": [
+              "eq"
+            ]
+          },
+          {
+            "name": "gmv",
+            "kind": "measure",
+            "type": "decimal",
+            "selectable": true,
+            "filterable": true,
+            "allowedAggs": [
+              "sum"
+            ],
+            "defaultAgg": "sum",
+            "allowedOps": [
+              "gt"
+            ]
+          }
+        ]
+      },
+      "expect": {
+        "violations": [],
+        "warnings": []
+      }
+    },
+    {
+      "name": "lint/partition-field-not-filterable",
+      "model": {
+        "name": "m",
+        "fields": [
+          {
+            "name": "ds",
+            "kind": "dimension",
+            "type": "date",
+            "selectable": true,
+            "filterable": false,
+            "temporal": true,
+            "allowedOps": []
+          }
+        ],
+        "physical": {
+          "table": "t",
+          "partitionKeys": [
+            {
+              "field": "ds",
+              "column": "ds",
+              "required": true
+            }
+          ]
+        }
+      },
+      "expect": {
+        "violations": [
+          {
+            "code": "MODEL_PARTITION_FIELD_UNUSABLE",
+            "target": "/physical/partitionKeys/0/field"
+          }
+        ],
+        "warnings": []
+      }
+    },
+    {
+      "name": "lint/partition-field-has-no-pruning-op",
+      "model": {
+        "name": "m",
+        "fields": [
+          {
+            "name": "ds",
+            "kind": "dimension",
+            "type": "date",
+            "selectable": true,
+            "filterable": true,
+            "temporal": true,
+            "allowedOps": [
+              "isNull",
+              "isNotNull"
+            ]
+          }
+        ],
+        "physical": {
+          "table": "t",
+          "partitionKeys": [
+            {
+              "field": "ds",
+              "column": "ds",
+              "required": true
+            }
+          ]
+        }
+      },
+      "expect": {
+        "violations": [
+          {
+            "code": "MODEL_PARTITION_FIELD_UNUSABLE",
+            "target": "/physical/partitionKeys/0/field"
+          }
+        ],
+        "warnings": []
+      }
+    },
+    {
+      "name": "lint/partition-field-unknown",
+      "model": {
+        "name": "m",
+        "fields": [
+          {
+            "name": "city",
+            "kind": "dimension",
+            "type": "string",
+            "allowedOps": [
+              "eq"
+            ]
+          }
+        ],
+        "physical": {
+          "table": "t",
+          "partitionKeys": [
+            {
+              "field": "nope",
+              "required": true
+            }
+          ]
+        }
+      },
+      "expect": {
+        "violations": [
+          {
+            "code": "MODEL_PARTITION_FIELD_UNKNOWN",
+            "target": "/physical/partitionKeys/0/field"
+          }
+        ],
+        "warnings": []
+      }
+    },
+    {
+      "name": "lint/duplicate-field",
+      "model": {
+        "name": "m",
+        "fields": [
+          {
+            "name": "city",
+            "kind": "dimension",
+            "type": "string"
+          },
+          {
+            "name": "city",
+            "kind": "dimension",
+            "type": "string"
+          }
+        ]
+      },
+      "expect": {
+        "violations": [
+          {
+            "code": "MODEL_DUPLICATE_FIELD",
+            "target": "/fields/1/name"
+          }
+        ],
+        "warnings": []
+      }
+    },
+    {
+      "name": "lint/agg-on-dimension",
+      "model": {
+        "name": "m",
+        "fields": [
+          {
+            "name": "city",
+            "kind": "dimension",
+            "type": "string",
+            "allowedAggs": [
+              "sum"
+            ],
+            "defaultAgg": "sum"
+          }
+        ]
+      },
+      "expect": {
+        "violations": [
+          {
+            "code": "MODEL_AGG_ON_DIMENSION",
+            "target": "/fields/0/allowedAggs"
+          },
+          {
+            "code": "MODEL_AGG_ON_DIMENSION",
+            "target": "/fields/0/defaultAgg"
+          }
+        ],
+        "warnings": []
+      }
+    },
+    {
+      "name": "lint/groupable-measure",
+      "model": {
+        "name": "m",
+        "fields": [
+          {
+            "name": "gmv",
+            "kind": "measure",
+            "type": "decimal",
+            "groupable": true,
+            "selectable": true,
+            "allowedAggs": [
+              "sum"
+            ]
+          }
+        ]
+      },
+      "expect": {
+        "violations": [
+          {
+            "code": "MODEL_GROUPABLE_MEASURE",
+            "target": "/fields/0/groupable"
+          }
+        ],
+        "warnings": []
+      }
+    },
+    {
+      "name": "lint/measure-selectable-but-no-agg",
+      "model": {
+        "name": "m",
+        "fields": [
+          {
+            "name": "gmv",
+            "kind": "measure",
+            "type": "decimal",
+            "selectable": true
+          }
+        ]
+      },
+      "expect": {
+        "violations": [
+          {
+            "code": "MODEL_MEASURE_NOT_AGGREGATABLE",
+            "target": "/fields/0/allowedAggs"
+          }
+        ],
+        "warnings": []
+      }
+    },
+    {
+      "name": "lint/default-agg-not-in-allowed",
+      "model": {
+        "name": "m",
+        "fields": [
+          {
+            "name": "gmv",
+            "kind": "measure",
+            "type": "decimal",
+            "selectable": true,
+            "allowedAggs": [
+              "sum"
+            ],
+            "defaultAgg": "avg"
+          }
+        ]
+      },
+      "expect": {
+        "violations": [
+          {
+            "code": "MODEL_DEFAULT_AGG_NOT_ALLOWED",
+            "target": "/fields/0/defaultAgg"
+          }
+        ],
+        "warnings": []
+      }
+    },
+    {
+      "name": "lint/temporal-on-string-field",
+      "model": {
+        "name": "m",
+        "fields": [
+          {
+            "name": "ds",
+            "kind": "dimension",
+            "type": "string",
+            "temporal": true
+          }
+        ]
+      },
+      "expect": {
+        "violations": [
+          {
+            "code": "MODEL_TEMPORAL_TYPE_MISMATCH",
+            "target": "/fields/0/temporal"
+          }
+        ],
+        "warnings": []
+      }
+    },
+    {
+      "name": "lint/undeclared-extension-op",
+      "model": {
+        "name": "m",
+        "fields": [
+          {
+            "name": "geo",
+            "kind": "dimension",
+            "type": "string",
+            "filterable": true,
+            "allowedOps": [
+              "x:geo:within"
+            ]
+          }
+        ]
+      },
+      "expect": {
+        "violations": [
+          {
+            "code": "MODEL_UNDECLARED_EXTENSION_OP",
+            "target": "/fields/0/allowedOps"
+          }
+        ],
+        "warnings": []
+      }
+    },
+    {
+      "name": "lint/operator-arity-mismatch",
+      "model": {
+        "name": "m",
+        "fields": [],
+        "operators": [
+          {
+            "name": "x:geo:within",
+            "arity": 2,
+            "valueTypes": [
+              "decimal"
+            ]
+          }
+        ]
+      },
+      "expect": {
+        "violations": [
+          {
+            "code": "MODEL_OPERATOR_ARITY_MISMATCH",
+            "target": "/operators/0/valueTypes"
+          }
+        ],
+        "warnings": []
+      }
+    },
+    {
+      "name": "lint/incomplete-capabilities-warns",
+      "model": {
+        "name": "m",
+        "fields": [],
+        "engine": {
+          "family": "mysql",
+          "capabilities": {
+            "orPredicate": "native"
+          }
+        }
+      },
+      "expect": {
+        "violations": [],
+        "warnings": [
+          {
+            "code": "MODEL_CAPABILITY_INCOMPLETE",
+            "target": "/engine/capabilities"
+          }
+        ]
+      }
+    },
+    {
+      "name": "lint/hint-name-reserved",
+      "model": {
+        "name": "m",
+        "fields": [],
+        "engine": {
+          "family": "mysql",
+          "capabilities": {
+            "nullsOrdering": "native",
+            "caseInsensitiveMatch": "native",
+            "filteredMeasure": "native",
+            "comparePeriod": "native",
+            "scopeAll": "native",
+            "timeFill": "native",
+            "orPredicate": "native",
+            "notPredicate": "native",
+            "cursorPagination": "native"
+          },
+          "hints": [
+            {
+              "name": "limit",
+              "type": "int"
+            }
+          ]
+        }
+      },
+      "expect": {
+        "violations": [
+          {
+            "code": "MODEL_HINT_NAME_RESERVED",
+            "target": "/engine/hints/0/name"
+          }
+        ],
+        "warnings": []
+      }
+    },
+    {
+      "name": "lint/hint-range-on-non-int",
+      "model": {
+        "name": "m",
+        "fields": [],
+        "engine": {
+          "family": "mysql",
+          "capabilities": {
+            "nullsOrdering": "native",
+            "caseInsensitiveMatch": "native",
+            "filteredMeasure": "native",
+            "comparePeriod": "native",
+            "scopeAll": "native",
+            "timeFill": "native",
+            "orPredicate": "native",
+            "notPredicate": "native",
+            "cursorPagination": "native"
+          },
+          "hints": [
+            {
+              "name": "mode",
+              "type": "string",
+              "min": 1,
+              "max": 9
+            }
+          ]
+        }
+      },
+      "expect": {
+        "violations": [
+          {
+            "code": "MODEL_HINT_RANGE_ON_NON_INT",
+            "target": "/engine/hints/0/type"
+          }
+        ],
+        "warnings": []
+      }
+    },
+    {
+      "name": "lint/hint-range-inverted",
+      "model": {
+        "name": "m",
+        "fields": [],
+        "engine": {
+          "family": "mysql",
+          "capabilities": {
+            "nullsOrdering": "native",
+            "caseInsensitiveMatch": "native",
+            "filteredMeasure": "native",
+            "comparePeriod": "native",
+            "scopeAll": "native",
+            "timeFill": "native",
+            "orPredicate": "native",
+            "notPredicate": "native",
+            "cursorPagination": "native"
+          },
+          "hints": [
+            {
+              "name": "splitSize",
+              "type": "int",
+              "min": 100,
+              "max": 10
+            }
+          ]
+        }
+      },
+      "expect": {
+        "violations": [
+          {
+            "code": "MODEL_HINT_RANGE_INVERTED",
+            "target": "/engine/hints/0/min"
+          }
+        ],
+        "warnings": []
+      }
+    },
+    {
+      "name": "lint/hint-values-on-non-string",
+      "model": {
+        "name": "m",
+        "fields": [],
+        "engine": {
+          "family": "mysql",
+          "capabilities": {
+            "nullsOrdering": "native",
+            "caseInsensitiveMatch": "native",
+            "filteredMeasure": "native",
+            "comparePeriod": "native",
+            "scopeAll": "native",
+            "timeFill": "native",
+            "orPredicate": "native",
+            "notPredicate": "native",
+            "cursorPagination": "native"
+          },
+          "hints": [
+            {
+              "name": "splitSize",
+              "type": "int",
+              "values": [
+                "a",
+                "b"
+              ]
+            }
+          ]
+        }
+      },
+      "expect": {
+        "violations": [
+          {
+            "code": "MODEL_HINT_VALUES_ON_NON_STRING",
+            "target": "/engine/hints/0/type"
+          }
+        ],
+        "warnings": []
+      }
+    }
+  ]
+}

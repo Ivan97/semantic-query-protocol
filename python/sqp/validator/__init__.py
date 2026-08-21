@@ -19,6 +19,7 @@ from .ast import (
 )
 from .compact import CompactParser, CompactResult
 from .core import QueryValidator, ValidationResult, compatible, covers
+from .lint import ModelLintResult, lint
 from .errors import (ErrorCategory, ErrorCode, ValidationWarning, Violation,
                      Violations, WarningCode)
 from .reader import QueryReader
@@ -30,6 +31,7 @@ from .spec import (
 
 __all__ = [
     "QueryValidator", "ValidationResult", "QueryReader", "compatible", "covers",
+    "lint", "ModelLintResult",
     "CompactParser", "CompactResult",
     "ErrorCode", "ErrorCategory", "Violation", "Violations",
     "ValidationWarning", "WarningCode",

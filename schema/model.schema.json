@@ -1,0 +1,133 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://sqp.dev/schema/v1/model.schema.json",
+  "title": "Semantic Query Protocol — Model Definition",
+  "description": "语义模型定义。这份声明同时是安全边界、UI 契约与治理载体。engine 与 physical 段是纯服务端配置，不出现在 GetModel 的响应中。",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["name", "fields"],
+  "properties": {
+    "name":        { "type": "string", "minLength": 1 },
+    "displayName": { "type": "string" },
+    "weekStart":   { "enum": ["monday", "sunday"] },
+    "fields":      { "type": "array", "items": { "$ref": "#/$defs/field" } },
+    "operators":   { "type": "array", "items": { "$ref": "#/$defs/operator" } },
+    "limits":      { "$ref": "#/$defs/limits" },
+    "engine":      { "$ref": "#/$defs/engine" },
+    "physical":    { "$ref": "#/$defs/physical" }
+  },
+
+  "$defs": {
+    "valueType": { "enum": ["string", "int", "decimal", "bool", "date", "timestamp", "null", "relative"] },
+    "agg":       { "enum": ["sum", "avg", "min", "max", "count", "countDistinct"] },
+    "opName":    { "type": "string",
+                   "pattern": "^(eq|ne|gt|gte|lt|lte|in|notIn|between|isNull|isNotNull|like|startsWith|endsWith|x:[A-Za-z0-9_]+:[A-Za-z0-9_]+)$" },
+
+    "field": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["name", "kind", "type"],
+      "properties": {
+        "name":        { "type": "string", "minLength": 1 },
+        "kind":        { "enum": ["dimension", "measure"] },
+        "type":        { "$ref": "#/$defs/valueType" },
+        "displayName": { "type": "string" },
+        "unit":        { "type": "string" },
+        "selectable":  { "type": "boolean" },
+        "filterable":  { "type": "boolean" },
+        "groupable":   { "type": "boolean" },
+        "temporal":    { "type": "boolean" },
+        "allowedOps":  { "type": "array", "items": { "$ref": "#/$defs/opName" }, "uniqueItems": true },
+        "allowedAggs": { "type": "array", "items": { "$ref": "#/$defs/agg" }, "uniqueItems": true },
+        "defaultAgg":  { "$ref": "#/$defs/agg" },
+        "cluster":     { "enum": ["auto", "true", "false"] }
+      }
+    },
+
+    "operator": {
+      "description": "扩展运算符。必须声明元数与值类型，否则校验器与前端都无法处理它。",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["name", "arity"],
+      "properties": {
+        "name":        { "type": "string", "pattern": "^x:" },
+        "arity":       { "type": "integer", "minimum": 0 },
+        "valueTypes":  { "type": "array", "items": { "$ref": "#/$defs/valueType" } },
+        "description": { "type": "string" }
+      }
+    },
+
+    "limits": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "maxSize":         { "type": "integer", "minimum": 0 },
+        "maxOffset":       { "type": "integer", "minimum": 0 },
+        "timeoutMs":       { "type": "integer", "minimum": 0 },
+        "maxBytesScanned": { "type": "integer", "minimum": 0 }
+      }
+    },
+
+    "engine": {
+      "description": "引擎画像。能力属于引擎而非模型，同一份画像应被所有跑在该引擎上的模型共享。",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["family"],
+      "properties": {
+        "family": { "type": "string", "minLength": 1 },
+        "capabilities": {
+          "type": "object",
+          "additionalProperties": false,
+          "propertyNames": {
+            "enum": ["nullsOrdering", "caseInsensitiveMatch", "filteredMeasure",
+                     "comparePeriod", "scopeAll", "timeFill",
+                     "orPredicate", "notPredicate", "cursorPagination"]
+          },
+          "patternProperties": {
+            "^.*$": { "enum": ["native", "emulated", "unsupported"] }
+          }
+        },
+        "hints": { "type": "array", "items": { "$ref": "#/$defs/hint" } }
+      }
+    },
+
+    "hint": {
+      "description": "执行提示声明。名字必须是协议中立的语义名，不是引擎原生名。",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["name", "type"],
+      "properties": {
+        "name":        { "type": "string", "pattern": "^[a-z][A-Za-z0-9]*$" },
+        "type":        { "enum": ["int", "bool", "string"] },
+        "min":         { "type": "integer" },
+        "max":         { "type": "integer" },
+        "values":      { "type": "array", "items": { "type": "string" } },
+        "unit":        { "type": "string" },
+        "description": { "type": "string" }
+      }
+    },
+
+    "physical": {
+      "description": "物理绑定。纯服务端配置，不出现在对外的模型元数据中。",
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "table": { "type": "string" },
+        "partitionKeys": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["field"],
+            "properties": {
+              "field":    { "type": "string" },
+              "column":   { "type": "string" },
+              "format":   { "type": "string" },
+              "required": { "type": "boolean" }
+            }
+          }
+        }
+      }
+    }
+  }
+}

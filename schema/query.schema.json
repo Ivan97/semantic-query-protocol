@@ -1,0 +1,208 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://sqp.dev/schema/v1/query.schema.json",
+  "title": "Semantic Query Protocol — Canonical Query",
+  "description": "规范形式（Canonical JSON）的结构契约。注意：这是必要条件而非充分条件 —— schema 只管形状，字段是否存在、运算符是否被允许、时区是否真实存在这些需要模型元数据或运行时信息的判断由校验器负责。",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["model", "select"],
+  "properties": {
+    "model":   { "type": "string" },
+    "select":  { "type": "array", "items": { "$ref": "#/$defs/projection" } },
+    "where":   { "$ref": "#/$defs/predicate" },
+    "orderBy": { "type": "array", "items": { "$ref": "#/$defs/orderBy" } },
+    "page":    { "$ref": "#/$defs/page" },
+    "context": { "$ref": "#/$defs/context" },
+    "options": { "$ref": "#/$defs/options" }
+  },
+
+  "$defs": {
+    "granularity": { "enum": ["hour", "day", "week", "month", "quarter", "year"] },
+    "agg":         { "enum": ["sum", "avg", "min", "max", "count", "countDistinct"] },
+    "scope":       { "enum": ["page", "all"] },
+    "direction":   { "enum": ["asc", "desc"] },
+    "nulls":       { "enum": ["first", "last"] },
+    "fillMode":    { "enum": ["zero", "null", "previous"] },
+    "compareOutput": { "enum": ["value", "delta", "ratio"] },
+    "anchor":      { "enum": ["now", "today", "weekStart", "monthStart", "quarterStart", "yearStart"] },
+    "duration":    { "type": "string",
+                     "pattern": "^-?P(?!$)(\\d+Y)?(\\d+M)?(\\d+W)?(\\d+D)?(T(?!$)(\\d+H)?(\\d+M)?(\\d+(\\.\\d+)?S)?)?$" },
+
+    "literal": {
+      "description": "类型化字面量。decimal 一律以字符串编码 —— JSON number 是 IEEE double，金额过一遍必丢精度。",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["t"],
+      "properties": {
+        "t": { "enum": ["string", "int", "decimal", "bool", "date", "timestamp", "null", "relative"] },
+        "v": true,
+        "anchor": { "$ref": "#/$defs/anchor" },
+        "tz": { "type": "string" }
+      },
+      "allOf": [
+        { "if": { "properties": { "t": { "const": "null" } }, "required": ["t"] },
+          "else": { "required": ["v"] } },
+        { "if": { "properties": { "t": { "const": "string" } }, "required": ["t"] },
+          "then": { "properties": { "v": { "type": "string" } } } },
+        { "if": { "properties": { "t": { "const": "int" } }, "required": ["t"] },
+          "then": { "properties": { "v": { "type": "integer" } } } },
+        { "if": { "properties": { "t": { "const": "decimal" } }, "required": ["t"] },
+          "then": { "properties": { "v": { "type": "string" } } } },
+        { "if": { "properties": { "t": { "const": "bool" } }, "required": ["t"] },
+          "then": { "properties": { "v": { "type": "boolean" } } } },
+        { "if": { "properties": { "t": { "const": "relative" } }, "required": ["t"] },
+          "then": { "properties": { "v": { "$ref": "#/$defs/duration" } } } }
+      ]
+    },
+
+    "bound": {
+      "description": "区间边界。null 表示显式无界；键缺失是错误，由 required 保证。",
+      "oneOf": [ { "$ref": "#/$defs/literal" }, { "type": "null" } ]
+    },
+
+    "projection": {
+      "oneOf": [
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["kind", "field"],
+          "properties": {
+            "kind":  { "const": "dimension" },
+            "field": { "type": "string" },
+            "as":    { "type": "string" },
+            "granularity": { "$ref": "#/$defs/granularity" },
+            "fill": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": ["mode"],
+              "properties": {
+                "mode":  { "$ref": "#/$defs/fillMode" },
+                "range": { "type": "string" }
+              }
+            }
+          }
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["kind", "measure"],
+          "properties": {
+            "kind":    { "const": "measure" },
+            "measure": { "type": "string" },
+            "as":      { "type": "string" },
+            "agg":     { "$ref": "#/$defs/agg" },
+            "scope":   { "$ref": "#/$defs/scope" },
+            "where":   { "$ref": "#/$defs/predicate" },
+            "compare": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": ["offset"],
+              "properties": {
+                "offset":  { "$ref": "#/$defs/duration" },
+                "forward": { "type": "boolean" },
+                "output":  { "$ref": "#/$defs/compareOutput" }
+              }
+            }
+          }
+        }
+      ]
+    },
+
+    "predicate": {
+      "description": "封闭的判别式联合。协议中没有恒真/恒假谓词 —— 那是一个过滤器绕过原语。",
+      "type": "object",
+      "required": ["type"],
+      "oneOf": [
+        { "additionalProperties": false, "required": ["type", "operands"],
+          "properties": { "type": { "enum": ["and", "or"] },
+                          "operands": { "type": "array", "items": { "$ref": "#/$defs/predicate" } } } },
+
+        { "additionalProperties": false, "required": ["type", "operand"],
+          "properties": { "type": { "const": "not" },
+                          "operand": { "$ref": "#/$defs/predicate" } } },
+
+        { "additionalProperties": false, "required": ["type", "field", "value"],
+          "properties": { "type": { "enum": ["eq", "ne", "gt", "gte", "lt", "lte"] },
+                          "field": { "type": "string" },
+                          "value": { "$ref": "#/$defs/literal" } } },
+
+        { "additionalProperties": false, "required": ["type", "field", "values"],
+          "properties": { "type": { "enum": ["in", "notIn"] },
+                          "field": { "type": "string" },
+                          "values": { "type": "array", "items": { "$ref": "#/$defs/literal" } } } },
+
+        { "additionalProperties": false, "required": ["type", "field", "lower", "upper"],
+          "properties": { "type": { "const": "between" },
+                          "field": { "type": "string" },
+                          "lower": { "$ref": "#/$defs/bound" },
+                          "upper": { "$ref": "#/$defs/bound" },
+                          "lowerInclusive": { "type": "boolean" },
+                          "upperInclusive": { "type": "boolean" } } },
+
+        { "additionalProperties": false, "required": ["type", "field"],
+          "properties": { "type": { "enum": ["isNull", "isNotNull"] },
+                          "field": { "type": "string" } } },
+
+        { "additionalProperties": false, "required": ["type", "field", "pattern"],
+          "properties": { "type": { "enum": ["like", "startsWith", "endsWith"] },
+                          "field": { "type": "string" },
+                          "pattern": { "type": "string" },
+                          "escape": { "type": "string" },
+                          "ignoreCase": { "type": "boolean" } } },
+
+        { "additionalProperties": false, "required": ["type", "field"],
+          "properties": { "type": { "type": "string", "pattern": "^x:" },
+                          "field": { "type": "string" },
+                          "args": { "type": "array", "items": { "$ref": "#/$defs/literal" } } } }
+      ]
+    },
+
+    "orderBy": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["ref"],
+      "properties": {
+        "ref":       { "type": "string" },
+        "direction": { "$ref": "#/$defs/direction" },
+        "nulls":     { "$ref": "#/$defs/nulls" }
+      }
+    },
+
+    "page": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "limit":  { "type": "integer", "minimum": 0 },
+        "cursor": { "type": "string" }
+      }
+    },
+
+    "context": {
+      "description": "身份段。三个字段全部必填 —— 行级权限、成本归集、审计问的都是同一件事。",
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "tenant":  { "type": "string" },
+        "actor":   { "type": "string" },
+        "purpose": { "type": "string" }
+      }
+    },
+
+    "options": {
+      "description": "执行段。永不改变结果集内容，且只能收窄不能放宽。",
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "waitMs":          { "type": "integer", "minimum": 0 },
+        "timeoutMs":       { "type": "integer", "minimum": 0 },
+        "maxBytesScanned": { "type": "integer", "minimum": 0 },
+        "hints": {
+          "type": "object",
+          "additionalProperties": {
+            "type": ["integer", "boolean", "string"]
+          }
+        }
+      }
+    }
+  }
+}
