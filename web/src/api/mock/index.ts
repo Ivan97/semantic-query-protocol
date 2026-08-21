@@ -294,7 +294,12 @@ export const mockApi: SqpApi = {
     });
   },
 
-  fieldValues(modelName: string, field: string, prefix: string): Promise<FieldValuesResponse> {
+  fieldValues(
+    modelName: string,
+    field: string,
+    prefix: string,
+    context?: { actor?: string; tenant?: string },
+  ): Promise<FieldValuesResponse> {
     const model = mustFindModel(modelName);
     const spec = fieldOf(model, field);
     if (!spec) throw new ApiError(404, 'FIELD_NOT_FOUND', `字段 "${field}" 不存在。`);
@@ -321,8 +326,17 @@ export const mockApi: SqpApi = {
     }
 
     // 走的是与 /api/query 相同的语义：一次按该维度的分组，按取值升序。
+    //
+    // 【行级安全同样生效】。后端是靠让这个端点走 ValidatingQueryService 拿到的，
+    // mock 这边要手动对齐 —— 不对齐的话，mock 会列出该主体根本看不到的取值，
+    // 而这恰恰是这套协议最想演示的那条边界。
+    const onlySeller = context?.actor?.startsWith(ACTOR_SELLER_PREFIX)
+      ? context.actor.slice(ACTOR_SELLER_PREFIX.length)
+      : null;
+
     const distinct = new Set<string>();
     for (const row of SEED_ROWS) {
+      if (onlySeller && String(cell(row, 'seller_nick')) !== onlySeller) continue;
       const value = cell(row, field);
       if (value === null) continue;
       const text = String(value);

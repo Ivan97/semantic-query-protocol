@@ -197,8 +197,6 @@ export interface QueryStats {
 export interface FieldValue {
   /** null 是一个真的取值（`channel` 有两行是 NULL），不是「没拿到」。 */
   value: string | null;
-  /** 老版本服务端会给；新版本只回取值本身。 */
-  count?: number;
 }
 export interface FieldValuesResponse {
   values: FieldValue[];
@@ -232,7 +230,16 @@ export interface SqpApi {
   ast(query: Query, dialect: DialectName): Promise<AstResponse>;
   explain(query: Query, dialect: DialectName): Promise<ExplainResponse>;
   runQuery(query: Query, dialect: DialectName): Promise<QueryResponse>;
-  fieldValues(model: string, field: string, prefix: string): Promise<FieldValuesResponse>;
+  /**
+   * `actor` 参与行级安全。不带的话联想出来的候选值会超出该主体实际能看到的
+   * 范围 —— 用户会选中一个筛完之后零行的值，而那看起来像「数据没了」。
+   */
+  fieldValues(
+    model: string,
+    field: string,
+    prefix: string,
+    context?: { actor?: string; tenant?: string },
+  ): Promise<FieldValuesResponse>;
   compact(model: string, queryString: string): Promise<CompactResponse>;
   engines(): Promise<EnginesResponse>;
 }

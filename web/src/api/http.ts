@@ -71,8 +71,17 @@ export const httpApi: SqpApi = {
       idempotencyKey: null,
     }),
 
-  fieldValues: (model: string, field: string, prefix: string) => {
+  fieldValues: (
+    model: string,
+    field: string,
+    prefix: string,
+    context?: { actor?: string; tenant?: string },
+  ) => {
+    // URLSearchParams 自己会做 percent-encode —— 服务端用的是 JDK 内置
+    // HttpServer，原始 UTF-8 会让它抛 URISyntaxException 返回 400
     const search = new URLSearchParams({ prefix, limit: '50' });
+    if (context?.actor) search.set('actor', context.actor);
+    if (context?.tenant) search.set('tenant', context.tenant);
     return request<FieldValuesResponse>(
       `/models/${encodeURIComponent(model)}/fields/${encodeURIComponent(field)}/values?${search}`,
     );
