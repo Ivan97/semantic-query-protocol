@@ -9,7 +9,56 @@ import json
 from dataclasses import dataclass, field as dc_field
 from pathlib import Path
 
+from enum import Enum
+
 from .ast import Agg, Cluster, FieldKind, ValueType
+
+
+class Capability(str, Enum):
+    """协议定义的引擎能力。
+
+    一项能力只有在同时满足两个条件时才存在：某个查询特性映射到它，
+    且现实中有引擎缺少它。不满足就不该进这个枚举 —— 能力清单膨胀的代价
+    是每个引擎画像都要多填一行。
+    """
+
+    NULLS_ORDERING = "nullsOrdering"                # orderBy[i].nulls
+    CASE_INSENSITIVE_MATCH = "caseInsensitiveMatch"  # TextMatch.ignoreCase
+    FILTERED_MEASURE = "filteredMeasure"             # MeasureProjection.where
+    COMPARE_PERIOD = "comparePeriod"                 # MeasureProjection.compare
+    SCOPE_ALL = "scopeAll"                           # scope = all，需窗口函数
+    TIME_FILL = "timeFill"                           # DimensionProjection.fill
+    OR_PREDICATE = "orPredicate"
+    NOT_PREDICATE = "notPredicate"
+    CURSOR_PAGINATION = "cursorPagination"
+
+
+class CapabilitySupport(str, Enum):
+    """引擎对某项能力的支持程度。三态，**没有第四种「静默降级」**。
+
+    引擎自作主张地把不支持的语义换成一个近似实现，是最难查的一类 bug：
+    结果悄悄不对，没人会来报障。
+    """
+
+    UNSUPPORTED = "unsupported"  #: 未声明即视为不支持 —— 默认拒绝
+    NATIVE = "native"            #: 原生支持，直接下推
+    EMULATED = "emulated"        #: 能模拟且语义等价，放行但必须发 warning
+
+
+@dataclass(frozen=True, slots=True)
+class EngineSpec:
+    """引擎画像。
+
+    能力属于**引擎**而非模型：同一份画像应当被所有跑在该引擎上的模型共享。
+    这样「默认拒绝」的成本就只是「每个引擎写一次」。
+    """
+
+    family: str
+    capabilities: dict = dc_field(default_factory=dict)
+
+    def support(self, cap: Capability) -> CapabilitySupport:
+        """未声明即不支持。"""
+        return self.capabilities.get(cap, CapabilitySupport.UNSUPPORTED)
 
 
 @dataclass(frozen=True, slots=True)
@@ -84,6 +133,9 @@ class ModelSpec:
     fields: tuple[FieldSpec, ...] = ()
     operators: tuple[OperatorSpec, ...] = ()
     limits: Limits = dc_field(default_factory=Limits)
+    # 引擎画像。缺省时不做能力检查（存量模型不受影响）；
+    # 一旦声明，未列出的能力即视为不支持。
+    engine: EngineSpec | None = None
     # 行级安全谓词。服务端始终把它与用户谓词树做 AND。
     # 仅存在于服务端配置，不出现在对外的模型元数据响应中。
     row_filter: object | None = None
@@ -172,10 +224,20 @@ def model_from_dict(d: dict) -> ModelSpec:
         max_bytes_scanned=int(lim.get("maxBytesScanned", 0)),
     )
 
+    engine = None
+    e = d.get("engine")
+    if isinstance(e, dict):
+        caps = {}
+        for k, val in (e.get("capabilities") or {}).items():
+            if k in Capability._value2member_map_ and val in CapabilitySupport._value2member_map_:
+                caps[Capability(k)] = CapabilitySupport(val)
+        engine = EngineSpec(family=e.get("family", ""), capabilities=caps)
+
     return ModelSpec(
         name=d.get("name", ""),
         display_name=d.get("displayName"),
         fields=tuple(fields),
         operators=operators,
         limits=limits,
+        engine=engine,
     )

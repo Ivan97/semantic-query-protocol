@@ -1,0 +1,144 @@
+{
+  "model": "hotel_trade_mc",
+  "note": "引擎能力三态校验。native 放行；emulated 放行并发 warning；unsupported 拒绝。没有第四种「静默降级」。",
+  "capabilityMap": {
+    "nullsOrdering":        "orderBy[i].nulls",
+    "caseInsensitiveMatch": "TextMatch.ignoreCase",
+    "filteredMeasure":      "MeasureProjection.where",
+    "comparePeriod":        "MeasureProjection.compare",
+    "scopeAll":             "MeasureProjection.scope = all",
+    "timeFill":             "DimensionProjection.fill",
+    "orPredicate":          "Predicate.Or",
+    "notPredicate":         "Predicate.Not",
+    "cursorPagination":     "page.cursor"
+  },
+  "cases": [
+    {
+      "name": "cap/native-passes-silently",
+      "query": {
+        "model": "hotel_trade_mc",
+        "select": [ { "kind": "dimension", "field": "city", "as": "c" } ],
+        "where": { "type": "or", "operands": [
+          { "type": "eq", "field": "city", "value": { "t": "string", "v": "北京" } },
+          { "type": "not", "operand": { "type": "isNull", "field": "channel" } }
+        ] },
+        "context": { "tenant": "t", "actor": "a", "purpose": "p" }
+      },
+      "expect": { "valid": true, "violations": [], "warnings": [] }
+    },
+    {
+      "name": "cap/emulated-passes-with-warning",
+      "query": {
+        "model": "hotel_trade_mc",
+        "select": [ { "kind": "measure", "measure": "gmv", "as": "g" } ],
+        "orderBy": [ { "ref": "g", "direction": "desc", "nulls": "last" } ],
+        "context": { "tenant": "t", "actor": "a", "purpose": "p" }
+      },
+      "expect": {
+        "valid": true,
+        "violations": [],
+        "warnings": [ { "code": "CAPABILITY_EMULATED", "target": "/orderBy/0/nulls" } ]
+      }
+    },
+    {
+      "name": "cap/unsupported-is-rejected",
+      "query": {
+        "model": "hotel_trade_mc",
+        "select": [ { "kind": "dimension", "field": "note", "as": "n" } ],
+        "where": { "type": "like", "field": "note", "pattern": "%a%",
+                   "escape": "\\", "ignoreCase": true },
+        "context": { "tenant": "t", "actor": "a", "purpose": "p" }
+      },
+      "expect": {
+        "valid": false,
+        "violations": [ { "code": "CAPABILITY_NOT_SUPPORTED", "target": "/where/ignoreCase" } ],
+        "warnings": []
+      }
+    },
+    {
+      "name": "cap/undeclared-defaults-to-unsupported",
+      "query": {
+        "model": "hotel_trade_mc",
+        "select": [ { "kind": "dimension", "field": "order_time", "granularity": "day",
+                      "fill": { "mode": "zero", "range": "queryBounds" }, "as": "ds" } ],
+        "context": { "tenant": "t", "actor": "a", "purpose": "p" }
+      },
+      "expect": {
+        "valid": false,
+        "violations": [ { "code": "CAPABILITY_NOT_SUPPORTED", "target": "/select/0/fill" } ],
+        "warnings": []
+      }
+    },
+    {
+      "name": "cap/compare-unsupported",
+      "query": {
+        "model": "hotel_trade_mc",
+        "select": [ { "kind": "measure", "measure": "gmv",
+                      "compare": { "offset": "P1Y", "output": "ratio" }, "as": "yoy" } ],
+        "context": { "tenant": "t", "actor": "a", "purpose": "p" }
+      },
+      "expect": {
+        "valid": false,
+        "violations": [ { "code": "CAPABILITY_NOT_SUPPORTED", "target": "/select/0/compare" } ],
+        "warnings": []
+      }
+    },
+    {
+      "name": "cap/filtered-measure-and-scope-all-are-native",
+      "query": {
+        "model": "hotel_trade_mc",
+        "select": [
+          { "kind": "measure", "measure": "gmv",
+            "where": { "type": "eq", "field": "member_level",
+                       "value": { "t": "string", "v": "vip" } }, "as": "vip" },
+          { "kind": "measure", "measure": "gmv", "scope": "all", "as": "total" }
+        ],
+        "context": { "tenant": "t", "actor": "a", "purpose": "p" }
+      },
+      "expect": { "valid": true, "violations": [], "warnings": [] }
+    },
+    {
+      "name": "cap/multiple-capability-problems-all-reported",
+      "query": {
+        "model": "hotel_trade_mc",
+        "select": [
+          { "kind": "dimension", "field": "order_time", "granularity": "day",
+            "fill": { "mode": "zero", "range": "queryBounds" }, "as": "ds" },
+          { "kind": "measure", "measure": "gmv",
+            "compare": { "offset": "P1Y", "output": "ratio" }, "as": "yoy" }
+        ],
+        "orderBy": [ { "ref": "yoy", "direction": "desc", "nulls": "first" } ],
+        "context": { "tenant": "t", "actor": "a", "purpose": "p" }
+      },
+      "expect": {
+        "valid": false,
+        "violations": [
+          { "code": "CAPABILITY_NOT_SUPPORTED", "target": "/select/0/fill" },
+          { "code": "CAPABILITY_NOT_SUPPORTED", "target": "/select/1/compare" }
+        ],
+        "warnings": [ { "code": "CAPABILITY_EMULATED", "target": "/orderBy/0/nulls" } ]
+      }
+    },
+    {
+      "name": "cap/no-engine-block-means-no-capability-check",
+      "query": {
+        "model": "hotel_trade",
+        "select": [ { "kind": "dimension", "field": "order_time", "granularity": "day",
+                      "fill": { "mode": "zero", "range": "queryBounds" }, "as": "ds" } ],
+        "orderBy": [ { "ref": "ds", "direction": "desc", "nulls": "last" } ],
+        "context": { "tenant": "t", "actor": "a", "purpose": "p" }
+      },
+      "expect": { "valid": true, "violations": [], "warnings": [] }
+    },
+    {
+      "name": "cap/cursor-pagination-native",
+      "query": {
+        "model": "hotel_trade_mc",
+        "select": [ { "kind": "dimension", "field": "city", "as": "c" } ],
+        "page": { "limit": 100, "cursor": "eyJvIjoxfQ" },
+        "context": { "tenant": "t", "actor": "a", "purpose": "p" }
+      },
+      "expect": { "valid": true, "violations": [], "warnings": [] }
+    }
+  ]
+}

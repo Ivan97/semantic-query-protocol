@@ -281,6 +281,21 @@ enum Cluster { CLUSTER_AUTO = 0; CLUSTER_TRUE = 1; CLUSTER_FALSE = 2; }
 边角留的逃生口。注意逃生口开在**模型定义**上，不是开给调用方——既有弹性，
 又不把执行细节泄漏进请求。
 
+### EngineSpec —— 能力属于引擎，不属于模型
+
+```protobuf
+message EngineSpec {
+  string family = 1;
+  map<string, CapabilitySupport> capabilities = 2;   // 未列出 = UNSUPPORTED
+}
+```
+
+三态 `native / emulated / unsupported`，**没有第四种「静默降级」**。
+`engine` 缺省时能力检查整体关闭，存量模型不受影响。
+
+同一份画像应被所有跑在该引擎上的模型共享 —— 这正是「默认拒绝」划得来的原因：
+成本只是「每个引擎写一次」。详见 [方言适配](dialect.md)。
+
 ### 扩展运算符必须声明元数与值类型
 
 ```protobuf

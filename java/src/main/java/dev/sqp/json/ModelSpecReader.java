@@ -50,7 +50,24 @@ public final class ModelSpecReader {
             limits = new Limits(l.path("maxSize").asLong(0), l.path("maxOffset").asLong(0),
                                 l.path("timeoutMs").asLong(0), l.path("maxBytesScanned").asLong(0));
         }
-        return new ModelSpec(text(n, "name", ""), text(n, "displayName", null), fields, ops, limits, null);
+        EngineSpec engine = null;
+        JsonNode e = n.get("engine");
+        if (e != null && e.isObject()) {
+            Map<Capability, CapabilitySupport> caps = new EnumMap<>(Capability.class);
+            JsonNode cs = e.get("capabilities");
+            if (cs != null) {
+                Iterator<String> it = cs.fieldNames();
+                while (it.hasNext()) {
+                    String k = it.next();
+                    Capability cap = Capability.fromWire(k);
+                    CapabilitySupport sup = CapabilitySupport.fromWire(cs.get(k).asText());
+                    if (cap != null && sup != null) caps.put(cap, sup);
+                }
+            }
+            engine = new EngineSpec(text(e, "family", ""), caps);
+        }
+        return new ModelSpec(text(n, "name", ""), text(n, "displayName", null),
+                             fields, ops, limits, null, engine);
     }
 
     private static FieldSpec field(JsonNode f) {

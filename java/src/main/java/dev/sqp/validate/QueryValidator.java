@@ -49,6 +49,7 @@ public final class QueryValidator {
     /** 从已构造的 DTO 校验（gRPC 绑定走这条路）。 */
     public ValidationResult validate(Query q) {
         Violations v = new Violations();
+        List<ValidationWarning> warnings = new ArrayList<>();
 
         Optional<ModelSpec> found = registry.get(q.model());
         if (found.isEmpty()) {
@@ -64,7 +65,99 @@ public final class QueryValidator {
         checkOrderBy(q, aliases, v);
         checkLimits(q, model, v);
 
-        return v.isEmpty() ? ValidationResult.ok(q) : ValidationResult.failed(v.list());
+        // 引擎能力检查。模型未声明 engine 时整体跳过 —— 存量模型不受影响。
+        if (model.hasEngine()) checkCapabilities(q, model.engine(), v, warnings);
+
+        return v.isEmpty() ? ValidationResult.ok(q, warnings)
+                           : ValidationResult.failed(v.list(), warnings);
+    }
+
+    // ----------------------------------------------------------- 引擎能力
+
+    /**
+     * 三态能力检查。
+     *
+     * <p>native 放行；emulated 放行并发 warning；unsupported 拒绝。
+     * <b>没有第四种「静默降级」</b> —— 引擎自作主张地换一个近似实现，
+     * 是最难查的一类 bug：结果悄悄不对，没人会来报障。
+     */
+    private void checkCapabilities(Query q, EngineSpec engine,
+                                   Violations v, List<ValidationWarning> warnings) {
+        String selBase = Ptr.key(Ptr.ROOT, "select");
+        for (int i = 0; i < q.select().size(); i++) {
+            String ptr = Ptr.idx(selBase, i);
+            switch (q.select().get(i)) {
+                case Projection.Dimension d -> {
+                    if (d.fill() != null)
+                        require(engine, Capability.TIME_FILL, Ptr.key(ptr, "fill"), v, warnings);
+                }
+                case Projection.Measure m -> {
+                    if (m.where() != null) {
+                        require(engine, Capability.FILTERED_MEASURE, Ptr.key(ptr, "where"), v, warnings);
+                        capPredicate(m.where(), engine, Ptr.key(ptr, "where"), v, warnings);
+                    }
+                    if (m.compare() != null)
+                        require(engine, Capability.COMPARE_PERIOD, Ptr.key(ptr, "compare"), v, warnings);
+                    if (m.scope() == Scope.ALL)
+                        require(engine, Capability.SCOPE_ALL, Ptr.key(ptr, "scope"), v, warnings);
+                }
+            }
+        }
+
+        String obBase = Ptr.key(Ptr.ROOT, "orderBy");
+        for (int i = 0; i < q.orderBy().size(); i++) {
+            if (q.orderBy().get(i).nulls() != null)
+                require(engine, Capability.NULLS_ORDERING,
+                        Ptr.key(Ptr.idx(obBase, i), "nulls"), v, warnings);
+        }
+
+        if (q.page().cursor() != null && !q.page().cursor().isBlank())
+            require(engine, Capability.CURSOR_PAGINATION,
+                    Ptr.key(Ptr.key(Ptr.ROOT, "page"), "cursor"), v, warnings);
+
+        if (q.where() != null)
+            capPredicate(q.where(), engine, Ptr.key(Ptr.ROOT, "where"), v, warnings);
+    }
+
+    private void capPredicate(Predicate p, EngineSpec engine, String ptr,
+                              Violations v, List<ValidationWarning> warnings) {
+        switch (p) {
+            case Predicate.And a -> {
+                for (int i = 0; i < a.operands().size(); i++)
+                    capPredicate(a.operands().get(i), engine,
+                            Ptr.idx(Ptr.key(ptr, "operands"), i), v, warnings);
+            }
+            case Predicate.Or o -> {
+                require(engine, Capability.OR_PREDICATE, Ptr.key(ptr, "type"), v, warnings);
+                for (int i = 0; i < o.operands().size(); i++)
+                    capPredicate(o.operands().get(i), engine,
+                            Ptr.idx(Ptr.key(ptr, "operands"), i), v, warnings);
+            }
+            case Predicate.Not n -> {
+                require(engine, Capability.NOT_PREDICATE, Ptr.key(ptr, "type"), v, warnings);
+                capPredicate(n.operand(), engine, Ptr.key(ptr, "operand"), v, warnings);
+            }
+            case Predicate.TextMatch t -> {
+                if (t.ignoreCase())
+                    require(engine, Capability.CASE_INSENSITIVE_MATCH,
+                            Ptr.key(ptr, "ignoreCase"), v, warnings);
+            }
+            default -> { /* 其余叶子无能力要求 */ }
+        }
+    }
+
+    private void require(EngineSpec engine, Capability cap, String target,
+                         Violations v, List<ValidationWarning> warnings) {
+        switch (engine.support(cap)) {
+            case NATIVE -> { /* 直接下推 */ }
+            case EMULATED -> warnings.add(new ValidationWarning(
+                    WarningCode.CAPABILITY_EMULATED, target,
+                    "Engine \"" + engine.family() + "\" does not support \"" + cap.wire()
+                    + "\" natively; an equivalent emulation will be used."));
+            case UNSUPPORTED -> v.add(ErrorCode.CAPABILITY_NOT_SUPPORTED, target,
+                    "Engine \"" + engine.family() + "\" does not support \"" + cap.wire()
+                    + "\". Declare it in the engine profile if the engine can do it.");
+        }
     }
 
     // ---------------------------------------------------------------- context

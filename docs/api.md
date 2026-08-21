@@ -219,6 +219,7 @@ sqp-grpc-equivalent  INVALID_ARGUMENT
 
 | code | 场景 |
 |---|---|
+| `CAPABILITY_EMULATED` | 引擎不原生支持该能力，但能等价模拟 |
 | `ROW_FILTER_APPLIED` | 行级安全过滤已生效 |
 | `RESULT_TRUNCATED` | 结果被截断 |
 | `MEASURE_DEPRECATED` | 指标已废弃 |
@@ -230,7 +231,7 @@ sqp-grpc-equivalent  INVALID_ARGUMENT
 
 ## 错误码表
 
-33 个稳定错误码，32 个由校验器产生并被一致性套件覆盖。
+34 个稳定错误码，33 个由校验器产生并被一致性套件覆盖。
 
 ### 请求级
 
@@ -273,6 +274,14 @@ sqp-grpc-equivalent  INVALID_ARGUMENT
 | `LIKE_ESCAPE_REQUIRED` | `/where/escape` | like 未显式提供转义字符 |
 | `RELATIVE_TZ_REQUIRED` | `/where/value/tz` | 相对时间字面量缺时区 |
 | `LITERAL_MALFORMED` | `/where/value/t` | 字面量缺类型标签或缺值 |
+
+### 引擎能力
+
+| code | target 示例 | 触发条件 |
+|---|---|---|
+| `CAPABILITY_NOT_SUPPORTED` | `/select/0/fill` | 引擎不支持该查询特性（含未声明 = 默认拒绝） |
+
+配套的告警码见下方 [warnings](#warnings)。详见 [方言适配](dialect.md)。
 
 ### 紧凑绑定
 

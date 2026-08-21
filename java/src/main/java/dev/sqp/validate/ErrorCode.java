@@ -43,6 +43,9 @@ public final class ErrorCode {
     public static final String RELATIVE_TZ_REQUIRED     = "RELATIVE_TZ_REQUIRED";
     public static final String LITERAL_MALFORMED        = "LITERAL_MALFORMED";
 
+    // —— 引擎能力 ——
+    public static final String CAPABILITY_NOT_SUPPORTED = "CAPABILITY_NOT_SUPPORTED";
+
     // —— 紧凑绑定（query string）——
     public static final String COMPACT_SYNTAX_ERROR     = "COMPACT_SYNTAX_ERROR";
     public static final String COMPACT_UNSUPPORTED      = "COMPACT_UNSUPPORTED";

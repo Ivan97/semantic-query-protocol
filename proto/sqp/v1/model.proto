@@ -70,6 +70,32 @@ message Limits {
   int64 max_bytes_scanned = 4;
 }
 
+// 引擎对某项能力的支持程度。
+//
+// 三态，而且 **没有第四种「静默降级」** —— 引擎自作主张地把不支持的语义
+// 换成一个近似实现，是最难查的一类 bug：结果悄悄不对，没人会来报障。
+enum CapabilitySupport {
+  // 未声明即视为不支持。默认拒绝 —— 能力声明是「每个引擎写一次」的成本，
+  // 而漏声明导致的运行时失败要每个调用方各痛一次。
+  CAPABILITY_SUPPORT_UNSUPPORTED = 0;
+  // 引擎原生支持，直接下推。
+  CAPABILITY_SUPPORT_NATIVE = 1;
+  // 引擎能模拟，且 **语义等价**。放行，但必须通过 warnings 告知调用方。
+  CAPABILITY_SUPPORT_EMULATED = 2;
+}
+
+// 引擎画像。
+//
+// 能力属于引擎而非模型：同一份画像应当被所有跑在该引擎上的模型共享，
+// 这样「默认拒绝」的成本就只是「每个引擎写一次」。
+message EngineSpec {
+  string family = 1;   // "mysql" | "maxcompute" | "presto" | ...
+
+  // key 是协议定义的能力名（见 capability-cases.json 的 capabilityMap）。
+  // 未出现的 key 一律视为 UNSUPPORTED。
+  map<string, CapabilitySupport> capabilities = 2;
+}
+
 message ModelSpec {
   string                name      = 1;
   string                display_name = 2;
@@ -83,4 +109,8 @@ message ModelSpec {
   //
   // 该字段仅存在于服务端配置，不出现在 GetModel 的响应中。
   Predicate row_filter = 6;
+
+  // 引擎画像。缺省时不做能力检查（存量模型不受影响）；
+  // 一旦声明，未列出的能力即视为不支持。
+  EngineSpec engine = 7;
 }

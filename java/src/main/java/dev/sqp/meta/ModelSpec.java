@@ -17,7 +17,8 @@ public record ModelSpec(
         List<FieldSpec> fields,
         List<OperatorSpec> operators,
         Limits limits,
-        Predicate rowFilter) {
+        Predicate rowFilter,
+        EngineSpec engine) {
 
     public ModelSpec {
         Objects.requireNonNull(name, "ModelSpec.name");
@@ -25,6 +26,9 @@ public record ModelSpec(
         operators = List.copyOf(operators == null ? List.of() : operators);
         if (limits == null) limits = Limits.NONE;
     }
+
+    /** 是否开启能力检查。缺省 engine 时整体关闭，存量模型不受影响。 */
+    public boolean hasEngine() { return engine != null; }
 
     public Optional<FieldSpec> field(String name) {
         for (FieldSpec f : fields) if (f.name().equals(name)) return Optional.of(f);

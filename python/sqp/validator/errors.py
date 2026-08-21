@@ -66,6 +66,9 @@ class ErrorCode:
     RELATIVE_TZ_REQUIRED = "RELATIVE_TZ_REQUIRED"
     LITERAL_MALFORMED = "LITERAL_MALFORMED"
 
+    # 引擎能力
+    CAPABILITY_NOT_SUPPORTED = "CAPABILITY_NOT_SUPPORTED"
+
     # 紧凑绑定（query string）
     COMPACT_SYNTAX_ERROR = "COMPACT_SYNTAX_ERROR"
     COMPACT_UNSUPPORTED = "COMPACT_UNSUPPORTED"
@@ -75,6 +78,38 @@ class ErrorCode:
     EXTENSION_OP_UNDECLARED = "EXTENSION_OP_UNDECLARED"
     EXTENSION_ARITY_MISMATCH = "EXTENSION_ARITY_MISMATCH"
     RESERVED_OP_NAME = "RESERVED_OP_NAME"
+
+
+class WarningCode:
+    """稳定告警码。与 :class:`ErrorCode` 同样只增不改。"""
+
+    #: 引擎不原生支持该能力，但能等价模拟。查询会跑，实现方式与预期不同。
+    CAPABILITY_EMULATED = "CAPABILITY_EMULATED"
+    #: 结果被截断。任何截断都必须显式说出来。
+    RESULT_TRUNCATED = "RESULT_TRUNCATED"
+    #: 行级安全过滤已生效。
+    ROW_FILTER_APPLIED = "ROW_FILTER_APPLIED"
+    #: 指标已废弃。
+    MEASURE_DEPRECATED = "MEASURE_DEPRECATED"
+    #: 多事实表关联可能导致扇出重复计数。
+    FANOUT_RISK = "FANOUT_RISK"
+
+
+@dataclass(frozen=True, slots=True)
+class ValidationWarning:
+    """校验期告警：不致命，但调用方必须知道。
+
+    它让「能用但有问题」这一大类状态有地方可说 —— 否则它们要么被静默吞掉，
+    要么被迫升级成错误。能力模拟是最典型的用例：查询能跑，但底下换了一种
+    实现方式，调用方有权知道。
+    """
+
+    code: str
+    target: str
+    message: str
+
+    def key(self) -> str:
+        return f"{self.code} @ {self.target}"
 
 
 @dataclass(frozen=True, slots=True)

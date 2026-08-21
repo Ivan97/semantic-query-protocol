@@ -19,17 +19,20 @@ from .ast import (
 )
 from .compact import CompactParser, CompactResult
 from .core import QueryValidator, ValidationResult, compatible
-from .errors import ErrorCategory, ErrorCode, Violation, Violations
+from .errors import (ErrorCategory, ErrorCode, ValidationWarning, Violation,
+                     Violations, WarningCode)
 from .reader import QueryReader
 from .spec import (
-    FieldSpec, Limits, ModelRegistry, ModelSpec, OperatorSpec, load_model,
-    model_from_dict,
+    Capability, CapabilitySupport, EngineSpec, FieldSpec, Limits, ModelRegistry,
+    ModelSpec, OperatorSpec, load_model, model_from_dict,
 )
 
 __all__ = [
     "QueryValidator", "ValidationResult", "QueryReader", "compatible",
     "CompactParser", "CompactResult",
     "ErrorCode", "ErrorCategory", "Violation", "Violations",
+    "ValidationWarning", "WarningCode",
+    "Capability", "CapabilitySupport", "EngineSpec",
     "ModelRegistry", "ModelSpec", "FieldSpec", "OperatorSpec", "Limits",
     "load_model", "model_from_dict",
     "Query", "Page", "OrderBy", "RequestContext", "QueryOptions",

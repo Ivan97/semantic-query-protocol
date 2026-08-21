@@ -21,11 +21,13 @@ from dataclasses import dataclass
 from .ast import (
     And, Between, BoundValue, Comparison, DimensionProjection, Extension,
     FieldKind, InList, Literal, MeasureProjection, Not, NullCheck, Or, Query,
-    TextMatch, Unbounded, ValueType,
+    Scope, TextMatch, Unbounded, ValueType,
 )
-from .errors import ROOT, ErrorCode, Violation, Violations, ptr, ptr_idx
+from .errors import (ROOT, ErrorCode, ValidationWarning, Violation, Violations,
+                     WarningCode, ptr, ptr_idx)
 from .reader import QueryReader
-from .spec import FieldSpec, ModelRegistry, ModelSpec
+from .spec import (Capability, CapabilitySupport, EngineSpec, FieldSpec,
+                   ModelRegistry, ModelSpec)
 
 #: 中和性运算符名。即便落在扩展命名空间下也一律拒绝。
 #: 恒真运算符是一个过滤器绕过原语 —— 一旦它能从请求参数触达，
@@ -37,12 +39,17 @@ RESERVED_OP_SUFFIXES = frozenset({"alwaystrue", "alwaysfalse", "true", "false", 
 class ValidationResult:
     valid: bool
     violations: tuple[Violation, ...]
+    warnings: tuple[ValidationWarning, ...] = ()
     query: Query | None = None
 
     @property
     def keys(self) -> list[str]:
         """用于跨实现比对的 (code @ target) 有序集合。"""
         return sorted(v.key() for v in self.violations)
+
+    @property
+    def warning_keys(self) -> list[str]:
+        return sorted(w.key() for w in self.warnings)
 
 
 class QueryValidator:
@@ -58,17 +65,18 @@ class QueryValidator:
         v = Violations()
         q = QueryReader(v).read(canonical)
         if v or q is None:
-            return ValidationResult(False, tuple(v.items))
+            return ValidationResult(False, tuple(v.items), ())
         return self.validate(q)
 
     def validate(self, q: Query) -> ValidationResult:
         """从已构造的 AST 校验（gRPC 绑定走这条路）。"""
         v = Violations()
+        warnings: list[ValidationWarning] = []
 
         model = self.registry.get(q.model)
         if model is None:
             v.add(ErrorCode.MODEL_NOT_FOUND, ptr(ROOT, "model"), f'Unknown model "{q.model}".')
-            return ValidationResult(False, tuple(v.items))
+            return ValidationResult(False, tuple(v.items), ())
 
         self._context(q, v)
         aliases = self._select(q, model, v)
@@ -77,7 +85,86 @@ class QueryValidator:
         self._order_by(q, aliases, v)
         self._limits(q, model, v)
 
-        return ValidationResult(not v, tuple(v.items), q if not v else None)
+        # 引擎能力检查。模型未声明 engine 时整体跳过 —— 存量模型不受影响。
+        if model.engine is not None:
+            self._capabilities(q, model.engine, v, warnings)
+
+        return ValidationResult(not v, tuple(v.items), tuple(warnings),
+                                q if not v else None)
+
+    # ------------------------------------------------------------ 引擎能力
+
+    def _capabilities(self, q: Query, engine: EngineSpec,
+                      v: Violations, warnings: list[ValidationWarning]) -> None:
+        """三态能力检查。
+
+        native 放行；emulated 放行并发 warning；unsupported 拒绝。
+        **没有第四种「静默降级」** —— 引擎自作主张地换一个近似实现，
+        是最难查的一类 bug：结果悄悄不对，没人会来报障。
+        """
+        sel_base = ptr(ROOT, "select")
+        for i, proj in enumerate(q.select):
+            pp = ptr_idx(sel_base, i)
+            match proj:
+                case DimensionProjection(fill_mode=fm) if fm is not None:
+                    self._require(engine, Capability.TIME_FILL, ptr(pp, "fill"), v, warnings)
+                case MeasureProjection():
+                    if proj.where is not None:
+                        self._require(engine, Capability.FILTERED_MEASURE,
+                                      ptr(pp, "where"), v, warnings)
+                        self._cap_predicate(proj.where, engine, ptr(pp, "where"), v, warnings)
+                    if proj.compare_offset is not None:
+                        self._require(engine, Capability.COMPARE_PERIOD,
+                                      ptr(pp, "compare"), v, warnings)
+                    if proj.scope is Scope.ALL:
+                        self._require(engine, Capability.SCOPE_ALL, ptr(pp, "scope"), v, warnings)
+
+        ob_base = ptr(ROOT, "orderBy")
+        for i, o in enumerate(q.order_by):
+            if o.nulls is not None:
+                self._require(engine, Capability.NULLS_ORDERING,
+                              ptr(ptr_idx(ob_base, i), "nulls"), v, warnings)
+
+        if q.page.cursor:
+            self._require(engine, Capability.CURSOR_PAGINATION,
+                          ptr(ptr(ROOT, "page"), "cursor"), v, warnings)
+
+        if q.where is not None:
+            self._cap_predicate(q.where, engine, ptr(ROOT, "where"), v, warnings)
+
+    def _cap_predicate(self, node, engine: EngineSpec, p: str,
+                       v: Violations, warnings: list[ValidationWarning]) -> None:
+        match node:
+            case And(operands=ops):
+                base = ptr(p, "operands")
+                for i, child in enumerate(ops):
+                    self._cap_predicate(child, engine, ptr_idx(base, i), v, warnings)
+            case Or(operands=ops):
+                self._require(engine, Capability.OR_PREDICATE, ptr(p, "type"), v, warnings)
+                base = ptr(p, "operands")
+                for i, child in enumerate(ops):
+                    self._cap_predicate(child, engine, ptr_idx(base, i), v, warnings)
+            case Not(operand=inner):
+                self._require(engine, Capability.NOT_PREDICATE, ptr(p, "type"), v, warnings)
+                self._cap_predicate(inner, engine, ptr(p, "operand"), v, warnings)
+            case TextMatch(ignore_case=True):
+                self._require(engine, Capability.CASE_INSENSITIVE_MATCH,
+                              ptr(p, "ignoreCase"), v, warnings)
+
+    def _require(self, engine: EngineSpec, cap: Capability, target: str,
+                 v: Violations, warnings: list[ValidationWarning]) -> None:
+        support = engine.support(cap)
+        if support is CapabilitySupport.NATIVE:
+            return
+        if support is CapabilitySupport.EMULATED:
+            warnings.append(ValidationWarning(
+                WarningCode.CAPABILITY_EMULATED, target,
+                f'Engine "{engine.family}" does not support "{cap.value}" natively; '
+                "an equivalent emulation will be used."))
+            return
+        v.add(ErrorCode.CAPABILITY_NOT_SUPPORTED, target,
+              f'Engine "{engine.family}" does not support "{cap.value}". '
+              "Declare it in the engine profile if the engine can do it.")
 
     # ----------------------------------------------------------- context
 
