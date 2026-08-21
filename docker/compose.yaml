@@ -1,0 +1,52 @@
+# 本地 MySQL —— 让 Dialect 生成的 SQL 真的跑起来。
+#
+# 端口刻意用 13306 而不是 3306：这套东西是给开发机跑的，
+# 撞上本机已有的 MySQL 会让「连错库」变成一个静默故障。
+#
+#   docker compose -f docker/compose.yaml up -d
+#   docker compose -f docker/compose.yaml down -v      # -v 才会清掉数据卷
+services:
+  mysql:
+    image: mysql:8.4
+    container_name: sqp-mysql
+    command:
+      - --character-set-server=utf8mb4
+      - --collation-server=utf8mb4_0900_ai_ci
+      #
+      # 字符集有个坑，踩过一次，记在这里：
+      # 这个镜像自带的 mysql 客户端默认 character_set_client=latin1，
+      # 于是 init 脚本里的 UTF-8 中文会被按 latin1 读进来再转成 utf8mb4 ——
+      # 双重编码，「上海」从 6 字节变成 12 字节。而因为 character_set_results
+      # 同样是 latin1，用同一个客户端 SELECT 出来又会对称地解回去，
+      # 【看上去完全正确】。只有 JDBC 这种正确协商 utf8mb4 的客户端才会暴露它。
+      #
+      # 服务端这一层堵不住：MySQL 8.4 已经把
+      # --skip-character-set-client-handshake 及其变量形态整个移除了。
+      # 因此修在【加载侧】—— 两个 init 脚本开头都显式 SET NAMES utf8mb4。
+      #
+      # 推论：任何时候用 docker exec 进去跑 mysql，都要带
+      # --default-character-set=utf8mb4，否则看到的中文是「对称错误」的，
+      # 你会以为数据没问题。
+      # 结果可复现的前提：会话时区固定，不跟宿主机走
+      - --default-time-zone=+08:00
+      # ONLY_FULL_GROUP_BY 保留 —— 协议保证 select 里的维度都会进 GROUP BY，
+      # 关掉它就等于放弃了一条能验证该保证的外部检查
+      - --sql-mode=ONLY_FULL_GROUP_BY,STRICT_TRANS_TABLES,NO_ENGINE_SUBSTITUTION
+    environment:
+      MYSQL_ROOT_PASSWORD: sqp
+      MYSQL_DATABASE: sqp
+    ports:
+      - "13306:3306"
+    volumes:
+      - ./mysql/init:/docker-entrypoint-initdb.d:ro
+      - sqp-mysql-data:/var/lib/mysql
+    healthcheck:
+      # 用 root 探活，避免匿名用户被拒后误判为「还没起来」
+      test: ["CMD", "mysqladmin", "ping", "-h", "127.0.0.1", "-uroot", "-psqp"]
+      interval: 3s
+      timeout: 5s
+      retries: 30
+      start_period: 20s
+
+volumes:
+  sqp-mysql-data:

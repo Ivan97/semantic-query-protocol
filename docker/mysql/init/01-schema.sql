@@ -1,0 +1,66 @@
+-- 物理表。列名必须与模型字段名逐字对应 ——
+-- SqlBuilder 的列名来自模型而不是请求，对不上就是 Unknown column。
+--
+-- hotel_trade 模型没有 physical binding，因此表名 = 模型名、列名 = 字段名。
+-- hotel_trade_part 声明了 physical.table = fliggy_dw.dwd_htl_trade_di，
+-- 且把语义字段 order_time 映射到物理分区列 ds（yyyyMMdd 字符串）。
+
+-- 显式声明，不依赖客户端默认值。
+--
+-- 这一行是【唯一】的防线，不是双保险：镜像自带的 mysql 客户端默认
+-- character_set_client=latin1，而 MySQL 8.4 已经把
+-- --skip-character-set-client-handshake 及其变量形态整个移除了，
+-- 服务端那一层堵不住。少了这行，下面的中文会被按 latin1 读入再转 utf8mb4，
+-- 双重编码存进去 —— 而且用同一个客户端 SELECT 出来还是对的，看不出来。
+-- 详见 docker/README.md 的「字符集」一节。
+SET NAMES utf8mb4;
+
+CREATE DATABASE IF NOT EXISTS sqp
+  DEFAULT CHARACTER SET utf8mb4 COLLATE utf8mb4_0900_ai_ci;
+
+CREATE DATABASE IF NOT EXISTS fliggy_dw
+  DEFAULT CHARACTER SET utf8mb4 COLLATE utf8mb4_0900_ai_ci;
+
+USE sqp;
+
+CREATE TABLE hotel_trade (
+  seller_id      INT            NOT NULL,
+  seller_nick    VARCHAR(64)    NOT NULL,
+  city           VARCHAR(32)    NOT NULL,
+  mobile         VARCHAR(20)    NOT NULL,
+  -- 可空：模型给 channel 声明了 isNull / isNotNull，没有 NULL 行就验证不到
+  channel        VARCHAR(16)        NULL,
+  member_level   VARCHAR(16)    NOT NULL,
+  order_time     DATE           NOT NULL,
+  note           VARCHAR(128)   NOT NULL,
+  geo_point      VARCHAR(64)    NOT NULL,
+  -- selectable:false —— 存在于物理表，但协议层不许查。
+  -- 留着它才能证明「查不到」是协议拦的，而不是列不存在
+  audit_note     VARCHAR(256)   NOT NULL,
+  gmv            DECIMAL(18,2)  NOT NULL,
+  book_quantity  INT            NOT NULL,
+  internal_cost  DECIMAL(18,2)  NOT NULL,
+  KEY idx_city (city),
+  KEY idx_order_time (order_time)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
+
+-- 分区表变体。这里 ds 是 yyyyMMdd 字符串而不是 DATE ——
+-- 语义层仍然声明 order_time: date，调用方永远传标准日期，
+-- 格式转换是 Dialect 的责任。ds 的类型刻意选 VARCHAR 就是为了让
+-- 「方言忘了转格式」表现为查不到行，而不是被 MySQL 悄悄隐式转换掉。
+CREATE TABLE fliggy_dw.dwd_htl_trade_di (
+  seller_id      INT            NOT NULL,
+  seller_nick    VARCHAR(64)    NOT NULL,
+  city           VARCHAR(32)    NOT NULL,
+  mobile         VARCHAR(20)    NOT NULL,
+  channel        VARCHAR(16)        NULL,
+  member_level   VARCHAR(16)    NOT NULL,
+  ds             VARCHAR(8)     NOT NULL,
+  note           VARCHAR(128)   NOT NULL,
+  geo_point      VARCHAR(64)    NOT NULL,
+  audit_note     VARCHAR(256)   NOT NULL,
+  gmv            DECIMAL(18,2)  NOT NULL,
+  book_quantity  INT            NOT NULL,
+  internal_cost  DECIMAL(18,2)  NOT NULL,
+  KEY idx_ds (ds)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
