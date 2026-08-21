@@ -8,6 +8,8 @@
 
 import { aliasOf } from '../../protocol/mutate';
 import type {
+  DatePart,
+  DimensionProjection,
   Granularity,
   Literal,
   MeasureProjection,
@@ -141,6 +143,39 @@ const MC_UNIT: Record<Granularity, string> = {
   year: 'yyyy',
 };
 
+/**
+ * 时间分量抽取。
+ *
+ * dayOfWeek 的编号是协议钉死的 ISO（1 = 周一 … 7 = 周日）：MySQL 的
+ * DAYOFWEEK() 是周日 = 1、WEEKDAY() 是周一 = 0，都不是协议要的那个，
+ * 所以走 WEEKDAY + 1。名字里带 DAYOFWEEK 的那个恰恰是错的。
+ */
+function datePartExpr(ctx: Ctx, field: string, part: DatePart): string {
+  const col = column(ctx, field);
+  const mc = ctx.dialect === DialectName.MAXCOMPUTE;
+  switch (part) {
+    case 'hourOfDay':
+      return `HOUR(${col})`;
+    case 'dayOfWeek':
+      return `(WEEKDAY(${col}) + 1)`;
+    case 'dayOfMonth':
+      return `DAYOFMONTH(${col})`;
+    case 'dayOfYear':
+      return mc ? `(DATEDIFF(${col}, DATETRUNC(${col}, 'yyyy'), 'dd') + 1)` : `DAYOFYEAR(${col})`;
+    case 'monthOfYear':
+      return `MONTH(${col})`;
+    case 'quarterOfYear':
+      return mc ? `FLOOR((MONTH(${col}) + 2) / 3)` : `QUARTER(${col})`;
+    default:
+      return col;
+  }
+}
+
+function bucketExpr(ctx: Ctx, projection: DimensionProjection): string {
+  if (projection.datePart) return datePartExpr(ctx, projection.field, projection.datePart);
+  return truncExpr(ctx, projection.field, projection.granularity);
+}
+
 function truncExpr(ctx: Ctx, field: string, granularity: Granularity | undefined): string {
   const col = column(ctx, field);
   if (!granularity) return col;
@@ -170,7 +205,7 @@ function truncExpr(ctx: Ctx, field: string, granularity: Granularity | undefined
 function projectionSql(ctx: Ctx, projection: Projection): string {
   const alias = quote(aliasOf(projection));
   if (projection.kind === FieldKind.DIMENSION) {
-    return `${truncExpr(ctx, projection.field, projection.granularity)} AS ${alias}`;
+    return `${bucketExpr(ctx, projection)} AS ${alias}`;
   }
   return `${measureExpr(ctx, projection)} AS ${alias}`;
 }
@@ -318,7 +353,7 @@ export function buildSql(query: Query, model: ModelSpec, dialect: DialectName): 
 
   const groupBy = query.select
     .filter((p) => p.kind === FieldKind.DIMENSION)
-    .map((p) => truncExpr(ctx, p.field, p.granularity));
+    .map((p) => bucketExpr(ctx, p));
   const hasMeasure = query.select.some((p) => p.kind === FieldKind.MEASURE);
   if (groupBy.length > 0 && hasMeasure) lines.push(` GROUP BY ${groupBy.join(', ')}`);
 

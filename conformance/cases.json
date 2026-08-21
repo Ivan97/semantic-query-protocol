@@ -2046,6 +2046,178 @@
           }
         ]
       }
+    },
+    {
+      "name": "valid/date-part-month-of-year",
+      "note": "抽取不是截断：monthOfYear 丢掉年份，因此不同年的一月并进同一个桶。granularity=month 保留年份，给的是两个桶。",
+      "query": {
+        "model": "hotel_trade",
+        "select": [
+          {
+            "kind": "dimension",
+            "field": "order_time",
+            "datePart": "monthOfYear",
+            "as": "mon"
+          },
+          {
+            "kind": "measure",
+            "measure": "gmv",
+            "as": "gmv"
+          }
+        ],
+        "context": {
+          "tenant": "fliggy",
+          "actor": "user:1",
+          "purpose": "test"
+        }
+      },
+      "expect": {
+        "valid": true
+      }
+    },
+    {
+      "name": "valid/date-part-day-of-week",
+      "note": "编号由协议钉死为 ISO 1=周一..7=周日，不随引擎。校验层看不出差别，方言层才看得出 —— 见 execution-cases.json。",
+      "query": {
+        "model": "hotel_trade",
+        "select": [
+          {
+            "kind": "dimension",
+            "field": "order_time",
+            "datePart": "dayOfWeek",
+            "as": "dow"
+          },
+          {
+            "kind": "measure",
+            "measure": "gmv",
+            "as": "gmv"
+          }
+        ],
+        "context": {
+          "tenant": "fliggy",
+          "actor": "user:1",
+          "purpose": "test"
+        }
+      },
+      "expect": {
+        "valid": true
+      }
+    },
+    {
+      "name": "err/date-part-on-non-temporal",
+      "query": {
+        "model": "hotel_trade",
+        "select": [
+          {
+            "kind": "dimension",
+            "field": "city",
+            "datePart": "monthOfYear",
+            "as": "c"
+          }
+        ],
+        "context": {
+          "tenant": "fliggy",
+          "actor": "user:1",
+          "purpose": "test"
+        }
+      },
+      "expect": {
+        "valid": false,
+        "violations": [
+          {
+            "code": "DATE_PART_ON_NON_TEMPORAL",
+            "target": "/select/0/datePart"
+          }
+        ]
+      }
+    },
+    {
+      "name": "err/date-part-with-granularity",
+      "note": "互斥。不替调用方挑一个 —— 两者返回的类型都不一样，挑错了结果是另一回事，而请求看上去是成功的。",
+      "query": {
+        "model": "hotel_trade",
+        "select": [
+          {
+            "kind": "dimension",
+            "field": "order_time",
+            "granularity": "month",
+            "datePart": "monthOfYear",
+            "as": "mon"
+          }
+        ],
+        "context": {
+          "tenant": "fliggy",
+          "actor": "user:1",
+          "purpose": "test"
+        }
+      },
+      "expect": {
+        "valid": false,
+        "violations": [
+          {
+            "code": "DATE_PART_WITH_GRANULARITY",
+            "target": "/select/0/datePart"
+          }
+        ]
+      }
+    },
+    {
+      "name": "err/date-part-week-of-year-is-not-in-the-closed-set",
+      "note": "把「刻意不收 weekOfYear」这个决定钉成可执行的。两个引擎的 ISO 周序其实一致，挡它的是：ISO 周恒以周一为界，与模型级 weekStart 冲突；且不配 isoYear 就是陷阱（2027-01-01 属于 2026 年第 53 周）。这条用例红了，说明有人把它加进来了却没处理这两件事。",
+      "query": {
+        "model": "hotel_trade",
+        "select": [
+          {
+            "kind": "dimension",
+            "field": "order_time",
+            "datePart": "weekOfYear",
+            "as": "wk"
+          }
+        ],
+        "context": {
+          "tenant": "fliggy",
+          "actor": "user:1",
+          "purpose": "test"
+        }
+      },
+      "expect": {
+        "valid": false,
+        "violations": [
+          {
+            "code": "ENUM_VALUE_UNKNOWN",
+            "target": "/select/0/datePart"
+          }
+        ]
+      }
+    },
+    {
+      "name": "err/date-part-hour-on-a-date-field",
+      "note": "order_time 声明的是 date，没有时分。抽小时会让每一行都落进 0 点那个桶 —— 一个看着完全像真数据的结果。宽松放行就是本协议反复防的那类静默错误。",
+      "query": {
+        "model": "hotel_trade",
+        "select": [
+          {
+            "kind": "dimension",
+            "field": "order_time",
+            "datePart": "hourOfDay",
+            "as": "hr"
+          }
+        ],
+        "context": {
+          "tenant": "fliggy",
+          "actor": "user:1",
+          "purpose": "test"
+        }
+      },
+      "expect": {
+        "valid": false,
+        "violations": [
+          {
+            "code": "DATE_PART_REQUIRES_TIMESTAMP",
+            "target": "/select/0/datePart"
+          }
+        ]
+      }
     }
   ]
 }

@@ -68,3 +68,27 @@ CREATE TABLE fliggy_dw.dwd_htl_trade_di (
   internal_cost  DECIMAL(18,2)  NOT NULL,
   KEY idx_ds (ds)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
+
+-- 日期抽取（DatePart）专用的小事实表。
+--
+-- 为什么不复用 hotel_trade：那 10 行全部落在 2026 年的周一与周二上。
+-- 「跨年聚合」在同一年的数据上演示不出来，而更要命的是
+-- <b>周一周二这两天 Postgres 的 EXTRACT(DOW) 与 EXTRACT(ISODOW) 取值恰好相同</b>
+-- （Mon=1, Tue=2），方言用错哪一个都不会有任何用例变红。
+-- 而 38 条执行用例里有 32 条不带日期过滤，往 hotel_trade 加行会把它们的
+-- 预期值全部打翻 —— 那些值是手工核过的，不该为了新特性重新钉一遍。
+--
+-- 因此这张表是按「能让错误的翻译变红」反推出来的：
+--   * 跨 2025/2026 年界，且一月份两年都有行 —— 月份抽取会把它们并进同一个桶，
+--     而月份截断给出三个桶。桶数不同，不只是标签不同。
+--   * 覆盖全部七个星期几，含两个周日（各在一年）—— 周日正是三套编号基准
+--     分歧最大的那一天（MySQL DAYOFWEEK=1 / WEEKDAY=6，PG DOW=0 / ISODOW=7）。
+--   * 时刻散布在 8 个不同的小时上，其中 23 点跨了年界的两天。
+--   * <b>每个抽取桶的合计值互不相同</b> —— 分错桶一定看得出来，
+--     而不是碰巧合计相等蒙混过去。
+CREATE TABLE hotel_visit (
+  visit_time     DATETIME       NOT NULL,
+  city           VARCHAR(32)    NOT NULL,
+  visits         INT            NOT NULL,
+  KEY idx_visit_time (visit_time)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;

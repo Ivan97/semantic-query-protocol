@@ -84,6 +84,28 @@ enum Granularity {
   GRANULARITY_YEAR    = 6;
 }
 
+// 时间分量抽取 —— 与 Granularity 互斥的另一种分桶。
+//
+// 截断保留周期（month -> 2026-01-01，date 类型），抽取丢掉周期
+// （MONTH_OF_YEAR -> 1，int 类型），因此两年的一月并进同一个桶。
+//
+// DATE_PART_DAY_OF_WEEK 的编号是【协议钉死的】ISO-8601：1 = 周一 … 7 = 周日。
+// 各引擎的原生基准两两不同（MySQL DAYOFWEEK 周日=1 / WEEKDAY 周一=0，
+// Postgres DOW 周日=0 / ISODOW 周一=1），不钉死就会同一条查询两个引擎
+// 返回不同的数字，而两边都执行成功。
+//
+// 没有 WEEK_OF_YEAR：ISO 周序恒以周一为界，与模型级的 week_start 声明冲突；
+// 且不配 iso_year 就是陷阱（2027-01-01 属于 2026 年的第 53 周）。
+enum DatePart {
+  DATE_PART_UNSPECIFIED     = 0;  // 不抽取
+  DATE_PART_HOUR_OF_DAY     = 1;  // 0..23
+  DATE_PART_DAY_OF_WEEK     = 2;  // 1..7，ISO：周一 = 1
+  DATE_PART_DAY_OF_MONTH    = 3;  // 1..31
+  DATE_PART_DAY_OF_YEAR     = 4;  // 1..366
+  DATE_PART_MONTH_OF_YEAR   = 5;  // 1..12
+  DATE_PART_QUARTER_OF_YEAR = 6;  // 1..4
+}
+
 enum SortDirection {
   SORT_DIRECTION_UNSPECIFIED = 0;
   SORT_DIRECTION_ASC  = 1;

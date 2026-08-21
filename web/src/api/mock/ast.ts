@@ -77,17 +77,21 @@ function projectionNode(projection: Projection, index: number, model: ModelSpec)
 
   const spec = fieldOf(model, projection.field);
   const granularity = projection.granularity;
+  const datePart = projection.datePart;
+  // 截断与抽取互斥，标签里只会出现一个
+  const bucket = granularity ?? datePart;
   return {
     node: AstNodeKind.DIMENSION,
-    label: granularity
-      ? `${projection.field}:${granularity} AS ${alias}`
+    label: bucket
+      ? `${projection.field}:${bucket} AS ${alias}`
       : `${projection.field} AS ${alias}`,
     pointer: at,
     field: projection.field,
     fieldKind: FieldKind.DIMENSION,
-    valueType: spec?.type ?? null,
+    // 抽出来的是整数，不是那个字段声明的 date/timestamp
+    valueType: datePart ? 'int' : (spec?.type ?? null),
     clause: null,
-    detail: granularity ? { granularity } : {},
+    detail: granularity ? { granularity } : datePart ? { datePart } : {},
     children: [],
   };
 }

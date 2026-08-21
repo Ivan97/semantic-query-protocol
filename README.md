@@ -22,7 +22,7 @@
 |---|---|
 | [设计架构](docs/architecture.md) | 分层、两趟校验、JSON Pointer 推导、跨语言一致性机制、包职责 |
 | [数据模型](docs/data-model.md) | Query / Predicate / Literal / Projection / ModelSpec 逐个说明为什么长这样 |
-| [接口定义](docs/api.md) | gRPC 九方法、Java 接口、统一信封、错误模型、**64 个错误码全表** |
+| [接口定义](docs/api.md) | gRPC 九方法、Java 接口、统一信封、错误模型、**67 个错误码全表** |
 | [紧凑绑定](docs/compact-binding.md) | query string 语法全参考、运算符推导、溯源式报错、HTTP 网关 |
 | [方言适配](docs/dialect.md) | 方言差异的四分法、能力声明三态、hint 白名单、物理绑定 |
 | [语义细则](docs/semantics.md) | 时间求值算法、月运算钳位、周起始、同环比口径、decimal 精度、NULL 语义 |
@@ -53,8 +53,8 @@ cd web && npm install && npm run dev                  # 控制台前端 :5173
 单独运行：
 
 ```bash
-cd java   && mvn test                                  # 435 项
-cd python && ./.venv/bin/python -m pytest -q           # 356 项
+cd java   && mvn test                                  # 470 项
+cd python && ./.venv/bin/python -m pytest -q           # 379 项
 cd python && ./.venv/bin/python -m sqp.server          # gRPC 服务，默认 :50051
 cd python && ./.venv/bin/python -m sqp.gateway         # 紧凑绑定 HTTP 网关，默认 :8080
 ```
@@ -236,17 +236,17 @@ gRPC 在 status 非 OK 时会丢弃响应体，而错误信封（含 JSON Pointe
 ## 测试
 
 ```
-Java   435 项  （protocol 298 + sdk 22 + engine-jdbc 106 + console 9）
-Python 356 项
+Java   470 项  （protocol 316 + sdk 25 + engine-jdbc 120 + console 9）
+Python 379 项
 ```
 
-`conformance/` 里 **156 条跨语言用例**驱动两个实现（另有 38 条执行用例仅 Java 侧跑）。
+`conformance/` 里 **164 条跨语言用例**驱动两个实现（另有 44 条执行用例仅 Java 侧跑）。
 其余是各语言自有的专项测试：schema 对账、gRPC / 网关、writer 的 round-trip 与幂等。
 
-两个实现在全部 156 条用例上逐字节一致：紧凑绑定连**脱糖产出的规范形式**
+两个实现在全部 164 条用例上逐字节一致：紧凑绑定连**脱糖产出的规范形式**
 都完全相同，能力校验连 **warnings** 都完全相同。
 
-**schema 是可执行契约**：两个语言各自的 JSON Schema 校验器，对全部 91 条查询的
+**schema 是可执行契约**：两个语言各自的 JSON Schema 校验器，对全部 97 条查询的
 结构性裁决必须与各自读取器**完全一致** —— 一边接受另一边拒绝就是漂移，测试会红。
 
 **执行用例断言结果集，不断言 SQL 文本**。`execution-cases.json` 的 38 条 × 2 个引擎会把
@@ -273,13 +273,12 @@ MySQL 的 `CONCAT` 传染 NULL —— 照函数名翻译会得到一个合法、
 | 项 | 状态 |
 |---|---|
 | 真实执行引擎 | **MySQL 与 PostgreSQL 已接通**（`JdbcExecutor` + Docker 容器），38 条执行用例 × 2 个引擎逐行比对结果。生产级引擎（MaxCompute 等）仍需集群与授权；Python 侧的 `EchoExecutor` 仍是造假数据 |
-| 规范形式 writer | Java 只有 `QueryReader`（JSON → Query），没有反向的 writer，因此 Query 无法回写成规范形式 JSON |
 | 异步任务生命周期 | `Get` / `Watch` 走内存字典，无真正调度 |
 | `Explain` 成本预估 | 返回固定值 |
 | Arrow 结果编码 | 协议已定义，未实现 |
 | 紧凑绑定的执行 | 解析与校验已实现；网关未接执行引擎 |
 | `maxOffset` 执行 | 校验器不产生该错误，留给引擎（[原因](docs/api.md#关于-offset_exceeds_max)） |
-| 时间粒度与缺口补齐 | 数据模型已定义，校验器只做 `temporal` 检查 |
+| 时间序列缺口补齐（`fill`） | 协议已定义，校验器只做能力检查，无实际补齐 —— 交给前端自己补，月粒度与闰日上出错是迟早的事 |
 
 ---
 

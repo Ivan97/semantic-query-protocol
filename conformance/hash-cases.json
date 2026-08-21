@@ -197,6 +197,34 @@
       "canonical": "{\"model\":\"hotel_trade\",\"select\":[{\"kind\":\"measure\",\"measure\":\"gmv\",\"as\":\"g\"}],\"where\":{\"type\":\"between\",\"field\":\"order_time\",\"lower\":{\"t\":\"relative\",\"v\":\"-P7D\",\"anchor\":\"today\",\"tz\":\"Asia/Shanghai\"},\"upper\":null,\"lowerInclusive\":true,\"upperInclusive\":false},\"context\":{\"tenant\":\"fliggy\",\"actor\":\"user:1\",\"purpose\":\"demo\"}}",
       "semanticCanonical": "{\"model\":\"hotel_trade\",\"select\":[{\"kind\":\"measure\",\"measure\":\"gmv\",\"as\":\"g\"}],\"where\":{\"type\":\"between\",\"field\":\"order_time\",\"lower\":{\"t\":\"relative\",\"v\":\"-P7D\",\"anchor\":\"today\",\"tz\":\"Asia/Shanghai\"},\"upper\":null,\"lowerInclusive\":true,\"upperInclusive\":false}}",
       "queryHash": "sha256:934482882f9c5ac6"
+    },
+{
+      "name": "hash/date-part",
+      "why": "datePart 在规范形式里排在 granularity 之后、fill 之前。键序泄漏进指纹就意味着两个实现的迭代顺序一变，同一个查询的缓存键就变了 —— 所以这一条钉的是位置，不只是取值。",
+      "query": {
+        "model": "hotel_trade",
+        "select": [
+          {
+            "kind": "dimension",
+            "field": "order_time",
+            "datePart": "monthOfYear",
+            "as": "mon"
+          },
+          {
+            "kind": "measure",
+            "measure": "gmv",
+            "as": "gmv"
+          }
+        ],
+        "context": {
+          "tenant": "fliggy",
+          "actor": "user:1",
+          "purpose": "demo"
+        }
+      },
+      "canonical": "{\"model\":\"hotel_trade\",\"select\":[{\"kind\":\"dimension\",\"field\":\"order_time\",\"datePart\":\"monthOfYear\",\"as\":\"mon\"},{\"kind\":\"measure\",\"measure\":\"gmv\",\"as\":\"gmv\"}],\"context\":{\"tenant\":\"fliggy\",\"actor\":\"user:1\",\"purpose\":\"demo\"}}",
+      "semanticCanonical": "{\"model\":\"hotel_trade\",\"select\":[{\"kind\":\"dimension\",\"field\":\"order_time\",\"datePart\":\"monthOfYear\",\"as\":\"mon\"},{\"kind\":\"measure\",\"measure\":\"gmv\",\"as\":\"gmv\"}]}",
+      "queryHash": "sha256:7ee6b7a375b1fc2d"
     }
   ]
 }

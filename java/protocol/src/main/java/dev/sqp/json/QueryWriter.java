@@ -122,6 +122,7 @@ public final class QueryWriter {
                 n.put("kind", "dimension");
                 n.put("field", d.field());
                 if (d.granularity() != null) n.put("granularity", d.granularity().wire());
+                if (d.datePart() != null) n.put("datePart", d.datePart().wire());
                 if (d.fill() != null) {
                     ObjectNode f = n.putObject("fill");
                     if (d.fill().mode() != null) f.put("mode", d.fill().mode().wire());

@@ -153,6 +153,33 @@ function checkSelect(ctx: Ctx, query: Query): void {
           join(at, 'granularity'),
         );
       }
+      if (projection.datePart && !spec.temporal) {
+        add(
+          ctx,
+          'DATE_PART_ON_NON_TEMPORAL',
+          `字段 "${name}" 不是时间维度，不能抽取时间分量。`,
+          join(at, 'datePart'),
+        );
+      }
+      // hourOfDay 打在没有时分的字段上：每一行都会落进 0 点那个桶，
+      // 图画得出来、全部堆在第一根柱子上，没有任何东西提示这个字段不带时分
+      if (projection.datePart === 'hourOfDay' && spec.temporal && spec.type !== 'timestamp') {
+        add(
+          ctx,
+          'DATE_PART_REQUIRES_TIMESTAMP',
+          `字段 "${name}" 声明的是 ${spec.type}，没有时分，抽不出小时。`,
+          join(at, 'datePart'),
+        );
+      }
+      if (projection.datePart && projection.granularity) {
+        add(
+          ctx,
+          'DATE_PART_WITH_GRANULARITY',
+          'granularity 与 datePart 互斥：前者截断（保留年份，返回 date），'
+            + '后者抽取（丢掉年份，返回 int）。',
+          join(at, 'datePart'),
+        );
+      }
       if (projection.fill) capability(ctx, 'timeFill', join(at, 'fill'));
     }
 

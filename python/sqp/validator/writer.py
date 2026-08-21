@@ -97,6 +97,8 @@ def _projection(p) -> dict:
         n: dict = {"kind": "dimension", "field": p.field}
         if p.granularity is not None:
             n["granularity"] = p.granularity
+        if p.date_part is not None:
+            n["datePart"] = p.date_part
         if p.fill_mode is not None or p.fill_range is not None:
             fill: dict = {}
             if p.fill_mode is not None:

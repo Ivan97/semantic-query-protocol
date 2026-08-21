@@ -49,15 +49,21 @@ final class AstJson {
             String ptr = "/select/" + i;
             switch (p) {
                 case Projection.Dimension d -> {
-                    String label = d.granularity() == null
+                    // 截断与抽取互斥，标签里只会出现一个。datePart 用 wire() 而不是
+                    // name().toLowerCase() —— 后者会给出 month_of_year，不是协议里的名字
+                    String bucket = d.granularity() != null ? d.granularity().wire()
+                            : d.datePart() != null ? d.datePart().wire() : null;
+                    String label = bucket == null
                             ? d.field() + " AS " + d.as()
-                            : d.field() + "[" + d.granularity().name().toLowerCase() + "] AS " + d.as();
+                            : d.field() + "[" + bucket + "] AS " + d.as();
                     ObjectNode dn = node("Dimension", label, ptr, null);
                     annotate(dn, model, d.field());
                     ObjectNode detail = dn.putObject("detail");
                     detail.put("as", d.as());
                     Json.putOrNull(detail, "granularity",
-                            d.granularity() == null ? null : d.granularity().name().toLowerCase());
+                            d.granularity() == null ? null : d.granularity().wire());
+                    Json.putOrNull(detail, "datePart",
+                            d.datePart() == null ? null : d.datePart().wire());
                     dn.putArray("children");
                     kids.add(dn);
                 }

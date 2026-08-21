@@ -1,0 +1,61 @@
+{
+  "name": "hotel_visit",
+  "displayName": "酒店访问（日期抽取用）",
+  "weekStart": "monday",
+  "fields": [
+    {
+      "name": "visit_time",
+      "kind": "dimension",
+      "type": "timestamp",
+      "displayName": "访问时刻",
+      "selectable": true,
+      "filterable": true,
+      "groupable": true,
+      "temporal": true,
+      "allowedOps": [
+        "between",
+        "eq",
+        "gt",
+        "gte",
+        "lt",
+        "lte"
+      ]
+    },
+    {
+      "name": "city",
+      "kind": "dimension",
+      "type": "string",
+      "selectable": true,
+      "filterable": true,
+      "groupable": true,
+      "allowedOps": [
+        "eq",
+        "in"
+      ]
+    },
+    {
+      "name": "visits",
+      "kind": "measure",
+      "type": "int",
+      "displayName": "访问量",
+      "selectable": true,
+      "filterable": true,
+      "allowedAggs": [
+        "sum",
+        "max",
+        "avg"
+      ],
+      "defaultAgg": "sum",
+      "allowedOps": [
+        "gt",
+        "gte"
+      ]
+    }
+  ],
+  "limits": {
+    "maxSize": 1000,
+    "maxOffset": 100000,
+    "timeoutMs": 120000,
+    "maxBytesScanned": 500000000000
+  }
+}

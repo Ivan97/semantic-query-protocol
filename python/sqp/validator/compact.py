@@ -50,6 +50,11 @@ MODIFIERS = frozenset({"op", "ic", "escape"})
 VALUELESS_OPS = frozenset({"isNull", "isNotNull"})
 
 _GRANULARITIES = frozenset({"hour", "day", "week", "month", "quarter", "year"})
+#: 时间抽取与截断共用 ``:`` 这一个槽位。两个名字集合不重叠，共用不会有歧义，
+#: 而且**互斥是语法保证的** —— 紧凑形式里根本写不出「既截断又抽取」。
+#: 规范形式是两个独立的键，那边的互斥得靠校验器。
+_DATE_PARTS = frozenset({"hourOfDay", "dayOfWeek", "dayOfMonth", "dayOfYear",
+                         "monthOfYear", "quarterOfYear"})
 _AGGS = frozenset({"sum", "avg", "min", "max", "count", "countDistinct"})
 _DIRECTIONS = frozenset({"asc", "desc"})
 _NULLS = frozenset({"first", "last"})
@@ -214,14 +219,18 @@ class CompactParser:
             spec = model.field(name) if model else None
             is_measure = spec is not None and spec.kind is FieldKind.MEASURE
 
+            is_granularity = gran is not None and gran in _GRANULARITIES
+            is_date_part = gran is not None and gran in _DATE_PARTS
             if gran is not None:
-                if gran not in _GRANULARITIES:
+                if not is_granularity and not is_date_part:
                     v.add(ErrorCode.COMPACT_SYNTAX_ERROR, "select",
-                          f'Unknown granularity "{gran}". Allowed: {sorted(_GRANULARITIES)}.')
+                          f'Unknown time bucket "{gran}". '
+                          f'Truncation: {sorted(_GRANULARITIES)}; '
+                          f'extraction: {sorted(_DATE_PARTS)}.')
                     return None
                 if is_measure:
                     v.add(ErrorCode.COMPACT_UNSUPPORTED, "select",
-                          f'Granularity applies to dimensions only; "{name}" is a measure.')
+                          f'Time bucketing applies to dimensions only; "{name}" is a measure.')
                     return None
 
             if agg is not None:
@@ -241,8 +250,10 @@ class CompactParser:
                 proj["as"] = f"{name}_{agg}" if agg else name
             else:
                 proj = {"kind": "dimension", "field": name}
-                if gran:
+                if is_granularity:
                     proj["granularity"] = gran
+                elif is_date_part:
+                    proj["datePart"] = gran
                 proj["as"] = name
             out.append(proj)
 

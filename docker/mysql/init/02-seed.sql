@@ -64,3 +64,21 @@ SELECT seller_id, seller_nick, city, mobile, channel, member_level,
        DATE_FORMAT(order_time, '%Y%m%d'), note, geo_point, audit_note,
        gmv, book_quantity, internal_cost, profile
   FROM hotel_trade;
+
+-- 9 行，按「能让错误的翻译变红」反推出来的，见 01-schema.sql 里的说明。
+-- 星期几写在注释里是为了让人能直接手算预期值，不必再去查万年历。
+--
+--   dayOfWeek(ISO)  Mon 30 / Tue 40 / Wed 61 / Thu 60 / Fri 75 / Sat 80 / Sun 110
+--   monthOfYear     1 月 316（跨 2025 与 2026）/ 12 月 140
+--   hourOfDay       0:60  6:90  8:30  9:11  12:75  14:40  18:80  23:70（跨年界两天）
+--   合计 456
+INSERT INTO hotel_visit (visit_time, city, visits) VALUES
+  ('2025-01-15 09:30:00', '北京', 11),  -- Wed
+  ('2025-12-28 23:15:00', '北京', 20),  -- Sun
+  ('2025-12-29 08:00:00', '北京', 30),  -- Mon
+  ('2025-12-30 14:45:00', '上海', 40),  -- Tue
+  ('2025-12-31 23:59:00', '上海', 50),  -- Wed
+  ('2026-01-01 00:05:00', '上海', 60),  -- Thu
+  ('2026-01-02 12:00:00', '杭州', 75),  -- Fri
+  ('2026-01-03 18:20:00', '杭州', 80),  -- Sat
+  ('2026-01-04 06:40:00', '杭州', 90);  -- Sun

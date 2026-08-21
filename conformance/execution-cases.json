@@ -939,6 +939,177 @@
           ["杭州", "2000.00"]
         ]
       }
+    },
+    {
+      "name": "date-part/day-of-week-is-iso-not-whatever-the-engine-says",
+      "why": "这条用例存在的全部理由是【周日那一行】。四套星期编号同时活着：MySQL DAYOFWEEK 周日=1、MySQL WEEKDAY 周一=0、Postgres DOW 周日=0、Postgres ISODOW 周一=1。协议钉死 ISO（周一=1），所以 MySQL 走 WEEKDAY+1、Postgres 走 ISODOW —— 名字里带 DAYOFWEEK 的那个恰恰是错的。写错了在周一到周六上取值完全相同，只有周日会露馅（0 或 1，对 7）。hotel_visit 里刻意放了两个周日（2025-12-28 与 2026-01-04，各在一年），它们合计 110 也证明抽取确实跨年并桶。",
+      "model": "hotel_visit",
+      "dialects": ["mysql", "postgres"],
+      "query": {
+        "model": "hotel_visit",
+        "select": [
+          { "kind": "dimension", "field": "visit_time", "datePart": "dayOfWeek", "as": "dow" },
+          { "kind": "measure", "measure": "visits", "as": "visits" }
+        ],
+        "orderBy": [{ "ref": "dow", "direction": "asc" }],
+        "page": { "limit": 10 }
+      },
+      "expect": {
+        "schema": [
+          { "name": "dow", "kind": "dimension", "type": "int", "unit": null },
+          { "name": "visits", "kind": "measure", "type": "int", "displayName": "访问量" }
+        ],
+        "rows": [
+          ["1", "30"],
+          ["2", "40"],
+          ["3", "61"],
+          ["4", "60"],
+          ["5", "75"],
+          ["6", "80"],
+          ["7", "110"]
+        ]
+      }
+    },
+    {
+      "name": "date-part/month-of-year-collapses-the-years",
+      "why": "抽取丢掉年份：2025-01-15 与 2026 年的四行并进同一个「1 月」桶。与下一条（同样的数据、改成 granularity=month）配成一对 —— 那条给三个桶。【桶数不同，不只是标签不同】，这是「抽取不是截断」最硬的证据。",
+      "model": "hotel_visit",
+      "dialects": ["mysql", "postgres"],
+      "query": {
+        "model": "hotel_visit",
+        "select": [
+          { "kind": "dimension", "field": "visit_time", "datePart": "monthOfYear", "as": "mon" },
+          { "kind": "measure", "measure": "visits", "as": "visits" }
+        ],
+        "orderBy": [{ "ref": "mon", "direction": "asc" }],
+        "page": { "limit": 10 }
+      },
+      "expect": {
+        "schema": [
+          { "name": "mon", "kind": "dimension", "type": "int", "unit": null },
+          { "name": "visits", "kind": "measure", "type": "int" }
+        ],
+        "rows": [
+          ["1", "316"],
+          ["12", "140"]
+        ]
+      }
+    },
+    {
+      "name": "date-part/month-truncation-keeps-them-apart",
+      "why": "上一条的对照组：同一份数据、同一个字段，granularity=month 给出三个桶（2025-01 / 2025-12 / 2026-01），因为截断保留年份。两条一起看才说明白「哪个月最旺」为什么用 Granularity 表达不了。",
+      "model": "hotel_visit",
+      "dialects": ["mysql", "postgres"],
+      "query": {
+        "model": "hotel_visit",
+        "select": [
+          { "kind": "dimension", "field": "visit_time", "granularity": "month", "as": "mon" },
+          { "kind": "measure", "measure": "visits", "as": "visits" }
+        ],
+        "orderBy": [{ "ref": "mon", "direction": "asc" }],
+        "page": { "limit": 10 }
+      },
+      "expect": {
+        "schema": [
+          { "name": "mon", "kind": "dimension", "type": "timestamp" },
+          { "name": "visits", "kind": "measure", "type": "int" }
+        ],
+        "rows": [
+          ["2025-01-01", "11"],
+          ["2025-12-01", "140"],
+          ["2026-01-01", "305"]
+        ]
+      }
+    },
+    {
+      "name": "date-part/hour-of-day",
+      "why": "0 点那一桶是要点：它既是合法取值又是「假值」，被当成缺失丢掉的话这一行会消失而总数仍然像模像样。23 点那桶（70）跨了年界的两天（2025-12-28 与 2025-12-31），再次说明抽取不看日期只看时刻。",
+      "model": "hotel_visit",
+      "dialects": ["mysql", "postgres"],
+      "query": {
+        "model": "hotel_visit",
+        "select": [
+          { "kind": "dimension", "field": "visit_time", "datePart": "hourOfDay", "as": "hr" },
+          { "kind": "measure", "measure": "visits", "as": "visits" }
+        ],
+        "orderBy": [{ "ref": "hr", "direction": "asc" }],
+        "page": { "limit": 10 }
+      },
+      "expect": {
+        "schema": [
+          { "name": "hr", "kind": "dimension", "type": "int", "unit": null },
+          { "name": "visits", "kind": "measure", "type": "int" }
+        ],
+        "rows": [
+          ["0", "60"],
+          ["6", "90"],
+          ["8", "30"],
+          ["9", "11"],
+          ["12", "75"],
+          ["14", "40"],
+          ["18", "80"],
+          ["23", "70"]
+        ]
+      }
+    },
+    {
+      "name": "date-part/quarter-of-year",
+      "why": "MaxCompute 那一份用 FLOOR((MONTH+2)/3) 推导而不是赌有没有 QUARTER 内建，这里钉住可执行的两个引擎给出的基准值，将来接上 MaxCompute 时有东西可以对。",
+      "model": "hotel_visit",
+      "dialects": ["mysql", "postgres"],
+      "query": {
+        "model": "hotel_visit",
+        "select": [
+          { "kind": "dimension", "field": "visit_time", "datePart": "quarterOfYear", "as": "q" },
+          { "kind": "measure", "measure": "visits", "as": "visits" }
+        ],
+        "orderBy": [{ "ref": "q", "direction": "asc" }],
+        "page": { "limit": 10 }
+      },
+      "expect": {
+        "schema": [
+          { "name": "q", "kind": "dimension", "type": "int", "unit": null },
+          { "name": "visits", "kind": "measure", "type": "int" }
+        ],
+        "rows": [
+          ["1", "316"],
+          ["4", "140"]
+        ]
+      }
+    },
+    {
+      "name": "date-part/day-of-month-and-day-of-year-together",
+      "why": "同一个字段抽两个不同分量，各自成为独立分组键 —— 这条同时验证「一个查询里多个抽取投影」不会互相串。一月的行上两者取值恰好相同（1..4、15），只有十二月那几行把它们分开（28 对 362）；如果两个分量的翻译被写串了，正是那几行会红。",
+      "model": "hotel_visit",
+      "dialects": ["mysql", "postgres"],
+      "query": {
+        "model": "hotel_visit",
+        "select": [
+          { "kind": "dimension", "field": "visit_time", "datePart": "dayOfYear", "as": "doy" },
+          { "kind": "dimension", "field": "visit_time", "datePart": "dayOfMonth", "as": "dom" },
+          { "kind": "measure", "measure": "visits", "as": "visits" }
+        ],
+        "orderBy": [{ "ref": "doy", "direction": "asc" }],
+        "page": { "limit": 20 }
+      },
+      "expect": {
+        "schema": [
+          { "name": "doy", "kind": "dimension", "type": "int", "unit": null },
+          { "name": "dom", "kind": "dimension", "type": "int", "unit": null },
+          { "name": "visits", "kind": "measure", "type": "int" }
+        ],
+        "rows": [
+          ["1", "1", "60"],
+          ["2", "2", "75"],
+          ["3", "3", "80"],
+          ["4", "4", "90"],
+          ["15", "15", "11"],
+          ["362", "28", "20"],
+          ["363", "29", "30"],
+          ["364", "30", "40"],
+          ["365", "31", "50"]
+        ]
+      }
     }
   ]
 }

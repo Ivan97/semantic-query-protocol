@@ -44,14 +44,18 @@ public final class Clustering {
     /**
      * 查询实际的分组键集合。
      *
-     * <p><b>带粒度的维度投影不算</b>：{@code order_time@month} 分组的是
+     * <p><b>分过桶的维度投影不算</b>：{@code order_time:month} 分组的是
      * {@code DATE_FORMAT(order_time, '%Y-%m-01')} 这个表达式，不是 {@code order_time}
      * 这一列。在 HAVING 里引用裸列名，两个引擎都会报「不在 GROUP BY 里」。
+     *
+     * <p>时间抽取（{@code order_time:monthOfYear}）同理，而且更甚 ——
+     * 分组的是 {@code MONTH(order_time)}，连类型都不是原来那个。
+     * 所以判据是「有没有分桶」而不是「有没有粒度」。
      */
     public static Set<String> groupingKeys(List<Projection> select) {
         Set<String> out = new LinkedHashSet<>();
         for (Projection p : select) {
-            if (p instanceof Projection.Dimension d && d.granularity() == null) {
+            if (p instanceof Projection.Dimension d && !d.isBucketed()) {
                 out.add(d.field());
             }
         }

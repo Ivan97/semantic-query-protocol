@@ -26,6 +26,9 @@ SCHEMA_EXPRESSIBLE = frozenset({
     "NOT_MISSING_OPERAND", "BETWEEN_BOUND_MISSING", "LITERAL_MALFORMED",
     "PROJECTION_KIND_MISSING", "ENUM_VALUE_UNKNOWN", "DURATION_MALFORMED",
     "ANCHOR_UNKNOWN",
+    # granularity 与 datePart 互斥 —— JSON Schema 用 not/required 就能表达，
+    # 所以它必须两层都拒，不能只有校验器拒
+    "DATE_PART_WITH_GRANULARITY",
 })
 
 CASE_FILES = ["cases.json", "capability-cases.json", "partition-cases.json", "hint-cases.json"]

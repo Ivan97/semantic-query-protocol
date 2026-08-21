@@ -37,6 +37,25 @@ export const Granularity = {
 } as const;
 export type Granularity = (typeof Granularity)[keyof typeof Granularity];
 
+/**
+ * 时间分量抽取 —— 与 Granularity 互斥的另一种分桶。
+ *
+ * 截断保留周期（month -> 2026-01-01，date），抽取丢掉周期（monthOfYear -> 1，int），
+ * 因此两年的一月并进同一个桶。结果列的类型是 int，不是那个字段声明的 date/timestamp。
+ *
+ * DAY_OF_WEEK 的编号是协议钉死的 ISO：1 = 周一 … 7 = 周日，不随引擎。
+ * 没有 weekOfYear —— ISO 周恒以周一为界，与模型级 weekStart 冲突。
+ */
+export const DatePart = {
+  HOUR_OF_DAY: 'hourOfDay',
+  DAY_OF_WEEK: 'dayOfWeek',
+  DAY_OF_MONTH: 'dayOfMonth',
+  DAY_OF_YEAR: 'dayOfYear',
+  MONTH_OF_YEAR: 'monthOfYear',
+  QUARTER_OF_YEAR: 'quarterOfYear',
+} as const;
+export type DatePart = (typeof DatePart)[keyof typeof DatePart];
+
 export const Agg = {
   SUM: 'sum',
   AVG: 'avg',
@@ -195,7 +214,10 @@ export interface DimensionProjection {
   kind: typeof FieldKind.DIMENSION;
   field: string;
   as?: string;
+  /** 时间截断。与 datePart 互斥 —— 两个都给，校验器报 DATE_PART_WITH_GRANULARITY。 */
   granularity?: Granularity;
+  /** 时间抽取。与 granularity 互斥。 */
+  datePart?: DatePart;
   fill?: FillSpec;
 }
 export interface CompareSpec {

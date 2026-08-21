@@ -22,7 +22,7 @@ from .ast import (
 from .errors import ROOT, ErrorCode, Violations, ptr, ptr_idx
 
 K_QUERY = {"model", "select", "where", "orderBy", "page", "context", "options"}
-K_DIM = {"kind", "field", "granularity", "fill", "as"}
+K_DIM = {"kind", "field", "granularity", "datePart", "fill", "as"}
 K_MEA = {"kind", "measure", "agg", "where", "compare", "scope", "as"}
 K_ORDER = {"ref", "direction", "nulls"}
 K_PAGE = {"limit", "cursor"}
@@ -50,6 +50,10 @@ _ANCHORS = frozenset({"now", "today", "weekStart", "monthStart", "quarterStart",
 #: 枚举字段的封闭取值。键存在但取值未定义时报 ENUM_VALUE_UNKNOWN，绝不静默丢弃。
 _ENUMS = {
     "granularity":  frozenset({"hour", "day", "week", "month", "quarter", "year"}),
+    # 刻意不含 weekOfYear：ISO 周恒以周一为界，与模型级 weekStart 冲突；
+    # 且不配 isoYear 就是陷阱（2027-01-01 属于 2026 年的第 53 周）。
+    "datePart":     frozenset({"hourOfDay", "dayOfWeek", "dayOfMonth", "dayOfYear",
+                               "monthOfYear", "quarterOfYear"}),
     "agg":          frozenset({"sum", "avg", "min", "max", "count", "countDistinct"}),
     "scope":        frozenset({"page", "all"}),
     "direction":    frozenset({"asc", "desc"}),
@@ -147,13 +151,15 @@ class QueryReader:
             self._strict(n, p, K_DIM)
             fld = _s(n, "field", "")
             gran = self._enum(n, "granularity", p)
+            part = self._enum(n, "datePart", p)
             fill = n.get("fill")
             fm = fr = None
             if isinstance(fill, dict):
                 self._strict(fill, ptr(p, "fill"), K_FILL)
                 fm = self._enum(fill, "mode", ptr(p, "fill"))
                 fr = _s(fill, "range", "queryBounds")
-            return DimensionProjection(fld, _s(n, "as", fld), gran, fm, fr)
+            return DimensionProjection(fld, _s(n, "as", fld), gran, fm, fr,
+                                       date_part=part)
 
         if kind == "measure":
             self._strict(n, p, K_MEA)

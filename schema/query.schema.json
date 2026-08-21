@@ -18,6 +18,8 @@
 
   "$defs": {
     "granularity": { "enum": ["hour", "day", "week", "month", "quarter", "year"] },
+    "datePart":    { "enum": ["hourOfDay", "dayOfWeek", "dayOfMonth", "dayOfYear",
+                              "monthOfYear", "quarterOfYear"] },
     "agg":         { "enum": ["sum", "avg", "min", "max", "count", "countDistinct"] },
     "scope":       { "enum": ["page", "all"] },
     "direction":   { "enum": ["asc", "desc"] },
@@ -66,11 +68,14 @@
           "type": "object",
           "additionalProperties": false,
           "required": ["kind", "field"],
+          "description": "granularity 截断（保留年份，返回 date），datePart 抽取（丢掉年份，返回 int）。二者互斥，见下面的 not。",
+          "not": { "required": ["granularity", "datePart"] },
           "properties": {
             "kind":  { "const": "dimension" },
             "field": { "type": "string" },
             "as":    { "type": "string" },
             "granularity": { "$ref": "#/$defs/granularity" },
+            "datePart":    { "$ref": "#/$defs/datePart" },
             "fill": {
               "type": "object",
               "additionalProperties": false,

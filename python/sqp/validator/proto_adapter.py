@@ -56,6 +56,16 @@ _GRANULARITY = {
     common_pb2.GRANULARITY_YEAR: "year",
 }
 
+#: 时间抽取。刻意没有 WEEK_OF_YEAR —— 见 common.proto 里的说明。
+_DATE_PART = {
+    common_pb2.DATE_PART_HOUR_OF_DAY: "hourOfDay",
+    common_pb2.DATE_PART_DAY_OF_WEEK: "dayOfWeek",
+    common_pb2.DATE_PART_DAY_OF_MONTH: "dayOfMonth",
+    common_pb2.DATE_PART_DAY_OF_YEAR: "dayOfYear",
+    common_pb2.DATE_PART_MONTH_OF_YEAR: "monthOfYear",
+    common_pb2.DATE_PART_QUARTER_OF_YEAR: "quarterOfYear",
+}
+
 _SORT = {
     common_pb2.SORT_DIRECTION_ASC: "asc",
     common_pb2.SORT_DIRECTION_DESC: "desc",
@@ -191,6 +201,7 @@ def query_from_pb(pb: query_pb2.Query, v: Violations) -> Query:
                 granularity=_GRANULARITY.get(d.granularity),
                 fill_mode=None,
                 fill_range=None,
+                date_part=_DATE_PART.get(d.date_part),
             ))
         elif kind == "measure":
             m = proj.measure

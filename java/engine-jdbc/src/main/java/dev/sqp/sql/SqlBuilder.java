@@ -85,8 +85,11 @@ public final class SqlBuilder {
             switch (p) {
                 case Projection.Dimension d -> {
                     String expr = column(model, d.field());
+                    // 互斥由校验器保证（DATE_PART_WITH_GRANULARITY），这里不会两个都进
                     if (d.granularity() != null) {
                         expr = dialect.truncate(expr, d.granularity(), model.weekStart());
+                    } else if (d.datePart() != null) {
+                        expr = dialect.datePart(expr, d.datePart());
                     }
                     groupBy.add(expr);
                     cols.add(expr + " AS " + dialect.quote(d.as()));

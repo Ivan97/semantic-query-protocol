@@ -93,6 +93,34 @@ public final class PostgresDialect implements Dialect {
         };
     }
 
+    /**
+     * {@code ::int} 不是可选项，{@code ISODOW} 也不是。
+     *
+     * <p>两处都是「SQL 完全合法、执行完全成功、结果与另一个引擎对不上」：
+     *
+     * <ul>
+     *   <li><b>{@code EXTRACT} 返回 {@code numeric}</b>，而 MySQL 侧返回整数。
+     *       不转换的话列类型自述两边不一致，精度自述那一套还会给它数出一个标度来。
+     *       与 {@link #truncate} 里那个 {@code ::date} 是同一条原则 ——
+     *       <b>方言应当产出协议承诺的类型</b>，而不是把引擎的内部形态泄漏出去。</li>
+     *   <li><b>{@code DOW} 是周日 = 0，{@code ISODOW} 才是周一 = 1。</b>
+     *       写错了在周一到周六上取值完全相同 —— 只有周日那一天会露馅
+     *       （0 对 7）。本仓库的 hotel_visit fixture 里刻意放了两个周日就是为了它。</li>
+     * </ul>
+     */
+    @Override
+    public String datePart(String col, DatePart part) {
+        String field = switch (part) {
+            case HOUR_OF_DAY     -> "HOUR";
+            case DAY_OF_WEEK     -> "ISODOW";
+            case DAY_OF_MONTH    -> "DAY";
+            case DAY_OF_YEAR     -> "DOY";
+            case MONTH_OF_YEAR   -> "MONTH";
+            case QUARTER_OF_YEAR -> "QUARTER";
+        };
+        return "EXTRACT(" + field + " FROM " + col + ")::int";
+    }
+
     @Override
     public String aggregate(Agg agg, String expr) {
         return switch (agg) {

@@ -36,6 +36,25 @@ public final class ErrorCode {
     public static final String FIELD_NOT_GROUPABLE           = "FIELD_NOT_GROUPABLE";
     public static final String AGG_NOT_ALLOWED               = "AGG_NOT_ALLOWED";
     public static final String GRANULARITY_ON_NON_TEMPORAL   = "GRANULARITY_ON_NON_TEMPORAL";
+    public static final String DATE_PART_ON_NON_TEMPORAL     = "DATE_PART_ON_NON_TEMPORAL";
+
+    /**
+     * 同一个维度投影上同时写了 granularity 与 datePart。
+     *
+     * <p>不替调用方挑一个。截断（{@code month} → {@code 2026-01-01}）与
+     * 抽取（{@code monthOfYear} → {@code 1}）返回的类型都不一样，
+     * 挑错了结果是另一回事，而请求看上去是成功的。
+     */
+    public static final String DATE_PART_WITH_GRANULARITY     = "DATE_PART_WITH_GRANULARITY";
+
+    /**
+     * {@code hourOfDay} 打在一个没有时分的字段上（声明的类型是 date 而不是 timestamp）。
+     *
+     * <p>放行的话每一行都会落进 0 点那个桶 —— 一个看着完全像真数据的结果。
+     * 「按小时看分布」的图会画出来，只是全部堆在最左边一根柱子上，
+     * 没有任何东西提示这个字段根本不带时分。
+     */
+    public static final String DATE_PART_REQUIRES_TIMESTAMP   = "DATE_PART_REQUIRES_TIMESTAMP";
     public static final String PROJECTION_KIND_MISSING       = "PROJECTION_KIND_MISSING";
 
     // —— 谓词 ——

@@ -56,6 +56,16 @@ public final class CompactParser {
 
     private static final Set<String> GRANULARITIES =
             Set.of("hour", "day", "week", "month", "quarter", "year");
+    /**
+     * 时间抽取与截断共用 {@code :} 这一个槽位。
+     *
+     * <p>两个名字集合不重叠，所以共用槽位不会有歧义，而且<b>互斥是语法保证的</b> ——
+     * 紧凑形式里根本写不出「既截断又抽取」。规范形式是两个独立的键，
+     * 那边的互斥得靠校验器（{@code DATE_PART_WITH_GRANULARITY}）。
+     */
+    private static final Set<String> DATE_PARTS =
+            Set.of("hourOfDay", "dayOfWeek", "dayOfMonth", "dayOfYear",
+                   "monthOfYear", "quarterOfYear");
     private static final Set<String> AGGS =
             Set.of("sum", "avg", "min", "max", "count", "countDistinct");
     private static final Set<String> DIRECTIONS = Set.of("asc", "desc");
@@ -210,16 +220,20 @@ public final class CompactParser {
             FieldSpec spec = model == null ? null : model.field(name).orElse(null);
             boolean isMeasure = spec != null && spec.kind() == FieldKind.MEASURE;
 
+            boolean isGranularity = gran != null && GRANULARITIES.contains(gran);
+            boolean isDatePart = gran != null && DATE_PARTS.contains(gran);
             if (gran != null) {
-                if (!GRANULARITIES.contains(gran)) {
+                if (!isGranularity && !isDatePart) {
                     v.add(ErrorCode.COMPACT_SYNTAX_ERROR, "select",
-                            "Unknown granularity \"" + gran + "\". Allowed: "
-                            + new TreeSet<>(GRANULARITIES) + ".");
+                            "Unknown time bucket \"" + gran + "\". Truncation: "
+                            + new TreeSet<>(GRANULARITIES) + "; extraction: "
+                            + new TreeSet<>(DATE_PARTS) + ".");
                     return null;
                 }
                 if (isMeasure) {
                     v.add(ErrorCode.COMPACT_UNSUPPORTED, "select",
-                            "Granularity applies to dimensions only; \"" + name + "\" is a measure.");
+                            "Time bucketing applies to dimensions only; \"" + name
+                            + "\" is a measure.");
                     return null;
                 }
             }
@@ -243,7 +257,8 @@ public final class CompactParser {
                 proj.put("as", agg != null ? name + "_" + agg : name);
             } else {
                 proj.put("kind", "dimension").put("field", name);
-                if (gran != null) proj.put("granularity", gran);
+                if (isGranularity) proj.put("granularity", gran);
+                else if (isDatePart) proj.put("datePart", gran);
                 proj.put("as", name);
             }
             out.add(proj);

@@ -340,6 +340,24 @@ public final class QueryValidator {
             v.add(ErrorCode.GRANULARITY_ON_NON_TEMPORAL, Ptr.key(ptr, "granularity"),
                   "Granularity is only applicable to temporal fields; \"" + f.name() + "\" is not temporal.");
         }
+        if (d.datePart() != null && !f.temporal()) {
+            v.add(ErrorCode.DATE_PART_ON_NON_TEMPORAL, Ptr.key(ptr, "datePart"),
+                  "datePart is only applicable to temporal fields; \"" + f.name() + "\" is not temporal.");
+        }
+        if (d.datePart() == DatePart.HOUR_OF_DAY && f.temporal()
+                && f.type() != ValueType.TIMESTAMP) {
+            v.add(ErrorCode.DATE_PART_REQUIRES_TIMESTAMP, Ptr.key(ptr, "datePart"),
+                  "datePart \"hourOfDay\" needs a timestamp; field \"" + f.name()
+                  + "\" is declared as " + f.type().wire() + ", which carries no time of day. "
+                  + "Every row would land in hour 0 — a result that looks like real data.");
+        }
+        // 互斥。不 return —— 上面几条是各自独立的问题，一次报全比逐条挤牙膏有用
+        if (d.datePart() != null && d.granularity() != null) {
+            v.add(ErrorCode.DATE_PART_WITH_GRANULARITY, Ptr.key(ptr, "datePart"),
+                  "granularity and datePart are mutually exclusive on dimension \"" + f.name()
+                  + "\". granularity truncates (month -> 2026-01-01, keeps the year); datePart "
+                  + "extracts (monthOfYear -> 1, drops the year). Pick the one you meant.");
+        }
     }
 
     private void checkMeasure(Projection.Measure m, ModelSpec model, String ptr, Violations v) {

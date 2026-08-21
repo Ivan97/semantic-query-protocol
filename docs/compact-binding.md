@@ -55,9 +55,15 @@
 
 ```
 <field>                维度或指标，由模型决定
-<field>:<granularity>  维度 + 时间粒度
+<field>:<granularity>  维度 + 时间截断（day / month / …）
+<field>:<datePart>     维度 + 时间抽取（monthOfYear / dayOfWeek / …）
 <field>@<agg>          指标 + 聚合覆盖
 ```
+
+截断与抽取**共用 `:` 这一个槽位**。两个名字集合不重叠，所以没有歧义，
+而且**互斥是语法保证的** —— 紧凑形式里根本写不出「既截断又抽取」。
+规范形式是两个独立的键，那边的互斥得靠校验器
+（[`DATE_PART_WITH_GRANULARITY`](api.md)）。
 
 **别名规则是确定性的**，紧凑形式不支持自定义别名：
 
@@ -66,6 +72,7 @@
 | `gmv` | `gmv` |
 | `gmv@avg` | `gmv_avg` |
 | `order_time:day` | `order_time` |
+| `order_time:monthOfYear` | `order_time` |
 
 所以 `select=gmv,gmv@avg` 产出两列 `gmv` 与 `gmv_avg`，别名天然不冲突。
 需要自定义别名，就是升级到规范形式的信号。

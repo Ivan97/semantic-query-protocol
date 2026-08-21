@@ -503,10 +503,16 @@ class JdbcExecutionTest {
             assertEquals(e.get("name").asText(), a.name(), at + " 别名不符");
             assertEquals(e.get("kind").asText(), a.kind().name().toLowerCase(), at + " kind 不符");
             assertEquals(e.get("type").asText(), a.type().name().toLowerCase(), at + " 语义类型不符");
-            // unit / displayName 只在用例显式声明时校验
-            if (e.has("unit")) assertEquals(e.get("unit").asText(), a.unit(), at + " unit 不符");
+            // unit / displayName 只在用例显式声明时校验。写 JSON null 表示
+            // 【这一列应当没有单位】—— 时间分量抽出来的是「第几月」，
+            // 那个字段的 CNY 之类跟它没有关系，钉住「被清掉了」才有意义
+            if (e.has("unit")) {
+                String want = e.get("unit").isNull() ? null : e.get("unit").asText();
+                assertEquals(want, a.unit(), at + " unit 不符");
+            }
             if (e.has("displayName")) {
-                assertEquals(e.get("displayName").asText(), a.displayName(), at + " displayName 不符");
+                String want = e.get("displayName").isNull() ? null : e.get("displayName").asText();
+                assertEquals(want, a.displayName(), at + " displayName 不符");
             }
             // decimal 列的精度自述。写 null 表示【说不清】，那也是一个要钉住的裁决 ——
             // 「不知道标度」与「标度 0」是两件事

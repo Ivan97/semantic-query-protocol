@@ -673,6 +673,35 @@
           }
         ]
       }
+    },
+    {
+      "name": "compact/date-part-shares-the-granularity-slot",
+      "note": "截断与抽取共用 : 这一个槽位。两个名字集合不重叠，所以没有歧义，而且【互斥是语法保证的】—— 紧凑形式里根本写不出「既截断又抽取」。规范形式是两个独立的键，那边的互斥得靠校验器。",
+      "queryString": "select=order_time:monthOfYear,gmv&tenant=t&actor=a&purpose=p",
+      "expect": {
+        "valid": true,
+        "canonical": {
+          "model": "hotel_trade",
+          "select": [
+            {
+              "kind": "dimension",
+              "field": "order_time",
+              "datePart": "monthOfYear",
+              "as": "order_time"
+            },
+            {
+              "kind": "measure",
+              "measure": "gmv",
+              "as": "gmv"
+            }
+          ],
+          "context": {
+            "tenant": "t",
+            "actor": "a",
+            "purpose": "p"
+          }
+        }
+      }
     }
   ]
 }

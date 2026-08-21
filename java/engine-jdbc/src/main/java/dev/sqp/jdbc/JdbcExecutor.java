@@ -193,6 +193,18 @@ public final class JdbcExecutor implements QueryExecutor {
      * 引擎报的类型是物理类型（分区列 ds 是 string），而协议要报的是语义类型
      * （order_time 是 date）。拿物理类型充数就等于把方言差异泄漏给了调用方。
      */
+    /**
+     * 列自述。类型取自<b>模型声明</b>，不问 {@link ResultSetMetaData} —— 与
+     * {@link #describePrecision} 同一条原则（驱动会理直气壮地说错）。
+     *
+     * <p>但有一处模型声明本身就不是答案：<b>时间分量抽取投影出来的是整数</b>，
+     * 不是那个字段声明的 date/timestamp。照抄 {@code f.type()} 会让
+     * {@code monthOfYear} 那一列自称 date，而里面装的是 1..12 ——
+     * 前端按 date 去格式化，得到的是垃圾或者干脆报错，
+     * 而这条链路上没有任何一环会说「类型不对」。
+     *
+     * <p>单位同理清掉：那个字段的 unit（比如 CNY）跟「第几月」没有关系。
+     */
     private static List<ColumnSchema> schemaOf(Query query, ModelSpec model) {
         List<ColumnSchema> out = new ArrayList<>();
         for (Projection p : query.select()) {
@@ -202,7 +214,11 @@ public final class JdbcExecutor implements QueryExecutor {
             };
             FieldSpec f = model.field(field).orElseThrow(
                     () -> new IllegalStateException("字段不在模型中: " + field));
-            out.add(new ColumnSchema(p.as(), f.kind(), f.type(), f.unit(), f.displayName()));
+            boolean extracted = p instanceof Projection.Dimension d && d.datePart() != null;
+            out.add(new ColumnSchema(p.as(), f.kind(),
+                    extracted ? ValueType.INT : f.type(),
+                    extracted ? null : f.unit(),
+                    f.displayName()));
         }
         return out;
     }

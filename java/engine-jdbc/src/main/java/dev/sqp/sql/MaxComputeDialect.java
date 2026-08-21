@@ -77,6 +77,31 @@ public final class MaxComputeDialect implements Dialect {
         };
     }
 
+    /**
+     * MaxCompute 这一份<b>没有被执行验证过</b>，只有字符串断言 + 人工审。
+     *
+     * <p>这是仓库明确接受的那个不对称（见 {@code HANDOFF.md §9}）：接一个
+     * MaxCompute 集群需要授权与环境，而 MySQL / Postgres 在 Docker 里就能跑。
+     * 因此这里刻意只用<b>本文件别处已经在用的函数</b>（{@code WEEKDAY}、
+     * {@code MONTH}、{@code DATETRUNC}）加上跨引擎写法都一致的那几个，
+     * 尽量少赌没验证过的内建函数。
+     *
+     * <p>{@code WEEKDAY} 与 MySQL 同为周一 = 0，所以同样 +1 到 ISO 基准。
+     * {@code DAY_OF_YEAR} 走 {@code DATEDIFF} 推导而不是赌有没有
+     * {@code DAYOFYEAR} 这个内建。
+     */
+    @Override
+    public String datePart(String col, DatePart part) {
+        return switch (part) {
+            case HOUR_OF_DAY      -> "HOUR(" + col + ")";
+            case DAY_OF_WEEK      -> "(WEEKDAY(" + col + ") + 1)";
+            case DAY_OF_MONTH     -> "DAYOFMONTH(" + col + ")";
+            case DAY_OF_YEAR      -> "(DATEDIFF(" + col + ", DATETRUNC(" + col + ", 'yyyy'), 'dd') + 1)";
+            case MONTH_OF_YEAR    -> "MONTH(" + col + ")";
+            case QUARTER_OF_YEAR  -> "FLOOR((MONTH(" + col + ") + 2) / 3)";
+        };
+    }
+
     @Override
     public String aggregate(Agg agg, String expr) {
         return switch (agg) {

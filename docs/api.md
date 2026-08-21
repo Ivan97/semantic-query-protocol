@@ -273,6 +273,9 @@ sqp-grpc-equivalent  INVALID_ARGUMENT
 | `FIELD_NOT_GROUPABLE` | `/select/0/field` | 维度 `groupable = false`。**投影一个维度就是按它分组**，协议里没有不聚合的模式 |
 | `AGG_NOT_ALLOWED` | `/select/0/agg` | 聚合不在 `allowedAggs` 白名单 |
 | `GRANULARITY_ON_NON_TEMPORAL` | `/select/0/granularity` | 对非时间字段指定粒度 |
+| `DATE_PART_ON_NON_TEMPORAL` | `/select/0/datePart` | 对非时间字段抽取时间分量 |
+| `DATE_PART_WITH_GRANULARITY` | `/select/0/datePart` | 同一投影上既截断又抽取。二者互斥，**不替调用方挑一个** —— 返回的类型都不一样 |
+| `DATE_PART_REQUIRES_TIMESTAMP` | `/select/0/datePart` | `hourOfDay` 打在 `date` 字段上。放行的话每一行都落进 0 点那个桶，图画得出来，全部堆在第一根柱子上 |
 | `PROJECTION_KIND_MISSING` | `/select/0/kind` | kind 既非 dimension 也非 measure |
 
 ### 谓词

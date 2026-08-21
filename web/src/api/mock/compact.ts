@@ -10,7 +10,15 @@
  * JSON Pointer —— 报 `/where/type` 等于让人自己去猜对应关系。
  */
 
-import type { Agg, Granularity, Literal, ModelSpec, Predicate, Query } from '../../protocol/types';
+import type {
+  Agg,
+  DatePart,
+  Granularity,
+  Literal,
+  ModelSpec,
+  Predicate,
+  Query,
+} from '../../protocol/types';
 import { FieldKind } from '../../protocol/types';
 import { fieldOf } from './models';
 import type { Violation } from '../types';
@@ -32,6 +40,15 @@ const RESERVED = new Set([
 
 const MODIFIERS = new Set(['op', 'ic', 'escape']);
 const GRANULARITIES = new Set<string>(['hour', 'day', 'week', 'month', 'quarter', 'year']);
+// 抽取与截断共用 : 槽位。两个集合不重叠，所以互斥是语法保证的。
+const DATE_PARTS = new Set<string>([
+  'hourOfDay',
+  'dayOfWeek',
+  'dayOfMonth',
+  'dayOfYear',
+  'monthOfYear',
+  'quarterOfYear',
+]);
 const AGGS = new Set<string>(['sum', 'avg', 'min', 'max', 'count', 'countDistinct']);
 
 export interface CompactResult {
@@ -189,14 +206,18 @@ function parseSelect(model: ModelSpec, raw: string, bag: Bag): Query['select'] {
     }
 
     if (qualifier !== undefined) {
-      if (!GRANULARITIES.has(qualifier)) {
-        fail(bag, 'COMPACT_SYNTAX_ERROR', `未知时间粒度 "${qualifier}"。`, 'select');
+      const isGranularity = GRANULARITIES.has(qualifier);
+      const isDatePart = DATE_PARTS.has(qualifier);
+      if (!isGranularity && !isDatePart) {
+        fail(bag, 'COMPACT_SYNTAX_ERROR', `未知时间分桶 "${qualifier}"。`, 'select');
         continue;
       }
       out.push({
         kind: FieldKind.DIMENSION,
         field: head,
-        granularity: qualifier as Granularity,
+        ...(isGranularity
+          ? { granularity: qualifier as Granularity }
+          : { datePart: qualifier as DatePart }),
         as: head,
       });
       continue;

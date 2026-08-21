@@ -270,11 +270,25 @@ Predicate = And | Or | Not | Leaf
 
 @dataclass(frozen=True, slots=True)
 class DimensionProjection:
+    """一个维度投影。
+
+    ``granularity`` 是时间**截断**（``month`` → ``2026-01-01``，保留年份，date 类型），
+    ``date_part`` 是时间**抽取**（``monthOfYear`` → ``1``，丢掉年份，int 类型）。
+    两者互斥，校验器报 ``DATE_PART_WITH_GRANULARITY``；这里不拦，
+    因为协议的约定是把问题作为 violation 一次报全，不是在绑定层炸掉。
+    """
+
     field: str
     alias: str
     granularity: str | None = None
     fill_mode: str | None = None
     fill_range: str | None = None
+    date_part: str | None = None
+
+    @property
+    def is_bucketed(self) -> bool:
+        """截断与抽取二者之一是否存在 —— 判「投影的是不是裸列」用它。"""
+        return self.granularity is not None or self.date_part is not None
 
 
 @dataclass(frozen=True, slots=True)

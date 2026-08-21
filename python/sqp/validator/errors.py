@@ -54,6 +54,13 @@ class ErrorCode:
     FIELD_NOT_GROUPABLE = "FIELD_NOT_GROUPABLE"
     AGG_NOT_ALLOWED = "AGG_NOT_ALLOWED"
     GRANULARITY_ON_NON_TEMPORAL = "GRANULARITY_ON_NON_TEMPORAL"
+    DATE_PART_ON_NON_TEMPORAL = "DATE_PART_ON_NON_TEMPORAL"
+    #: 同一投影上既截断又抽取。不替调用方挑一个 —— 两者返回的类型都不一样，
+    #: 挑错了结果是另一回事，而请求看上去是成功的。
+    DATE_PART_WITH_GRANULARITY = "DATE_PART_WITH_GRANULARITY"
+    #: hourOfDay 打在一个没有时分的字段上。放行的话每一行都落进 0 点那个桶 ——
+    #: 一个看着完全像真数据的结果。
+    DATE_PART_REQUIRES_TIMESTAMP = "DATE_PART_REQUIRES_TIMESTAMP"
     PROJECTION_KIND_MISSING = "PROJECTION_KIND_MISSING"
 
     # 谓词

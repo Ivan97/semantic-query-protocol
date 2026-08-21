@@ -55,8 +55,9 @@ message Projection {
 
 message DimensionProjection {
   string      field       = 1;
-  Granularity granularity = 2;
+  Granularity granularity = 2;  // 时间截断，与 date_part 互斥
   Fill        fill        = 3;  // 时间序列缺口补齐
+  DatePart    date_part   = 4;  // 时间抽取，与 granularity 互斥
 }
 
 enum FillMode {

@@ -28,7 +28,7 @@ import java.util.regex.Pattern;
 public final class QueryReader {
 
     private static final Set<String> K_QUERY  = Set.of("model","select","where","orderBy","page","context","options");
-    private static final Set<String> K_DIM    = Set.of("kind","field","granularity","fill","as");
+    private static final Set<String> K_DIM    = Set.of("kind","field","granularity","datePart","fill","as");
     private static final Set<String> K_MEA    = Set.of("kind","measure","agg","where","compare","scope","as");
     private static final Set<String> K_ORDER  = Set.of("ref","direction","nulls");
     private static final Set<String> K_PAGE   = Set.of("limit","cursor");
@@ -147,6 +147,7 @@ public final class QueryReader {
             return new Projection.Dimension(
                     field,
                     enumOf(n, "granularity", ptr, Granularity::fromWire, wires(Granularity.values())),
+                    enumOf(n, "datePart", ptr, DatePart::fromWire, wires(DatePart.values())),
                     readFill(n.get("fill"), Ptr.key(ptr, "fill")),
                     str(n, "as", field));
         }

@@ -283,6 +283,20 @@ class QueryValidator:
         if d.granularity is not None and not f.temporal:
             v.add(ErrorCode.GRANULARITY_ON_NON_TEMPORAL, ptr(p, "granularity"),
                   f'Granularity is only applicable to temporal fields; "{f.name}" is not temporal.')
+        if d.date_part is not None and not f.temporal:
+            v.add(ErrorCode.DATE_PART_ON_NON_TEMPORAL, ptr(p, "datePart"),
+                  f'datePart is only applicable to temporal fields; "{f.name}" is not temporal.')
+        if d.date_part == "hourOfDay" and f.temporal and f.type is not ValueType.TIMESTAMP:
+            v.add(ErrorCode.DATE_PART_REQUIRES_TIMESTAMP, ptr(p, "datePart"),
+                  f'datePart "hourOfDay" needs a timestamp; field "{f.name}" is declared as '
+                  f"{f.type.value}, which carries no time of day. Every row would land in "
+                  "hour 0 — a result that looks like real data.")
+        # 互斥。不 return —— 上面几条是各自独立的问题，一次报全比逐条挤牙膏有用
+        if d.date_part is not None and d.granularity is not None:
+            v.add(ErrorCode.DATE_PART_WITH_GRANULARITY, ptr(p, "datePart"),
+                  f'granularity and datePart are mutually exclusive on dimension "{f.name}". '
+                  "granularity truncates (month -> 2026-01-01, keeps the year); datePart "
+                  "extracts (monthOfYear -> 1, drops the year). Pick the one you meant.")
 
     def _measure(self, m: MeasureProjection, model: ModelSpec, p: str, v: Violations) -> None:
         f = model.field(m.measure)
@@ -573,9 +587,13 @@ def _lands_in_having(node, model: ModelSpec) -> bool:
 def _grouping_keys(q: Query) -> set:
     """查询实际的分组键集合。
 
-    **带粒度的维度投影不算**：``order_time@month`` 分组的是
+    **分过桶的维度投影不算**：``order_time:month`` 分组的是
     ``DATE_FORMAT(order_time, '%Y-%m-01')`` 这个表达式，不是 ``order_time`` 这一列。
     在 HAVING 里引用裸列名，两个引擎都会报「不在 GROUP BY 里」。
+
+    时间抽取（``order_time:monthOfYear``）同理，而且更甚 —— 分组的是
+    ``MONTH(order_time)``，连类型都不是原来那个。所以判据是「有没有分桶」
+    而不是「有没有粒度」。
     """
     return {p.field for p in q.select
-            if isinstance(p, DimensionProjection) and p.granularity is None}
+            if isinstance(p, DimensionProjection) and not p.is_bucketed}

@@ -111,7 +111,7 @@ final class FieldValues {
         // 多取一条用来判断是否被截断 —— 「正好 limit 条」和「还有更多」
         // 是两件事，猜错了用户会以为候选值就这么多
         Query query = new Query(modelName,
-                List.of(new Projection.Dimension(fieldName, null, null, "value")),
+                List.of(new Projection.Dimension(fieldName, null, null, null, "value")),
                 where,
                 List.of(new OrderBy("value", SortDirection.ASC, null)),
                 new Page(limit + 1L, null),

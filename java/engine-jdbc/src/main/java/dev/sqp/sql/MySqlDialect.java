@@ -65,6 +65,26 @@ public final class MySqlDialect implements Dialect {
         };
     }
 
+    /**
+     * MySQL 的星期基准有<b>两个</b>，而且都不是协议要的那个。
+     *
+     * <p>{@code DAYOFWEEK()} 是周日 = 1，{@code WEEKDAY()} 是周一 = 0。
+     * 协议承诺 ISO：周一 = 1。所以走 {@code WEEKDAY() + 1} ——
+     * 这个 +1 不是凑数，是把引擎基准翻译成协议基准。
+     * 直觉上更该用的那个（名字里就带 DAYOFWEEK）恰恰是错的。
+     */
+    @Override
+    public String datePart(String col, DatePart part) {
+        return switch (part) {
+            case HOUR_OF_DAY      -> "HOUR(" + col + ")";
+            case DAY_OF_WEEK      -> "(WEEKDAY(" + col + ") + 1)";
+            case DAY_OF_MONTH     -> "DAYOFMONTH(" + col + ")";
+            case DAY_OF_YEAR      -> "DAYOFYEAR(" + col + ")";
+            case MONTH_OF_YEAR    -> "MONTH(" + col + ")";
+            case QUARTER_OF_YEAR  -> "QUARTER(" + col + ")";
+        };
+    }
+
     @Override
     public String aggregate(Agg agg, String expr) {
         return switch (agg) {

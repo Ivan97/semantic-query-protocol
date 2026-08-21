@@ -119,6 +119,71 @@ P1Y  !=  P365D     后者是绝对天数，不做钳位，闰年会差一天
 > 反过来，随请求变的东西开在模型上就是错的形状 ——
 > [被删掉的 Cluster](data-model.md#cluster) 就是那个反例。
 
+### 1.7 时间分量抽取
+
+<a id="date-part"></a>
+
+`datePart` 从时间值里取出一个**周期性的整数**，丢掉它所在的周期。
+与 `granularity` 是两件事，**互斥**，两个都写报 `DATE_PART_WITH_GRANULARITY`。
+
+| 在 `2026-01-04 09:30` 上 | 结果 | 类型 | 跨年行为 |
+|---|---|---|---|
+| `granularity = month` | `2026-01-01` | date | 2025 年一月与 2026 年一月是**两个**桶 |
+| `datePart = monthOfYear` | `1` | **int** | 两年的一月并成**同一个**桶 |
+
+「哪个月最旺」「周几的量最高」问的是后者。截断保留年份，因此表达不了它。
+
+| datePart | 取值 |
+|---|---|
+| `hourOfDay` | 0..23 |
+| `dayOfWeek` | **1..7，ISO：周一 = 1** |
+| `dayOfMonth` | 1..31 |
+| `dayOfYear` | 1..366 |
+| `monthOfYear` | 1..12 |
+| `quarterOfYear` | 1..4 |
+
+**结果列自述为 `int`，不是那个字段声明的 `date` / `timestamp`**，且单位被清掉 ——
+「第几月」跟那个字段的 CNY 没有关系。照抄字段类型会让前端按 date 去格式化一个 1..12。
+
+#### dayOfWeek 的编号是协议钉死的
+
+四套基准同时活着，两两不同：
+
+| 同一个周日 `2026-01-04` | 取值 |
+|---|---|
+| MySQL `DAYOFWEEK()` | 1（周日 = 1） |
+| MySQL `WEEKDAY()` | 6（周一 = 0） |
+| Postgres `EXTRACT(DOW)` | 0（周日 = 0） |
+| Postgres `EXTRACT(ISODOW)` | 7（周一 = 1） |
+
+协议承诺 ISO，所以方言里有移位（MySQL / MaxCompute 走 `WEEKDAY(x) + 1`，
+Postgres 走 `ISODOW`）。**名字里带 `DAYOFWEEK` 的那个恰恰是错的。**
+不钉死的话，同一条查询在两个引擎上返回不同的数字，而两边都执行成功 ——
+本协议反复防的正是这类无声的错。
+
+> 这条差异写错了**在周一到周六上取值完全相同**，只有周日会露馅。
+> 所以 `conformance/model.hotel_visit.json` 那张表刻意放了两个周日
+> （各在一年），而 `hotel_trade` 的十行日期只落在周一与周二上 ——
+> 拿它测什么都测不出来。
+
+#### 为什么没有 weekOfYear
+
+它的入场券过了前两条：MySQL `WEEKOFYEAR()` 与 Postgres `EXTRACT(WEEK)`
+都是 ISO 周序，实测逐值相同。挡它的是另外两条：
+
+1. **和 `weekStart` 打架。** 上一节那个声明是模型级的、可以是周日起算；
+   而 ISO 周序按定义**恒以周一为界**。收进来等于让同一个模型里存在
+   两个「周」的定义，`granularity = week` 与 `datePart = weekOfYear`
+   会给出互相对不上的分桶。
+2. **没有 `isoYear` 陪着它就是陷阱。** `2027-01-01` 的 ISO 周序是 53，
+   而那一周属于 **2026** 年。按「年 × 周序」分组会把它并进 2027 年的第 53 周 ——
+   一个不存在的桶。
+
+按「拿不准就不进」：进协议是永久的兼容包袱，不进只是让模型作者写一次
+`expr.bindings`。这个决定被 `conformance/cases.json` 里的
+`err/date-part-week-of-year-is-not-in-the-closed-set` 钉成可执行的 ——
+哪天有人把它加进来而没处理上面两件事，那条用例会红。
+
 ---
 
 ## 2. 同环比

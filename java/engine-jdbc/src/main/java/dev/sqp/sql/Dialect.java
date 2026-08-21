@@ -130,6 +130,22 @@ public interface Dialect {
     /** 时间截断到粒度起始。 */
     String truncate(String columnExpr, Granularity granularity, dev.sqp.meta.WeekStart weekStart);
 
+    /**
+     * 时间分量抽取 —— 返回一个整数，不是截断后的时间值。
+     *
+     * <p>两条硬要求，都是<b>结果值层面</b>的，光看生成的 SQL 合不合法看不出来：
+     *
+     * <ol>
+     *   <li><b>返回整数类型</b>。Postgres 的 {@code EXTRACT} 给的是 {@code numeric}，
+     *       MySQL 给的是整数 —— 不显式转换，两个引擎的列类型自述就对不上，
+     *       而两边都「成功」了。</li>
+     *   <li><b>{@code DAY_OF_WEEK} 必须是 ISO 编号（1 = 周一 … 7 = 周日）</b>。
+     *       各引擎的原生基准两两不同，直接调「那个函数」会让同一条查询
+     *       在两个引擎上返回不同的数字。见 {@link DatePart} 的类注释。</li>
+     * </ol>
+     */
+    String datePart(String columnExpr, DatePart part);
+
     /** 聚合函数。 */
     String aggregate(Agg agg, String columnExpr);
 

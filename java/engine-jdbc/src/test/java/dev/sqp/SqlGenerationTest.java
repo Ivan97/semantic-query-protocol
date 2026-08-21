@@ -118,6 +118,68 @@ class SqlGenerationTest {
         assertFalse(a.sql().substring(0, a.sql().indexOf("HAVING")).contains("HAVING"));
     }
 
+    // ----------------------------------------------------- 时间分量抽取
+
+    /**
+     * 三个方言的 {@code dayOfWeek} 都必须产出<b>协议钉死的 ISO 编号</b>。
+     *
+     * <p>可执行的两个引擎由 {@code execution-cases.json} 按结果值验证，
+     * 那才是真正的证明。这里补的是 <b>MaxCompute</b> —— 它接不上集群，
+     * 只有字符串断言这一条路（§8 里已经接受的不对称）。
+     *
+     * <p>断言写成「不许出现 {@code DAYOFWEEK(}」而不是「必须等于某个串」：
+     * 前者盯住的是<b>那个具体的错误</b> —— 名字最像、最容易被顺手写上、
+     * 而恰恰是错的那个函数。MySQL 的 {@code DAYOFWEEK()} 是周日 = 1，
+     * MaxCompute 没有这个函数名但直觉同样会往那儿去。
+     */
+    @Test
+    void dayOfWeekIsIsoNumberedInEveryDialect() throws Exception {
+        String json = """
+            { "model": "hotel_trade",
+              "select": [ { "kind": "dimension", "field": "order_time",
+                            "datePart": "dayOfWeek", "as": "dow" },
+                          { "kind": "measure", "measure": "gmv", "as": "gmv" } ],
+              "context": { "tenant": "t", "actor": "a", "purpose": "p" } }
+            """;
+        for (Dialect d : List.of(new MySqlDialect(), new PostgresDialect(), new MaxComputeDialect())) {
+            ModelSpec model = modelFor(d, false);
+            String sql = new SqlBuilder(d).build(parse(model, json), model).sql();
+
+            // 周日 = 1 的那一套绝不能出现
+            assertFalse(sql.contains("DAYOFWEEK("),
+                    d.family() + " 用了周日=1 的 DAYOFWEEK()，协议要的是 ISO 周一=1: " + sql);
+            assertFalse(sql.contains("EXTRACT(DOW"),
+                    d.family() + " 用了周日=0 的 EXTRACT(DOW)，协议要的是 ISODOW: " + sql);
+
+            // 且必须是移位到 ISO 之后的形态
+            boolean iso = sql.contains("WEEKDAY(") && sql.contains("+ 1")
+                       || sql.contains("ISODOW");
+            assertTrue(iso, d.family() + " 没有把星期编号移到 ISO 基准: " + sql);
+        }
+    }
+
+    /**
+     * 抽取出来的是整数，所以 Postgres 那份必须显式 {@code ::int}。
+     *
+     * <p>{@code EXTRACT} 返回 {@code numeric}，MySQL 返回整数。不转换的话
+     * 两个引擎的列类型自述对不上，而两边都「成功」了 ——
+     * 与 {@code truncate} 里那个 {@code ::date} 是同一条原则。
+     */
+    @Test
+    void postgresCastsExtractBackToInt() throws Exception {
+        String json = """
+            { "model": "hotel_trade",
+              "select": [ { "kind": "dimension", "field": "order_time",
+                            "datePart": "monthOfYear", "as": "mon" },
+                          { "kind": "measure", "measure": "gmv", "as": "gmv" } ],
+              "context": { "tenant": "t", "actor": "a", "purpose": "p" } }
+            """;
+        Dialect pg = new PostgresDialect();
+        ModelSpec model = modelFor(pg, false);
+        String sql = new SqlBuilder(pg).build(parse(model, json), model).sql();
+        assertTrue(sql.contains("EXTRACT(MONTH FROM \"order_time\")::int"), sql);
+    }
+
     // -------------------------------------------------------------- 注入免疫
 
     @Test

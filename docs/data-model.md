@@ -346,8 +346,10 @@ Postgres 报 `must appear in the GROUP BY clause`。既然结局一定是报错�
             { "kind": "measure", "measure": "gmv", "as": "total" } ]
 ```
 
-一个容易漏的边角：**带粒度的维度投影不算分组键**。`order_time@month` 分组的是
+一个容易漏的边角：**分过桶的维度投影不算分组键**。`order_time:month` 分组的是
 `DATE_FORMAT(order_time,'%Y-%m-01')` 这个表达式，不是 `order_time` 这一列。
+[时间抽取](semantics.md#date-part)（`order_time:monthOfYear`）同理，而且更甚 ——
+分组的是 `MONTH(order_time)`，连类型都不是原来那个。
 
 ### 曾经有个 Cluster，已经删了
 

@@ -8,6 +8,7 @@
 
 import type {
   Agg,
+  DatePart,
   FieldSpec,
   Granularity,
   Literal,
@@ -175,6 +176,37 @@ export function evalPredicate(
 
 // ---------------------------------------------------------------- 分组与聚合
 
+/**
+ * 时间分量抽取。返回的是数字的字符串形态，不是截断后的时间值。
+ *
+ * dayOfWeek 用 ISO 编号（1 = 周一 … 7 = 周日）。JS 的 getUTCDay() 是周日 = 0，
+ * 所以要绕一下 —— 与协议钉死的那个基准对齐，不是跟着宿主语言走。
+ */
+function extractPart(value: string, part: DatePart): string {
+  const [datePortion = '', timePortion = ''] = value.split(' ');
+  const [y = '1970', m = '01', d = '01'] = datePortion.split('-');
+  const [hh = '00'] = timePortion.split(':');
+  const date = new Date(`${y}-${m}-${d}T00:00:00Z`);
+  switch (part) {
+    case 'hourOfDay':
+      return String(Number(hh));
+    case 'dayOfWeek':
+      return String(((date.getUTCDay() + 6) % 7) + 1);
+    case 'dayOfMonth':
+      return String(Number(d));
+    case 'dayOfYear': {
+      const jan1 = Date.UTC(Number(y), 0, 1);
+      return String(Math.floor((date.getTime() - jan1) / 86_400_000) + 1);
+    }
+    case 'monthOfYear':
+      return String(Number(m));
+    case 'quarterOfYear':
+      return String(Math.floor((Number(m) - 1) / 3) + 1);
+    default:
+      return value;
+  }
+}
+
 function truncate(value: string, granularity: Granularity | undefined): string {
   if (!granularity || granularity === 'day' || granularity === 'hour') return value;
   const [y = '1970', m = '01', d = '01'] = value.split('-');
@@ -258,7 +290,10 @@ export function evaluate(query: Query, model: ModelSpec): Evaluated {
     const keys = dimensions.map((d) => {
       const raw = cell(row, d.field);
       const spec = fieldOf(model, d.field);
-      return spec?.temporal && raw !== null ? truncate(String(raw), d.granularity) : raw;
+      if (!spec?.temporal || raw === null) return raw;
+      // 互斥由校验保证，这里不会两个都进
+      if (d.datePart) return extractPart(String(raw), d.datePart);
+      return truncate(String(raw), d.granularity);
     });
     const key = JSON.stringify(keys);
     const bucket = buckets.get(key);
