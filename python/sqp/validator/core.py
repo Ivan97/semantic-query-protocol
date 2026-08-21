@@ -246,6 +246,12 @@ class QueryValidator:
         for i, p in enumerate(q.select):
             pp = ptr_idx(base, i)
             alias = p.alias
+            # 不 return：空别名与重复别名是各自独立的问题，一次报全
+            if alias == "":
+                v.add(ErrorCode.ALIAS_EMPTY, ptr(pp, "as"),
+                      'Output alias is empty. Omit "as" to inherit the field name; '
+                      "an explicit empty alias is not a name — MySQL yields an unnamed "
+                      "column while Postgres rejects it outright.")
             if alias in aliases:
                 v.add(ErrorCode.DUPLICATE_ALIAS, ptr(pp, "as"), f'Duplicate output alias "{alias}".')
             aliases.add(alias)

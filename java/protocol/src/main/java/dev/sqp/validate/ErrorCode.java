@@ -15,6 +15,19 @@ public final class ErrorCode {
     public static final String CONTEXT_REQUIRED        = "CONTEXT_REQUIRED";
     public static final String SELECT_EMPTY            = "SELECT_EMPTY";
     public static final String DUPLICATE_ALIAS         = "DUPLICATE_ALIAS";
+
+    /**
+     * 输出别名是空串。
+     *
+     * <p>{@code as} 缺省时读取器会拿字段名填上，所以空别名只能是<b>显式写了
+     * {@code "as": ""}</b>。它在两个引擎上的下场不一样：MySQL 收下并给出一个
+     * 无名列，<b>Postgres 直接报 {@code zero-length delimited identifier}</b>。
+     *
+     * <p>也就是说不拦的话，同一条查询在一个引擎上跑得通、在另一个上跑不通，
+     * 而这个差异跟数据、跟模型都没关系，纯粹是协议放行了一个没有意义的别名 ——
+     * 输出列必须有名字，否则调用方拿什么去引用它。
+     */
+    public static final String ALIAS_EMPTY             = "ALIAS_EMPTY";
     public static final String ORDER_BY_REF_UNKNOWN    = "ORDER_BY_REF_UNKNOWN";
     public static final String LIMIT_EXCEEDS_MAX       = "LIMIT_EXCEEDS_MAX";
     public static final String OFFSET_EXCEEDS_MAX      = "OFFSET_EXCEEDS_MAX";

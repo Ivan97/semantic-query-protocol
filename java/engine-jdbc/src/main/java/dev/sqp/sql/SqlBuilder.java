@@ -403,7 +403,11 @@ public final class SqlBuilder {
      * 绑定一个字面量。
      *
      * <p><b>永远返回 {@code ?}</b>，值进参数列表。这是注入免疫在这一层的落点：
-     * 协议层保证「没有字段能承载 SQL 片段」，这里保证「没有值能进入 SQL 文本」。
+     * 协议层保证「没有字段能承载 SQL 片段」，这里保证
+     * 「<b>请求来的值</b>绝不进入 SQL 文本」。
+     *
+     * <p>注意这条不变量<b>覆盖不到输出别名</b>：那是标识符，只能靠
+     * {@link Dialect#quote} 的引号翻倍。见 {@code docs/dialect.md#alias-escaping}。
      */
     private String bind(Literal l, ModelSpec model, String field, List<Object> params) {
         PartitionKey pk = partitionKey(model, field);

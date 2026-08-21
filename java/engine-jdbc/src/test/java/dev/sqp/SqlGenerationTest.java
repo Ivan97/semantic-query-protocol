@@ -118,6 +118,58 @@ class SqlGenerationTest {
         assertFalse(a.sql().substring(0, a.sql().indexOf("HAVING")).contains("HAVING"));
     }
 
+    // -------------------------------------------------------------- 别名转义
+
+    /**
+     * 输出别名是<b>请求来的、会进入 SQL 文本的唯一一样东西</b>。
+     *
+     * <p>值一律绑成 {@code ?}，别名不行 —— 它是标识符，只能靠<b>引号翻倍</b>。
+     * 所以「注入免疫」这个论点在这一处依赖的不是绑定参数。
+     *
+     * <p>可执行的两个引擎由 {@code execution-cases.json} 按结果集验证（把翻倍
+     * 拆掉，MySQL 报「参数越界」—— 别名里的 {@code --} 把 WHERE 连同占位符一起
+     * 注释掉了；Postgres 报 {@code syntax error at or near "AS"}）。
+     * 这里补的是 <b>MaxCompute</b>，它接不上集群，只有字符串断言这一条路。
+     *
+     * <p><b>期望值是手写死的，不是拿 {@code d.quote()} 算出来的</b> ——
+     * 后者与被测代码是同一个调用，断言等于什么都没说。
+     *
+     * <p style="color:#a00"><b>已知的假设</b>：{@code MaxComputeDialect.quote}
+     * 是 MySQL 那份的逐字复制，「反引号翻倍」这条规则在 MaxCompute 上
+     * <b>没有被验证过</b>。这条用例钉住的是当前行为，不是「已确认正确」。
+     * 见 HANDOFF §8。
+     */
+    @Test
+    void aliasesAreQuotedNotInterpolated() throws Exception {
+        // 同时带上两个引擎的引号字符、一个逗号、一段会多造一列的子查询、以及注释符
+        String hostile = "gmv`\" , (SELECT 1) AS x --";
+        String json = """
+            { "model": "hotel_trade",
+              "select": [ { "kind": "dimension", "field": "city", "as": "city" },
+                          { "kind": "measure", "measure": "gmv", "as": "%s" } ],
+              "context": { "tenant": "t", "actor": "a", "purpose": "p" } }
+            """.formatted("gmv`\\\" , (SELECT 1) AS x --");
+
+        record Expect(Dialect dialect, String quoted, char delimiter) {}
+        for (Expect e : List.of(
+                new Expect(new MySqlDialect(),      "`gmv``\" , (SELECT 1) AS x --`",   '`'),
+                new Expect(new MaxComputeDialect(), "`gmv``\" , (SELECT 1) AS x --`",   '`'),
+                new Expect(new PostgresDialect(),   "\"gmv`\"\" , (SELECT 1) AS x --\"", '"'))) {
+
+            ModelSpec model = modelFor(e.dialect(), false);
+            String sql = new SqlBuilder(e.dialect()).build(parse(model, json), model).sql();
+
+            assertTrue(sql.contains(e.quoted()),
+                    e.dialect().family() + " 别名没有按引号翻倍转义:\n" + sql);
+
+            // 定界符必须成对。别名里那一个引号字符没被翻倍的话，总数会是奇数 ——
+            // 这条不依赖具体写法，任何漏翻倍都会破坏它
+            long delimiters = sql.chars().filter(c -> c == e.delimiter()).count();
+            assertEquals(0, delimiters % 2,
+                    e.dialect().family() + " 定界符数量是奇数，说明有一处没翻倍:\n" + sql);
+        }
+    }
+
     // ----------------------------------------------------- 时间分量抽取
 
     /**
@@ -189,7 +241,9 @@ class SqlGenerationTest {
         SqlStatement s = new SqlBuilder(mc).build(
                 parse(model, DEMO.formatted("hotel_trade_part", "")), model);
 
-        // 协议层保证「没有字段能承载 SQL 片段」，这一层保证「没有值能进入 SQL 文本」。
+        // 协议层保证「没有字段能承载 SQL 片段」，这一层保证
+        // 「【请求来的值】绝不进入 SQL 文本」。别名是例外 ——
+        // 它是标识符、绑不了参数，由 aliasesAreQuotedNotInterpolated 单独盯着。
         //
         // 注意断言要写严谨：别名 gmv_vip 里也含 "vip"，按子串查会误报。
         // 真正该断言的是「SQL 文本里没有任何字符串字面量、没有任何请求来的数值」。

@@ -22,7 +22,7 @@
 |---|---|
 | [设计架构](docs/architecture.md) | 分层、两趟校验、JSON Pointer 推导、跨语言一致性机制、包职责 |
 | [数据模型](docs/data-model.md) | Query / Predicate / Literal / Projection / ModelSpec 逐个说明为什么长这样 |
-| [接口定义](docs/api.md) | gRPC 九方法、Java 接口、统一信封、错误模型、**67 个错误码全表** |
+| [接口定义](docs/api.md) | gRPC 九方法、Java 接口、统一信封、错误模型、**68 个错误码全表** |
 | [紧凑绑定](docs/compact-binding.md) | query string 语法全参考、运算符推导、溯源式报错、HTTP 网关 |
 | [方言适配](docs/dialect.md) | 方言差异的四分法、能力声明三态、hint 白名单、物理绑定 |
 | [语义细则](docs/semantics.md) | 时间求值算法、月运算钳位、周起始、同环比口径、decimal 精度、NULL 语义 |
@@ -53,8 +53,8 @@ cd web && npm install && npm run dev                  # 控制台前端 :5173
 单独运行：
 
 ```bash
-cd java   && mvn test                                  # 470 项
-cd python && ./.venv/bin/python -m pytest -q           # 379 项
+cd java   && mvn test                                  # 482 项
+cd python && ./.venv/bin/python -m pytest -q           # 385 项
 cd python && ./.venv/bin/python -m sqp.server          # gRPC 服务，默认 :50051
 cd python && ./.venv/bin/python -m sqp.gateway         # 紧凑绑定 HTTP 网关，默认 :8080
 ```
@@ -203,7 +203,7 @@ docs/               见上表
 | 模型配错要在加载期发现 | `ModelLinter` —— 例如必需分区键指向不可过滤的字段，该模型每次查询都会被拒 |
 | 能力声明来自 Dialect | `Dialect.engineSpec()` —— 声明与实现同一份代码负责，不会漂移 |
 | 画像共享而非每模型一份 | `engines/*.json` 按 family 引用；引用缺失的画像启动即失败 |
-| 值永不进入 SQL 文本 | `SqlBuilder` —— 每个字面量变 `?` 进参数列表，占位符数与参数数严格相等 |
+| 请求来的**值**永不进入 SQL 文本 | `SqlBuilder` —— 每个字面量变 `?` 进参数列表，占位符数与参数数严格相等。**唯一进入 SQL 文本的请求内容是输出别名**：它是标识符，绑不了参数，靠引号翻倍阻断，用例 `alias/sql-shaped-alias-is-escaped-in-select-and-order-by` 在两个引擎上验证 |
 | 每端点一方法，零重载 | `api/QueryService.java` 六方法；元数据发现拆为 `ModelCatalog` |
 
 ---
@@ -236,17 +236,17 @@ gRPC 在 status 非 OK 时会丢弃响应体，而错误信封（含 JSON Pointe
 ## 测试
 
 ```
-Java   470 项  （protocol 316 + sdk 25 + engine-jdbc 120 + console 9）
-Python 379 项
+Java   482 项  （protocol 322 + sdk 25 + engine-jdbc 126 + console 9）
+Python 385 项
 ```
 
-`conformance/` 里 **164 条跨语言用例**驱动两个实现（另有 44 条执行用例仅 Java 侧跑）。
+`conformance/` 里 **166 条跨语言用例**驱动两个实现（另有 46 条执行用例仅 Java 侧跑）。
 其余是各语言自有的专项测试：schema 对账、gRPC / 网关、writer 的 round-trip 与幂等。
 
-两个实现在全部 164 条用例上逐字节一致：紧凑绑定连**脱糖产出的规范形式**
+两个实现在全部 166 条用例上逐字节一致：紧凑绑定连**脱糖产出的规范形式**
 都完全相同，能力校验连 **warnings** 都完全相同。
 
-**schema 是可执行契约**：两个语言各自的 JSON Schema 校验器，对全部 97 条查询的
+**schema 是可执行契约**：两个语言各自的 JSON Schema 校验器，对全部 99 条查询的
 结构性裁决必须与各自读取器**完全一致** —— 一边接受另一边拒绝就是漂移，测试会红。
 
 **执行用例断言结果集，不断言 SQL 文本**。`execution-cases.json` 的 38 条 × 2 个引擎会把

@@ -304,6 +304,82 @@ class JdbcExecutionTest {
      * 是这个查询说不清楚，不是服务端坏了。报 INTERNAL 会让调用方去重试，
      * 而重试一万次还是同样的输入。
      */
+    /**
+     * Postgres 把标识符<b>静默</b>截到 63 字节，MySQL 不截。
+     *
+     * <p>这条用例钉的是这个差异的<b>边界在哪</b> —— 它比看上去的小：
+     *
+     * <ul>
+     *   <li>单个长别名：两边结果完全相同。执行器按下标读列
+     *       （{@code rs.getString(c + 1)}），列名取的是<b>请求里写的那个</b>
+     *       而不是库返回的，所以截断漏不进协议的契约。
+     *       正例见 {@code execution-cases.json} 的
+     *       {@code alias/long-alias-is-unaffected-by-postgres-truncation}。</li>
+     *   <li>两个别名在<b>前 63 字节相同</b>：协议的 {@code DUPLICATE_ALIAS}
+     *       比的是精确字符串，放行；而 Postgres 把它们截成同一个名字。
+     *       不带 ORDER BY 时结果仍然对（按下标读），
+     *       <b>一旦 ORDER BY 引用其中一个就会撞上 {@code is ambiguous}</b>。</li>
+     * </ul>
+     *
+     * <p>所以结论是：这是一个<b>响亮</b>的失败，不是静默的错结果 ——
+     * 这也是本仓库没有为此加一条别名长度限制的理由。加了就等于替 MySQL 用户
+     * 发明一条引擎并不施加的限制，而收益只是把一个已经会报错的情形提前报错。
+     * 真要做，它属于引擎画像（方言四分法 ②）而不是协议层的硬编码。
+     */
+    @org.junit.jupiter.api.Test
+    void longAliasCollisionOnPostgresFailsLoudlyRatherThanSilently() throws Exception {
+        org.junit.jupiter.api.Assumptions.assumeTrue(unavailableReason() == null,
+                "引擎不可用，跳过");
+
+        Dialect dialect = dialectOf("postgres");
+        Engine pg = engine("postgres");
+        ModelSpec model = modelFor("hotel_trade", dialect);
+
+        // 前 63 字节完全相同，只在第 64 位不同 —— 协议认为它们不重复
+        String prefix = "a".repeat(63);
+        String template = """
+            { "model": "hotel_trade",
+              "select": [
+                { "kind": "measure", "measure": "gmv", "agg": "sum", "as": "%s1" },
+                { "kind": "measure", "measure": "gmv", "agg": "max", "as": "%s2" } ],
+              %s
+              "page": { "limit": 10 },
+              "context": { "tenant": "t", "actor": "a", "purpose": "truncation" } }
+            """;
+
+        // ① 不带 ORDER BY：协议放行，Postgres 截成两个同名列，
+        //    但按下标读所以值仍然是对的 —— 契约没有被破坏
+        String plain = template.formatted(prefix, prefix, "");
+        ValidationResult vr = new QueryValidator(new ModelRegistry().register(model))
+                .validate(M.readTree(plain));
+        assertTrue(vr.valid(),
+                () -> "协议只比精确字符串，这两个别名不算重复: " + vr.violations());
+
+        JdbcExecutor executor = JdbcExecutor.forUrl(pg.url(), pg.user(), pg.password(), dialect);
+        QueryResponse ok = executor.execute(vr.query(), model, "test_trunc_plain");
+        assertTrue(ok.succeeded(), () -> "不带 ORDER BY 时应当正常返回: " + ok.errorOpt());
+
+        List<List<String>> rows = transpose(ok.result().columns());
+        assertEquals(List.of(List.of("7500.00", "1200.00")), rows,
+                "截断不该影响取值 —— 执行器是按下标读的");
+        // 列名报的是【请求里写的那个】，两列各不相同，尽管库里它们已经同名了
+        assertEquals(prefix + "1", ok.result().schema().get(0).name());
+        assertEquals(prefix + "2", ok.result().schema().get(1).name());
+
+        // ② 带 ORDER BY：截断之后两列同名，引用就说不清了。
+        //    要点是它【报错】而不是悄悄挑一列
+        String ordered = template.formatted(prefix, prefix,
+                "\"orderBy\": [{ \"ref\": \"" + prefix + "1\", \"direction\": \"desc\" }],");
+        ValidationResult vr2 = new QueryValidator(new ModelRegistry().register(model))
+                .validate(M.readTree(ordered));
+        assertTrue(vr2.valid(), () -> "用例本身没通过校验: " + vr2.violations());
+
+        QueryResponse bad = executor.execute(vr2.query(), model, "test_trunc_ordered");
+        assertFalse(bad.succeeded(), "两列被截成同名之后，ORDER BY 不该悄悄挑一个");
+        assertTrue(bad.errorOpt().orElseThrow().message().contains("ambiguous"),
+                () -> "期望 Postgres 说它 ambiguous: " + bad.errorOpt());
+    }
+
     @org.junit.jupiter.api.Test
     void ambiguousMeasureReferenceIsRefusedLoudly() throws Exception {
         Dialect dialect = new MySqlDialect();

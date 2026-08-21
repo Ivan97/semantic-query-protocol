@@ -183,6 +183,17 @@ function checkSelect(ctx: Ctx, query: Query): void {
       if (projection.fill) capability(ctx, 'timeFill', join(at, 'fill'));
     }
 
+    // 刻意不经 aliasOf：它对空串走 falsy 分支、悄悄换成字段名，
+    // 而协议侧的读取器是原样保留空串的。照 aliasOf 判就会漏掉这一条
+    if (projection.as === '') {
+      add(
+        ctx,
+        'ALIAS_EMPTY',
+        '输出别名是空串。省略 as 会继承字段名；显式的空别名不是名字 —— '
+          + 'MySQL 会给出一个无名列，Postgres 直接报错。',
+        join(at, 'as'),
+      );
+    }
     const alias = aliasOf(projection);
     if (seen.has(alias)) {
       add(ctx, 'DUPLICATE_ALIAS', `别名 "${alias}" 重复。`, join(at, 'as'));

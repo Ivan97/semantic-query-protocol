@@ -288,6 +288,13 @@ public final class QueryValidator {
             Projection p = q.select().get(i);
             String ptr = Ptr.idx(base, i);
 
+            // 不 return：空别名与重复别名是各自独立的问题，一次报全
+            if (p.as().isEmpty()) {
+                v.add(ErrorCode.ALIAS_EMPTY, Ptr.key(ptr, "as"),
+                      "Output alias is empty. Omit \"as\" to inherit the field name; "
+                      + "an explicit empty alias is not a name — MySQL yields an unnamed "
+                      + "column while Postgres rejects it outright.");
+            }
             if (!aliases.add(p.as())) {
                 v.add(ErrorCode.DUPLICATE_ALIAS, Ptr.key(ptr, "as"),
                       "Duplicate output alias \"" + p.as() + "\".");

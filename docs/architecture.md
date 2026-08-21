@@ -88,15 +88,15 @@ conformance/
   model.hotel_trade_mc.json   13 个字段 + MaxCompute 引擎画像（内联）
   model.hotel_trade_part.json 13 个字段 + 分区键声明
   model.hotel_visit.json       3 个字段 —— 日期抽取专用，见 docker/README
-  cases.json                  规范形式        64 条
+  cases.json                  规范形式        66 条
   compact-cases.json          紧凑形式        29 条
   capability-cases.json       引擎能力三态      9 条
   partition-cases.json        分区裁剪约束     12 条
   hint-cases.json             执行提示白名单    12 条
   lint-cases.json             模型定义 lint    30 条
   hash-cases.json             规范形式与指纹    8 条
-                                       合计  164 条
-  execution-cases.json        执行           44 条 × 2 个引擎（仅 Java）
+                                       合计  166 条
+  execution-cases.json        执行           46 条 × 2 个引擎（仅 Java）
 ```
 
 另有两处**不进用例但同样承重**的契约：

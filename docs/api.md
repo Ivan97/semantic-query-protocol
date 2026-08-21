@@ -256,6 +256,7 @@ sqp-grpc-equivalent  INVALID_ARGUMENT
 | `MODEL_NOT_FOUND` | `/model` | 模型名未注册 |
 | `CONTEXT_REQUIRED` | `/context/actor` | tenant / actor / purpose 任一缺失 |
 | `SELECT_EMPTY` | `/select` | select 为空或缺失 |
+| `ALIAS_EMPTY` | `/select/0/as` | 显式写了 `"as": ""`。省略 `as` 会继承字段名，所以空别名只能是手写的。MySQL 给出一个无名列，**Postgres 直接报错** —— 不拦就等于放行一条「一个引擎跑得通、另一个跑不通」的查询 |
 | `DUPLICATE_ALIAS` | `/select/1/as` | 输出列别名重复 |
 | `ORDER_BY_REF_UNKNOWN` | `/orderBy/0/ref` | ref 不匹配任何 select 别名 |
 | `LIMIT_EXCEEDS_MAX` | `/page/limit` | 超过 `model.limits.maxSize` |

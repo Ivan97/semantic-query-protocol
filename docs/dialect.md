@@ -116,12 +116,57 @@ HAVING `gmv` >= ?
 
 ### 注入免疫在这一层的落点
 
-协议层保证「没有字段能承载 SQL 片段」，`SqlBuilder` 保证「**没有值能进入 SQL 文本**」——
-每个字面量都变成 `?` 进参数列表。测试断言占位符数量与参数数量严格相等，
-且请求里的值一个都不出现在 SQL 文本中。
+协议层保证「没有字段能承载 SQL 片段」，`SqlBuilder` 保证
+「**请求来的值绝不进入 SQL 文本**」—— 每个字面量都变成 `?` 进参数列表。
+测试断言占位符数量与参数数量严格相等，且请求里的值一个都不出现在 SQL 文本中。
 
 注意断言要写严谨：别名 `gmv_vip` 里也含 `vip`，按子串查会误报；
 `DATETRUNC(x,'dd')` 里的 `'dd'` 是方言生成的常量，与请求无关。
+
+#### 输出别名是唯一的例外，它靠的不是绑定参数
+
+<a id="alias-escaping"></a>
+
+**「值不进 SQL 文本」这句话对别名不成立** —— 别名是<b>标识符</b>，
+`SELECT ... AS ?` 不是合法 SQL，绑不了参数。而 `as` 是**请求来的**，
+校验器只查空串与重复，字符集与长度都不限。
+
+所以整个仓库的注入免疫，在这一处依赖的是更弱的一条：**引号翻倍转义正确**。
+
+| 方言 | 定界符 | 转义 |
+|---|---|---|
+| MySQL / MaxCompute | `` ` `` | `` ` `` → ` `` ` |
+| Postgres | `"` | `"` → `""` |
+
+把翻倍拆掉会发生什么，是实测出来的，不是推理：
+
+| 拆掉之后 | 引擎的原话 |
+|---|---|
+| MySQL | `Parameter index out of range (1 > number of parameters, which is 0)` —— 别名里的 `--` 把 WHERE 连同占位符一起注释掉了 |
+| Postgres | `syntax error at or near "AS"` |
+
+两个引擎的执行用例
+（`alias/sql-shaped-alias-is-escaped-in-select-and-order-by`）钉住这一条，
+别名同时带上两个引擎的引号字符、一个逗号、一段会多造一列的子查询和注释符。
+MaxCompute 接不上集群，只有 `SqlGenerationTest` 的字符串断言 ——
+而且**它的翻倍规则是从 MySQL 那份逐字复制来的，没有被验证过**（见 HANDOFF §8）。
+
+##### 引擎对长别名的处置不一样
+
+| | MySQL | Postgres |
+|---|---|---|
+| 64 字节的别名 | 原样保留 | **静默截断到 63 字节**（只发 NOTICE） |
+| 22 个汉字（66 字节） | 原样保留 | 截成 21 字 —— 限制是**字节**不是字符 |
+
+这个差异**漏不进协议的契约**：执行器按下标读列（`rs.getString(c + 1)`），
+列名报的是请求里写的那个。唯一会出事的是两个别名在前 63 字节相同 ——
+协议的 `DUPLICATE_ALIAS` 比精确字符串所以放行，而 Postgres 把它们截成同名，
+此时对其中一个 `ORDER BY` 会撞上 `is ambiguous`。
+
+**那是一个响亮的失败，不是静默的错结果**，所以本仓库没有为此加别名长度限制：
+加了就等于替 MySQL 用户发明一条引擎并不施加的限制。真要做，
+它属于[能力差异](#capabilities)而不是协议层的硬编码。
+边界由 `JdbcExecutionTest.longAliasCollisionOnPostgresFailsLoudlyRatherThanSilently` 钉住。
 
 ### 相对时间求值验证了语义细则
 

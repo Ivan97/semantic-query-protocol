@@ -196,9 +196,12 @@ final class Catalog {
     /**
      * 表名来自模型文件而不是请求，因此可以直接进 SQL 文本。
      *
-     * <p>这一点值得说明：整个仓库的注入免疫依赖「没有值能进入 SQL 文本」，
-     * 而这里的表名<b>不是值</b>，是模型声明的一部分 —— 它和列名同源。
+     * <p>这一点值得说明：整个仓库的注入免疫依赖「<b>请求来的值</b>绝不进入
+     * SQL 文本」，而这里的表名不是请求来的，是模型声明的一部分 —— 它和列名同源。
      * 真正危险的是把请求里的字符串拼进来，那种事这里一件也没有。
+     *
+     * <p>请求里确实会进入 SQL 文本的只有输出别名一处，它走
+     * {@code Dialect.quote} 的引号翻倍，与这条路径无关。
      */
     private static boolean tableExists(Connection conn, String table) {
         try (Statement st = conn.createStatement()) {

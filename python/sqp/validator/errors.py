@@ -38,6 +38,10 @@ class ErrorCode:
     CONTEXT_REQUIRED = "CONTEXT_REQUIRED"
     SELECT_EMPTY = "SELECT_EMPTY"
     DUPLICATE_ALIAS = "DUPLICATE_ALIAS"
+    #: 输出别名是空串。as 缺省时读取器拿字段名填上，所以空别名只能是显式写的。
+    #: MySQL 收下并给出一个无名列，Postgres 直接报 zero-length delimited identifier ——
+    #: 不拦就等于放行一条「一个引擎跑得通、另一个跑不通」的查询。
+    ALIAS_EMPTY = "ALIAS_EMPTY"
     ORDER_BY_REF_UNKNOWN = "ORDER_BY_REF_UNKNOWN"
     LIMIT_EXCEEDS_MAX = "LIMIT_EXCEEDS_MAX"
     OFFSET_EXCEEDS_MAX = "OFFSET_EXCEEDS_MAX"

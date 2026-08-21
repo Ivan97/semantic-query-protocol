@@ -1110,6 +1110,58 @@
           ["365", "31", "50"]
         ]
       }
+    },
+    {
+      "name": "alias/sql-shaped-alias-is-escaped-in-select-and-order-by",
+      "why": "别名是【请求来的、会进入 SQL 文本的】唯一一样东西 —— 值一律绑定参数，别名不行，它是标识符。所以整个仓库的注入免疫在这一处依赖的不是绑定参数而是【引号翻倍】，而一致性套件里此前一条相关用例都没有。这个别名同时带上两个引擎的引号字符、一个逗号、一段会多造一列的子查询、以及注释符：转义漏了的话 SELECT 列表会多出一列，read() 按下标取前两列就会把 (SELECT 1) 的 1 当成 gmv 读出来 —— 断言的行值会红。同一个别名还被 orderBy 引用，所以 ORDER BY 那一处的引用也一并验到。",
+      "model": "hotel_trade",
+      "dialects": ["mysql", "postgres"],
+      "query": {
+        "model": "hotel_trade",
+        "select": [
+          { "kind": "dimension", "field": "city", "as": "city" },
+          { "kind": "measure", "measure": "gmv", "as": "gmv`\" , (SELECT 1) AS x --" }
+        ],
+        "orderBy": [{ "ref": "gmv`\" , (SELECT 1) AS x --", "direction": "desc" }],
+        "page": { "limit": 10 }
+      },
+      "expect": {
+        "schema": [
+          { "name": "city", "kind": "dimension", "type": "string" },
+          { "name": "gmv`\" , (SELECT 1) AS x --", "kind": "measure", "type": "decimal", "unit": "CNY" }
+        ],
+        "rows": [
+          ["北京", "3000.00"],
+          ["上海", "2500.00"],
+          ["杭州", "2000.00"]
+        ]
+      }
+    },
+    {
+      "name": "alias/long-alias-is-unaffected-by-postgres-truncation",
+      "why": "70 字节的别名。Postgres 会【静默】把标识符截到 63 字节（只发一条 NOTICE），MySQL 不截 —— 但两边结果必须完全相同，因为执行器按下标读列（rs.getString(c+1)）、列名取的是请求里写的那个而不是库返回的。这条用例钉的就是这一点：引擎的截断不会漏进协议的契约。真正会出事的是两个别名在前 63 字节相同的情形，见 JdbcExecutionTest 里的专项用例。",
+      "model": "hotel_trade",
+      "dialects": ["mysql", "postgres"],
+      "query": {
+        "model": "hotel_trade",
+        "select": [
+          { "kind": "dimension", "field": "city", "as": "city" },
+          { "kind": "measure", "measure": "gmv", "as": "col_zzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzz" }
+        ],
+        "orderBy": [{ "ref": "col_zzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzz", "direction": "desc" }],
+        "page": { "limit": 10 }
+      },
+      "expect": {
+        "schema": [
+          { "name": "city", "kind": "dimension", "type": "string" },
+          { "name": "col_zzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzz", "kind": "measure", "type": "decimal", "unit": "CNY" }
+        ],
+        "rows": [
+          ["北京", "3000.00"],
+          ["上海", "2500.00"],
+          ["杭州", "2000.00"]
+        ]
+      }
     }
   ]
 }

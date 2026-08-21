@@ -2218,6 +2218,67 @@
           }
         ]
       }
+    },
+    {
+      "name": "err/alias-empty",
+      "note": "省略 as 会继承字段名，所以空别名只能是显式写出来的。它在两个引擎上的下场不一样：MySQL 收下并给出一个无名列，Postgres 直接报 zero-length delimited identifier。不拦就等于放行一条「一个引擎跑得通、另一个跑不通」的查询，而这个差异跟数据、跟模型都没关系。",
+      "query": {
+        "model": "hotel_trade",
+        "select": [
+          {
+            "kind": "dimension",
+            "field": "city",
+            "as": ""
+          }
+        ],
+        "context": {
+          "tenant": "fliggy",
+          "actor": "user:1",
+          "purpose": "test"
+        }
+      },
+      "expect": {
+        "valid": false,
+        "violations": [
+          {
+            "code": "ALIAS_EMPTY",
+            "target": "/select/0/as"
+          }
+        ]
+      }
+    },
+    {
+      "name": "valid/alias-carrying-sql-is-not-rejected",
+      "note": "这条钉的是【协议的立场】：别名不做字符集限制，注入由方言层的标识符转义阻断，不是靠校验期拒绝。改成拒绝会让这条用例红——那时候要问的是「为什么不再信任转义了」。真正证明转义有效的是 execution-cases.json 里的同名用例，字符串断言证明不了这个。",
+      "query": {
+        "model": "hotel_trade",
+        "select": [
+          {
+            "kind": "dimension",
+            "field": "city",
+            "as": "city"
+          },
+          {
+            "kind": "measure",
+            "measure": "gmv",
+            "as": "gmv`\" , (SELECT 1) AS x --"
+          }
+        ],
+        "orderBy": [
+          {
+            "ref": "gmv`\" , (SELECT 1) AS x --",
+            "direction": "desc"
+          }
+        ],
+        "context": {
+          "tenant": "fliggy",
+          "actor": "user:1",
+          "purpose": "test"
+        }
+      },
+      "expect": {
+        "valid": true
+      }
     }
   ]
 }
