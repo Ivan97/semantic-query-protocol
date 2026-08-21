@@ -10,7 +10,7 @@
 |---|---|---|---|
 | ① **纯语法差异** | `LIMIT/OFFSET` vs `OFFSET..FETCH` vs `ROWNUM`；`DATE_TRUNC` vs `TRUNC`；标识符引号 | 引擎层 Dialect，协议完全不感知 | 未实现（无 Dialect 层） |
 | ② **能力差异** | 不支持 `NULLS LAST`、无真正的 OFFSET、没有 `ILIKE` | **必须上升到协议** | ✅ 已实现 |
-| ③ **执行提示** | `set odps.sql.mapper.split.size=256`、优先级、队列 | `options.hints`，白名单 + 中立命名 | 未实现 |
+| ③ **执行提示** | `set odps.sql.mapper.split.size=256`、优先级、队列 | `options.hints`，白名单 + 中立命名 | ✅ 已实现 |
 | ④ **物理绑定** | 分区列 `ds`、表名、存储格式 | 模型定义里，客户端看不到 | ✅ 分区约束已实现 |
 
 混淆点通常在 ② 和 ③：能力差异被当成「引擎自己兜着」→ 静默降级；
@@ -104,7 +104,7 @@
 
 ---
 
-## ③ 执行提示：白名单化，中立命名（未实现）
+## ③ 执行提示：白名单化，中立命名
 
 允许外部传，但**绝不做自由 KV 透传**。设计如下：
 
@@ -129,6 +129,21 @@
 2. **未声明即拒绝** —— 又是默认拒绝
 3. **有类型和取值范围**，超范围报 `HINT_OUT_OF_RANGE`
 4. **规范性要求：hint 不得影响结果**
+
+### 三个错误码
+
+| code | 触发条件 |
+|---|---|
+| `HINT_NOT_DECLARED` | 名字不在引擎画像的声明里。**引擎原生名一律拒绝** |
+| `HINT_TYPE_MISMATCH` | 值类型与声明不符 |
+| `HINT_OUT_OF_RANGE` | int 超出 min/max，或 string 不在封闭取值内 |
+
+**模型没有引擎画像时，任何 hint 都是未声明的。**这是刻意的：hint 的默认必须
+永远是拒绝，否则自由透传就从后门溜回来了 —— 这一点比能力检查更严格
+（能力检查在无画像时整体关闭，hint 不会）。
+
+值本身也不用无类型容器：`HintValue` 是带类型标签的密封层次，
+**无类型正是自由透传的形状**。
 
 ### 为什么不能自由透传
 
@@ -242,5 +257,5 @@ Executor ─ 提交、轮询、取消、游标编解码
 | 异步 instance + 轮询 | `RUNNING` 状态 + `Watch` | ✅ 已有 |
 | 无 `ILIKE` | `caseInsensitiveMatch: unsupported` | ✅ 已有 |
 | 无原生 `NULLS LAST` | `nullsOrdering: emulated` | ✅ 已有 |
-| `SETTINGS` 前缀 | 白名单 hint | 未实现 |
+| `SETTINGS` 前缀 | 白名单 hint | ✅ 已有 |
 | `MAPJOIN` hint | **不给调用方**。join 关系模型里已定义，是否 MAPJOIN 由引擎按统计信息决定 | 不做 |

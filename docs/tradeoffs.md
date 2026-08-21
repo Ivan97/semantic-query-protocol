@@ -353,8 +353,6 @@ RESERVED_OP_SUFFIXES = frozenset({"alwaystrue", "alwaysfalse", "true", "false", 
 | Arrow 结果编码 | 协议已定义，未实现 |
 | Dialect 层（语法生成） | 未实现，见 [方言适配](dialect.md) |
 | 时间求值 / 钳位 / 除零的实际计算 | 语义已规范（[语义细则](semantics.md)），无引擎实现 |
-| 执行提示白名单 `options.hints` | 仅设计 |
-| 物理绑定与分区约束 | 仅设计 |
 | 紧凑绑定的执行 | 解析与校验已实现；网关未接执行引擎 |
 | `maxOffset` 执行 | 校验器不产生，留给引擎 |
 | 时间粒度与缺口补齐 | 数据模型已定义，校验器只做 `temporal` 检查，无实际计算 |

@@ -14,7 +14,7 @@
 from .ast import (
     Agg, And, Between, BoundValue, Cluster, Comparison, DimensionProjection,
     Extension, FieldKind, InList, Literal, MeasureProjection, Not, NullCheck,
-    Or, OrderBy, Page, Query, QueryOptions, RequestContext, Scope, TextMatch,
+    HintValue, Or, OrderBy, Page, Query, QueryOptions, RequestContext, Scope, TextMatch,
     Unbounded, ValueType,
 )
 from .compact import CompactParser, CompactResult
@@ -24,7 +24,7 @@ from .errors import (ErrorCategory, ErrorCode, ValidationWarning, Violation,
 from .reader import QueryReader
 from .spec import (
     Capability, CapabilitySupport, EngineSpec, FieldSpec, Limits, ModelRegistry,
-    ModelSpec, OperatorSpec, PartitionKey, PhysicalBinding, WeekStart,
+    HintSpec, ModelSpec, OperatorSpec, PartitionKey, PhysicalBinding, WeekStart,
     load_model, model_from_dict,
 )
 
@@ -34,7 +34,7 @@ __all__ = [
     "ErrorCode", "ErrorCategory", "Violation", "Violations",
     "ValidationWarning", "WarningCode",
     "Capability", "CapabilitySupport", "EngineSpec", "WeekStart",
-    "PartitionKey", "PhysicalBinding",
+    "PartitionKey", "PhysicalBinding", "HintSpec", "HintValue",
     "ModelRegistry", "ModelSpec", "FieldSpec", "OperatorSpec", "Limits",
     "load_model", "model_from_dict",
     "Query", "Page", "OrderBy", "RequestContext", "QueryOptions",

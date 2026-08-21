@@ -123,4 +123,17 @@ message QueryOptions {
   int64 wait_ms           = 1;  // 愿意同步等待多久
   int64 timeout_ms        = 2;
   int64 max_bytes_scanned = 3;
+
+  // 执行提示。名字与取值必须在引擎画像的 HintSpec 中声明，否则拒绝。
+  // hint 只影响「怎么算」，不得影响结果 —— 这是规范性要求。
+  map<string, HintValue> hints = 4;
+}
+
+// 提示值。用 oneof 而不是无类型的 string —— 无类型正是自由透传的形状。
+message HintValue {
+  oneof value {
+    int64  int_value    = 1;
+    bool   bool_value   = 2;
+    string string_value = 3;
+  }
 }

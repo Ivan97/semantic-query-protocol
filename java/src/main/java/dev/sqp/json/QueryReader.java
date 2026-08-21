@@ -33,7 +33,7 @@ public final class QueryReader {
     private static final Set<String> K_ORDER  = Set.of("ref","direction","nulls");
     private static final Set<String> K_PAGE   = Set.of("limit","cursor");
     private static final Set<String> K_CTX    = Set.of("tenant","actor","purpose");
-    private static final Set<String> K_OPTS   = Set.of("waitMs","timeoutMs","maxBytesScanned");
+    private static final Set<String> K_OPTS   = Set.of("waitMs","timeoutMs","maxBytesScanned","hints");
     private static final Set<String> K_LIT    = Set.of("t","v","anchor","tz");
     private static final Set<String> K_FILL   = Set.of("mode","range");
     private static final Set<String> K_CMP    = Set.of("offset","forward","output");
@@ -109,7 +109,25 @@ public final class QueryReader {
         if (root.has("options") && root.get("options").isObject()) {
             JsonNode o = root.get("options");
             strict(o, Ptr.key(Ptr.ROOT, "options"), K_OPTS);
-            opts = new QueryOptions(lng(o, "waitMs", 0L), lng(o, "timeoutMs", 0L), lng(o, "maxBytesScanned", 0L));
+            Map<String, HintValue> hints = new LinkedHashMap<>();
+            JsonNode hn = o.get("hints");
+            if (hn != null && hn.isObject()) {
+                String hp = Ptr.key(Ptr.key(Ptr.ROOT, "options"), "hints");
+                Iterator<String> it = hn.fieldNames();
+                while (it.hasNext()) {
+                    String k = it.next();
+                    JsonNode val = hn.get(k);
+                    HintValue hv = null;
+                    if (val.isIntegralNumber()) hv = new HintValue.Int64(val.asLong());
+                    else if (val.isBoolean())   hv = new HintValue.Bool(val.asBoolean());
+                    else if (val.isTextual())   hv = new HintValue.Str(val.asText());
+                    else v.add(ErrorCode.HINT_TYPE_MISMATCH, Ptr.key(hp, k),
+                               "Hint value must be an integer, boolean or string.");
+                    if (hv != null) hints.put(k, hv);
+                }
+            }
+            opts = new QueryOptions(lng(o, "waitMs", 0L), lng(o, "timeoutMs", 0L),
+                                    lng(o, "maxBytesScanned", 0L), hints);
         }
 
         return new Query(model, select, where, orderBy, page, ctx, opts);

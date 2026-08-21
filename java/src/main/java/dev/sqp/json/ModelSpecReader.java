@@ -64,7 +64,18 @@ public final class ModelSpecReader {
                     if (cap != null && sup != null) caps.put(cap, sup);
                 }
             }
-            engine = new EngineSpec(text(e, "family", ""), caps);
+            List<HintSpec> hs = new ArrayList<>();
+            JsonNode hints = e.get("hints");
+            if (hints != null) for (JsonNode h : hints) {
+                List<String> vals = new ArrayList<>();
+                JsonNode vs = h.get("values");
+                if (vs != null) for (JsonNode x : vs) vals.add(x.asText());
+                hs.add(new HintSpec(text(h, "name", ""), text(h, "type", "int"),
+                        h.has("min") ? h.get("min").asLong() : null,
+                        h.has("max") ? h.get("max").asLong() : null,
+                        vals, text(h, "unit", null), text(h, "description", null)));
+            }
+            engine = new EngineSpec(text(e, "family", ""), caps, hs);
         }
         PhysicalBinding physical = null;
         JsonNode ph = n.get("physical");

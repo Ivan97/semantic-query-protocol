@@ -13,7 +13,38 @@
       "cursorPagination": "native",
       "caseInsensitiveMatch": "unsupported",
       "comparePeriod": "unsupported"
-    }
+    },
+    "hints": [
+      {
+        "name": "splitSize",
+        "type": "int",
+        "min": 64,
+        "max": 1024,
+        "unit": "MB",
+        "description": "map 阶段切分大小"
+      },
+      {
+        "name": "priority",
+        "type": "int",
+        "min": 1,
+        "max": 9,
+        "description": "作业优先级"
+      },
+      {
+        "name": "engineMode",
+        "type": "string",
+        "values": [
+          "batch",
+          "interactive"
+        ],
+        "description": "执行模式"
+      },
+      {
+        "name": "dryRun",
+        "type": "bool",
+        "description": "只编译不执行"
+      }
+    ]
   },
   "fields": [
     {

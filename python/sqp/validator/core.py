@@ -90,9 +90,44 @@ class QueryValidator:
             self._capabilities(q, model.engine, v, warnings)
 
         self._partitions(q, model, v)
+        self._hints(q, model, v)
 
         return ValidationResult(not v, tuple(v.items), tuple(warnings),
                                 q if not v else None)
+
+    # ------------------------------------------------------------ 执行提示
+
+    def _hints(self, q: Query, model: ModelSpec, v: Violations) -> None:
+        """hint 白名单校验。**未声明即拒绝** —— 与能力检查同一条默认。
+
+        模型没有引擎画像时，任何 hint 都是未声明的，一律拒绝。这是刻意的：
+        hint 的默认必须永远是拒绝，否则自由透传就从后门溜回来了。
+        """
+        if not q.options.hints:
+            return
+        base = ptr(ptr(ROOT, "options"), "hints")
+        for name, val in q.options.hints:
+            p = ptr(base, name)
+            spec = model.engine.hint(name) if model.engine is not None else None
+            if spec is None:
+                v.add(ErrorCode.HINT_NOT_DECLARED, p,
+                      f'Hint "{name}" is not declared by the engine profile. '
+                      "Engine-native names are never accepted; use a declared neutral name.")
+                continue
+            if not spec.type_matches(val):
+                v.add(ErrorCode.HINT_TYPE_MISMATCH, p,
+                      f'Hint "{name}" expects {spec.type}, got {val.type}.')
+                continue
+            if val.type == "int":
+                if spec.min is not None and val.value < spec.min:
+                    v.add(ErrorCode.HINT_OUT_OF_RANGE, p,
+                          f'Hint "{name}" must be >= {spec.min}, got {val.value}.')
+                elif spec.max is not None and val.value > spec.max:
+                    v.add(ErrorCode.HINT_OUT_OF_RANGE, p,
+                          f'Hint "{name}" must be <= {spec.max}, got {val.value}.')
+            elif val.type == "string" and spec.values and val.value not in spec.values:
+                v.add(ErrorCode.HINT_OUT_OF_RANGE, p,
+                      f'Hint "{name}" must be one of {list(spec.values)}, got "{val.value}".')
 
     # ------------------------------------------------------------ 分区裁剪
 

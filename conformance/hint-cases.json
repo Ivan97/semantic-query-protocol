@@ -1,0 +1,99 @@
+{
+  "model": "hotel_trade_mc",
+  "note": "执行提示白名单。未声明即拒绝 —— 绝不自由 KV 透传。名字必须是协议中立的语义名，不是引擎原生名。",
+  "cases": [
+    { "name": "hint/declared-int-in-range",
+      "query": { "model": "hotel_trade_mc",
+        "select": [ { "kind": "dimension", "field": "city", "as": "c" } ],
+        "options": { "hints": { "splitSize": 256, "priority": 3 } },
+        "context": { "tenant": "t", "actor": "a", "purpose": "p" } },
+      "expect": { "valid": true, "violations": [] } },
+
+    { "name": "hint/declared-string-enum",
+      "query": { "model": "hotel_trade_mc",
+        "select": [ { "kind": "dimension", "field": "city", "as": "c" } ],
+        "options": { "hints": { "engineMode": "interactive" } },
+        "context": { "tenant": "t", "actor": "a", "purpose": "p" } },
+      "expect": { "valid": true, "violations": [] } },
+
+    { "name": "hint/declared-bool",
+      "query": { "model": "hotel_trade_mc",
+        "select": [ { "kind": "dimension", "field": "city", "as": "c" } ],
+        "options": { "hints": { "dryRun": true } },
+        "context": { "tenant": "t", "actor": "a", "purpose": "p" } },
+      "expect": { "valid": true, "violations": [] } },
+
+    { "name": "hint/err-engine-native-name-rejected",
+      "query": { "model": "hotel_trade_mc",
+        "select": [ { "kind": "dimension", "field": "city", "as": "c" } ],
+        "options": { "hints": { "odps.sql.mapper.split.size": 256 } },
+        "context": { "tenant": "t", "actor": "a", "purpose": "p" } },
+      "expect": { "valid": false, "violations": [
+        { "code": "HINT_NOT_DECLARED", "target": "/options/hints/odps.sql.mapper.split.size" } ] } },
+
+    { "name": "hint/err-undeclared-name",
+      "query": { "model": "hotel_trade_mc",
+        "select": [ { "kind": "dimension", "field": "city", "as": "c" } ],
+        "options": { "hints": { "magic": 1 } },
+        "context": { "tenant": "t", "actor": "a", "purpose": "p" } },
+      "expect": { "valid": false, "violations": [
+        { "code": "HINT_NOT_DECLARED", "target": "/options/hints/magic" } ] } },
+
+    { "name": "hint/err-type-mismatch",
+      "query": { "model": "hotel_trade_mc",
+        "select": [ { "kind": "dimension", "field": "city", "as": "c" } ],
+        "options": { "hints": { "splitSize": "big" } },
+        "context": { "tenant": "t", "actor": "a", "purpose": "p" } },
+      "expect": { "valid": false, "violations": [
+        { "code": "HINT_TYPE_MISMATCH", "target": "/options/hints/splitSize" } ] } },
+
+    { "name": "hint/err-below-min",
+      "query": { "model": "hotel_trade_mc",
+        "select": [ { "kind": "dimension", "field": "city", "as": "c" } ],
+        "options": { "hints": { "splitSize": 16 } },
+        "context": { "tenant": "t", "actor": "a", "purpose": "p" } },
+      "expect": { "valid": false, "violations": [
+        { "code": "HINT_OUT_OF_RANGE", "target": "/options/hints/splitSize" } ] } },
+
+    { "name": "hint/err-above-max",
+      "query": { "model": "hotel_trade_mc",
+        "select": [ { "kind": "dimension", "field": "city", "as": "c" } ],
+        "options": { "hints": { "priority": 99 } },
+        "context": { "tenant": "t", "actor": "a", "purpose": "p" } },
+      "expect": { "valid": false, "violations": [
+        { "code": "HINT_OUT_OF_RANGE", "target": "/options/hints/priority" } ] } },
+
+    { "name": "hint/err-string-not-in-enum",
+      "query": { "model": "hotel_trade_mc",
+        "select": [ { "kind": "dimension", "field": "city", "as": "c" } ],
+        "options": { "hints": { "engineMode": "turbo" } },
+        "context": { "tenant": "t", "actor": "a", "purpose": "p" } },
+      "expect": { "valid": false, "violations": [
+        { "code": "HINT_OUT_OF_RANGE", "target": "/options/hints/engineMode" } ] } },
+
+    { "name": "hint/err-model-without-engine-rejects-all-hints",
+      "query": { "model": "hotel_trade",
+        "select": [ { "kind": "dimension", "field": "city", "as": "c" } ],
+        "options": { "hints": { "splitSize": 256 } },
+        "context": { "tenant": "t", "actor": "a", "purpose": "p" } },
+      "expect": { "valid": false, "violations": [
+        { "code": "HINT_NOT_DECLARED", "target": "/options/hints/splitSize" } ] } },
+
+    { "name": "hint/err-multiple-problems-all-reported",
+      "query": { "model": "hotel_trade_mc",
+        "select": [ { "kind": "dimension", "field": "city", "as": "c" } ],
+        "options": { "hints": { "magic": 1, "priority": 99, "engineMode": "turbo" } },
+        "context": { "tenant": "t", "actor": "a", "purpose": "p" } },
+      "expect": { "valid": false, "violations": [
+        { "code": "HINT_NOT_DECLARED", "target": "/options/hints/magic" },
+        { "code": "HINT_OUT_OF_RANGE", "target": "/options/hints/priority" },
+        { "code": "HINT_OUT_OF_RANGE", "target": "/options/hints/engineMode" } ] } },
+
+    { "name": "hint/no-hints-is-fine",
+      "query": { "model": "hotel_trade_mc",
+        "select": [ { "kind": "dimension", "field": "city", "as": "c" } ],
+        "options": { "waitMs": 3000 },
+        "context": { "tenant": "t", "actor": "a", "purpose": "p" } },
+      "expect": { "valid": true, "violations": [] } }
+  ]
+}

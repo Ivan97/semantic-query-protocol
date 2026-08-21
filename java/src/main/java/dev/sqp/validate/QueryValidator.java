@@ -69,9 +69,56 @@ public final class QueryValidator {
         if (model.hasEngine()) checkCapabilities(q, model.engine(), v, warnings);
 
         checkPartitions(q, model, v);
+        checkHints(q, model, v);
 
         return v.isEmpty() ? ValidationResult.ok(q, warnings)
                            : ValidationResult.failed(v.list(), warnings);
+    }
+
+    // ----------------------------------------------------------- 执行提示
+
+    /**
+     * hint 白名单校验。<b>未声明即拒绝</b> —— 与能力检查同一条默认。
+     *
+     * <p>模型没有引擎画像时，任何 hint 都是未声明的，一律拒绝。这是刻意的：
+     * hint 的默认必须永远是拒绝，否则自由透传就从后门溜回来了。
+     */
+    private void checkHints(Query q, ModelSpec model, Violations v) {
+        Map<String, HintValue> hints = q.options().hints();
+        if (hints.isEmpty()) return;
+
+        String base = Ptr.key(Ptr.key(Ptr.ROOT, "options"), "hints");
+        for (Map.Entry<String, HintValue> e : hints.entrySet()) {
+            String name = e.getKey();
+            HintValue val = e.getValue();
+            String ptr = Ptr.key(base, name);
+
+            HintSpec spec = model.hasEngine() ? model.engine().hint(name) : null;
+            if (spec == null) {
+                v.add(ErrorCode.HINT_NOT_DECLARED, ptr,
+                      "Hint \"" + name + "\" is not declared by the engine profile. "
+                      + "Engine-native names are never accepted; use a declared neutral name.");
+                continue;
+            }
+            if (!spec.typeMatches(val)) {
+                v.add(ErrorCode.HINT_TYPE_MISMATCH, ptr,
+                      "Hint \"" + name + "\" expects " + spec.type() + ", got " + val.typeName() + ".");
+                continue;
+            }
+            if (val instanceof HintValue.Int64 i) {
+                if (spec.min() != null && i.v() < spec.min()) {
+                    v.add(ErrorCode.HINT_OUT_OF_RANGE, ptr,
+                          "Hint \"" + name + "\" must be >= " + spec.min() + ", got " + i.v() + ".");
+                } else if (spec.max() != null && i.v() > spec.max()) {
+                    v.add(ErrorCode.HINT_OUT_OF_RANGE, ptr,
+                          "Hint \"" + name + "\" must be <= " + spec.max() + ", got " + i.v() + ".");
+                }
+            } else if (val instanceof HintValue.Str str
+                       && !spec.values().isEmpty() && !spec.values().contains(str.v())) {
+                v.add(ErrorCode.HINT_OUT_OF_RANGE, ptr,
+                      "Hint \"" + name + "\" must be one of " + spec.values() + ", got \"" + str.v() + "\".");
+            }
+        }
     }
 
     // ----------------------------------------------------------- 分区裁剪

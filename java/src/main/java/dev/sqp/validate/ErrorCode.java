@@ -57,6 +57,12 @@ public final class ErrorCode {
     // —— 引擎能力 ——
     public static final String CAPABILITY_NOT_SUPPORTED = "CAPABILITY_NOT_SUPPORTED";
 
+    // —— 执行提示 ——
+    /** hint 未在引擎画像中声明。默认拒绝，绝不自由透传。 */
+    public static final String HINT_NOT_DECLARED  = "HINT_NOT_DECLARED";
+    public static final String HINT_TYPE_MISMATCH = "HINT_TYPE_MISMATCH";
+    public static final String HINT_OUT_OF_RANGE  = "HINT_OUT_OF_RANGE";
+
     // —— 紧凑绑定（query string）——
     public static final String COMPACT_SYNTAX_ERROR     = "COMPACT_SYNTAX_ERROR";
     public static final String COMPACT_UNSUPPORTED      = "COMPACT_UNSUPPORTED";

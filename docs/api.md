@@ -231,7 +231,7 @@ sqp-grpc-equivalent  INVALID_ARGUMENT
 
 ## 错误码表
 
-39 个稳定错误码，38 个由校验器产生并被一致性套件覆盖。
+42 个稳定错误码，41 个由校验器产生并被一致性套件覆盖。
 
 ### 请求级
 
@@ -285,6 +285,16 @@ sqp-grpc-equivalent  INVALID_ARGUMENT
 | `TIMEZONE_UNKNOWN` | `/where/value/tz` | 不是有效的 IANA 时区名 |
 
 求值算法、钳位规则、除零约定见 [语义细则](semantics.md)。
+
+### 执行提示
+
+| code | target 示例 | 触发条件 |
+|---|---|---|
+| `HINT_NOT_DECLARED` | `/options/hints/odps.sql.mapper.split.size` | 未在引擎画像中声明。**默认拒绝** |
+| `HINT_TYPE_MISMATCH` | `/options/hints/splitSize` | 值类型与声明不符 |
+| `HINT_OUT_OF_RANGE` | `/options/hints/priority` | 超出 min/max 或不在封闭取值内 |
+
+详见 [方言适配 · 执行提示](dialect.md#-执行提示白名单化中立命名)。
 
 ### 物理绑定
 

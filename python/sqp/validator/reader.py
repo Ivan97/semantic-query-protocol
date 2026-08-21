@@ -16,7 +16,8 @@ import zoneinfo
 from .ast import (
     Agg, And, Between, BoundValue, Comparison, DimensionProjection, Extension,
     InList, Literal, MeasureProjection, Not, NullCheck, Or, OrderBy, Page,
-    Query, QueryOptions, RequestContext, Scope, TextMatch, Unbounded, ValueType,
+    HintValue, Query, QueryOptions, RequestContext, Scope, TextMatch, Unbounded,
+    ValueType,
 )
 from .errors import ROOT, ErrorCode, Violations, ptr, ptr_idx
 
@@ -26,7 +27,7 @@ K_MEA = {"kind", "measure", "agg", "where", "compare", "scope", "as"}
 K_ORDER = {"ref", "direction", "nulls"}
 K_PAGE = {"limit", "cursor"}
 K_CTX = {"tenant", "actor", "purpose"}
-K_OPTS = {"waitMs", "timeoutMs", "maxBytesScanned"}
+K_OPTS = {"waitMs", "timeoutMs", "maxBytesScanned", "hints"}
 K_LIT = {"t", "v", "anchor", "tz"}
 K_FILL = {"mode", "range"}
 K_CMP = {"offset", "forward", "output"}
@@ -115,7 +116,22 @@ class QueryReader:
         if isinstance(root.get("options"), dict):
             o = root["options"]
             self._strict(o, ptr(ROOT, "options"), K_OPTS)
-            options = QueryOptions(_i(o, "waitMs", 0), _i(o, "timeoutMs", 0), _i(o, "maxBytesScanned", 0))
+            hints = []
+            hn = o.get("hints")
+            if isinstance(hn, dict):
+                hp = ptr(ptr(ROOT, "options"), "hints")
+                for k, val in hn.items():
+                    if isinstance(val, bool):
+                        hints.append((k, HintValue("bool", val)))
+                    elif isinstance(val, int):
+                        hints.append((k, HintValue("int", val)))
+                    elif isinstance(val, str):
+                        hints.append((k, HintValue("string", val)))
+                    else:
+                        self.v.add(ErrorCode.HINT_TYPE_MISMATCH, ptr(hp, k),
+                                   "Hint value must be an integer, boolean or string.")
+            options = QueryOptions(_i(o, "waitMs", 0), _i(o, "timeoutMs", 0),
+                                   _i(o, "maxBytesScanned", 0), tuple(hints))
 
         return Query(model, tuple(select), where, tuple(order_by), page, context, options)
 

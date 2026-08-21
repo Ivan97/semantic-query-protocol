@@ -225,10 +225,24 @@ class RequestContext:
 
 
 @dataclass(frozen=True, slots=True)
+class HintValue:
+    """执行提示的值。
+
+    带类型标签而不是裸 object —— **无类型正是自由透传的形状**，
+    而自由透传正是这套机制要消灭的东西。
+    """
+
+    type: str   # "int" | "bool" | "string"
+    value: object
+
+
+@dataclass(frozen=True, slots=True)
 class QueryOptions:
     wait_ms: int = 0
     timeout_ms: int = 0
     max_bytes_scanned: int = 0
+    #: 执行提示。名字与取值必须在引擎画像中声明，否则拒绝。
+    hints: tuple = ()   # tuple[(name, HintValue), ...]，保持顺序以便报错稳定
 
 
 @dataclass(frozen=True, slots=True)

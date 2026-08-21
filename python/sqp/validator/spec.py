@@ -46,6 +46,30 @@ class CapabilitySupport(str, Enum):
 
 
 @dataclass(frozen=True, slots=True)
+class HintSpec:
+    """执行提示的声明。
+
+    **绝不做自由 KV 透传。**代价是三条：调用方代码绑死引擎（而「换引擎不动
+    调用方」正是语义层存在的理由）；无法校验、无法审计；以及它是个注入面 ——
+    有些引擎的 session property 能改语义、能读文件。
+
+    名字必须是**协议中立的语义名**（``splitSize``），不是引擎原生名
+    （``odps.sql.mapper.split.size``）。映射写在 Dialect 里。
+    """
+
+    name: str
+    type: str = "int"           # "int" | "bool" | "string"
+    min: int | None = None
+    max: int | None = None
+    values: tuple[str, ...] = ()
+    unit: str | None = None
+    description: str | None = None
+
+    def type_matches(self, v) -> bool:
+        return self.type == v.type
+
+
+@dataclass(frozen=True, slots=True)
 class EngineSpec:
     """引擎画像。
 
@@ -55,6 +79,15 @@ class EngineSpec:
 
     family: str
     capabilities: dict = dc_field(default_factory=dict)
+    #: 允许调用方传入的执行提示。未声明的一律拒绝 —— 默认拒绝。
+    hints: tuple = ()
+
+    def hint(self, name: str):
+        """未声明即拒绝 —— 与能力检查同一条默认。"""
+        for h in self.hints:
+            if h.name == name:
+                return h
+        return None
 
     def support(self, cap: Capability) -> CapabilitySupport:
         """未声明即不支持。"""
@@ -285,7 +318,13 @@ def model_from_dict(d: dict) -> ModelSpec:
         for k, val in (e.get("capabilities") or {}).items():
             if k in Capability._value2member_map_ and val in CapabilitySupport._value2member_map_:
                 caps[Capability(k)] = CapabilitySupport(val)
-        engine = EngineSpec(family=e.get("family", ""), capabilities=caps)
+        hs = tuple(
+            HintSpec(name=h.get("name", ""), type=h.get("type", "int"),
+                     min=h.get("min"), max=h.get("max"),
+                     values=tuple(h.get("values", [])),
+                     unit=h.get("unit"), description=h.get("description"))
+            for h in (e.get("hints") or []))
+        engine = EngineSpec(family=e.get("family", ""), capabilities=caps, hints=hs)
 
     return ModelSpec(
         name=d.get("name", ""),
