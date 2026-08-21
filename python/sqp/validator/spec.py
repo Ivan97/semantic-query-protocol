@@ -11,7 +11,7 @@ from pathlib import Path
 
 from enum import Enum
 
-from .ast import Agg, Cluster, FieldKind, ValueType
+from .ast import Agg, Cluster, FieldKind, Fn, Literal, ValueType
 
 
 class Capability(str, Enum):
@@ -79,8 +79,21 @@ class EngineSpec:
 
     family: str
     capabilities: dict = dc_field(default_factory=dict)
+    #: 本引擎对中性函数的支持度。与能力是**两个不同的轴**，故意不合并：
+    #: 能力关的是「这个**查询**能不能被表达」，由调用方触发；
+    #: 函数关的是「这个**模型**能不能装载到这个引擎上」，由模型作者触发。
+    functions: dict = dc_field(default_factory=dict)
     #: 允许调用方传入的执行提示。未声明的一律拒绝 —— 默认拒绝。
     hints: tuple = ()
+
+    def supports_fn(self, fn: Fn) -> "CapabilitySupport":
+        """未声明即不支持 —— 与能力检查同一条默认。
+
+        对函数，``emulated`` 要有人举证。能力那侧等价有明确标准（``ISNULL`` 前导键
+        模拟 NULLS LAST，结果逐字节相同）；而用字符串操作近似一个 JSON 抽取**不是**
+        等价，那正是「引擎自作主张换近似实现」这种最难查的 bug。
+        """
+        return self.functions.get(fn, CapabilitySupport.UNSUPPORTED)
 
     def hint(self, name: str):
         """未声明即拒绝 —— 与能力检查同一条默认。"""
@@ -92,6 +105,55 @@ class EngineSpec:
     def support(self, cap: Capability) -> CapabilitySupport:
         """未声明即不支持。"""
         return self.capabilities.get(cap, CapabilitySupport.UNSUPPORTED)
+
+
+@dataclass(frozen=True, slots=True)
+class ExprFieldRef:
+    """对模型中另一个字段的引用。
+
+    必须指向一个**非计算**字段 —— 计算字段引用计算字段就会有环，而「默认拒绝」
+    这条规矩在这里的落法是：不允许，于是环不可能存在。嵌套用嵌套的调用表达，
+    表达力没有损失。
+    """
+
+    field: str
+
+
+@dataclass(frozen=True, slots=True)
+class ExprConst:
+    """模型里的常量（JSON 路径、分隔符、下标、兜底值）。
+
+    沿用协议的带类型字面量，不另造一套形状。
+    """
+
+    value: Literal
+
+
+@dataclass(frozen=True, slots=True)
+class ExprCall:
+    """中性函数调用。既可以是整个表达式，也可以作为另一个调用的实参（嵌套）。"""
+
+    fn: Fn
+    args: tuple = ()
+
+
+@dataclass(frozen=True, slots=True)
+class ExprNative:
+    """逐方言原生 SQL 片段，按引擎 family 索引。
+
+    **显式的逃生口**：有些东西确实没有跨引擎形式，硬造一个中性名是「抽象错了，
+    将来所有引擎都得围着这个错误的名字适配」。用它把模型明确标成引擎绑定的，
+    linter 据此拒绝把该模型装载到别的引擎上 —— 比假装可移植诚实。
+
+    **诚实的说法**：它是一段不透明 SQL，加载期能检查的只有「当前引擎有没有对应的
+    绑定」。返回类型对不对、有没有引用不存在的列，一概验不了。这不是实现偷懒，
+    是这种形态的固有代价，也正是它应当罕见的理由。
+    """
+
+    bindings: dict
+
+    def for_engine(self, family: str) -> str | None:
+        return self.bindings.get(family)
 
 
 @dataclass(frozen=True, slots=True)
@@ -118,6 +180,13 @@ class FieldSpec:
     allowed_aggs: frozenset[Agg] = frozenset()
     default_agg: Agg | None = None
     cluster: Cluster = Cluster.AUTO
+    #: 非空即**计算字段**：值不来自同名列，而是由表达式算出来。
+    #: 这对调用方完全透明 —— 它看到的还是一个普通字段，安全边界与 UI 契约一件不变。
+    expr: object | None = None
+
+    @property
+    def is_computed(self) -> bool:
+        return self.expr is not None
 
     def allows_op(self, op_name: str) -> bool:
         """默认拒绝：未在白名单中出现的运算符一律不允许。"""
@@ -283,13 +352,104 @@ def _engine_from_dict(e: dict) -> EngineSpec | None:
     for k, val in (e.get("capabilities") or {}).items():
         if k in Capability._value2member_map_ and val in CapabilitySupport._value2member_map_:
             caps[Capability(k)] = CapabilitySupport(val)
+    # 函数支持度。与能力同一条默认：未声明即不支持。
+    # 未知函数名**不能静默丢弃** —— 那会让画像里一个拼错的名字表现为
+    # 「这个引擎不支持该函数」，而报错会指向模型，指错地方。
+    fns = {}
+    for k, val in (e.get("functions") or {}).items():
+        if k not in Fn._value2member_map_:
+            raise ValueError(
+                f'Engine profile "{e.get("family", "")}" declares unknown function "{k}". '
+                f"Known: {[f.value for f in Fn]}")
+        if val in CapabilitySupport._value2member_map_:
+            fns[Fn(k)] = CapabilitySupport(val)
     hs = tuple(
         HintSpec(name=h.get("name", ""), type=h.get("type", "int"),
                  min=h.get("min"), max=h.get("max"),
                  values=tuple(h.get("values", [])),
                  unit=h.get("unit"), description=h.get("description"))
         for h in (e.get("hints") or []))
-    return EngineSpec(family=e.get("family", ""), capabilities=caps, hints=hs)
+    return EngineSpec(family=e.get("family", ""), capabilities=caps, functions=fns, hints=hs)
+
+
+# --------------------------------------------------------------- 计算字段表达式
+
+#: 模型常量允许的类型。date / timestamp / relative 被挡在外面是有意的：
+#: 相对时间要在**查询期**按调用方时区求值，写进模型就意味着
+#: 「这个字段的含义随查询时刻漂移」，而模型是被治理、被版本化的东西。
+_CONST_TYPES = {ValueType.STRING, ValueType.INT, ValueType.DECIMAL, ValueType.BOOL}
+
+
+def _expr(d, field_name: str):
+    """计算字段表达式。
+
+    这一段是读取器里**唯一严格的地方**，与「模型是自家配置，宽松即可」那条并不矛盾：
+    宽松的代价在别处只是「配了没生效」，在这里却是**静默换一列** —— 函数名拼错、
+    形状写歪，如果按宽松处理返回 None，这个字段就退化成裸列名，查出来是另一列的值，
+    而且一路绿着。本仓库为 ``from_wire`` 返回 None 这种形状出过 7 个洞。
+    """
+    if d is None:
+        return None
+    where = f'Field "{field_name}" expr'
+    if not isinstance(d, dict):
+        raise ValueError(f"{where} must be an object.")
+
+    has_fn = "fn" in d
+    has_bindings = "bindings" in d
+    if has_fn == has_bindings:
+        raise ValueError(
+            f'{where} must declare exactly one of "fn" (portable) or "bindings" '
+            f'(engine-bound); got {"both" if has_fn else "neither"}.')
+
+    if has_bindings:
+        b = d["bindings"]
+        if not isinstance(b, dict) or not b:
+            raise ValueError(
+                f"{where} bindings must be a non-empty object keyed by engine family.")
+        return ExprNative(bindings=dict(b))
+    return _call(d, where)
+
+
+def _call(d: dict, where: str) -> ExprCall:
+    name = d.get("fn", "")
+    if name not in Fn._value2member_map_:
+        raise ValueError(
+            f'{where} references unknown function "{name}". The neutral set is closed: '
+            f'{[f.value for f in Fn]}. Engine-specific functions go in "bindings".')
+    return ExprCall(fn=Fn(name), args=tuple(_arg(a, where) for a in d.get("args", [])))
+
+
+def _arg(a, where: str):
+    if not isinstance(a, dict):
+        raise ValueError(f"{where} has a malformed argument.")
+    if "fn" in a:
+        return _call(a, where)
+    if "field" in a:
+        return ExprFieldRef(field=str(a["field"]))
+    if "const" in a:
+        return ExprConst(value=_constant(a["const"], where))
+    raise ValueError(
+        f'{where} argument must be one of {{"field"}}, {{"const"}} or a nested {{"fn"}}.')
+
+
+def _constant(c, where: str) -> Literal:
+    if not isinstance(c, dict) or "t" not in c or "v" not in c:
+        raise ValueError(f'{where} constant must be a typed literal {{"t":..,"v":..}}.')
+    if c["t"] not in ValueType._value2member_map_:
+        raise ValueError(f'{where} constant has unknown type "{c["t"]}".')
+    t = ValueType(c["t"])
+    if t not in _CONST_TYPES:
+        raise ValueError(
+            f'{where} constant type "{t.value}" is not allowed in a model expression; '
+            "use string / int / decimal / bool.")
+    v = c["v"]
+    if t is ValueType.INT:
+        v = int(v)
+    elif t is ValueType.BOOL:
+        v = bool(v)
+    else:
+        v = str(v)
+    return Literal(type=t, value=v)
 
 
 def model_from_dict(d: dict, engines: dict[str, EngineSpec] | None = None) -> ModelSpec:
@@ -311,6 +471,7 @@ def model_from_dict(d: dict, engines: dict[str, EngineSpec] | None = None) -> Mo
                 allowed_aggs=aggs,
                 default_agg=Agg(f["defaultAgg"]) if f.get("defaultAgg") else None,
                 cluster=Cluster(f.get("cluster", "auto")),
+                expr=_expr(f.get("expr"), f["name"]),
             )
         )
 

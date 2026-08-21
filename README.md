@@ -53,8 +53,8 @@ cd web && npm install && npm run dev                  # 控制台前端 :5173
 单独运行：
 
 ```bash
-cd java   && mvn test                                  # 318 项
-cd python && ./.venv/bin/python -m pytest -q           # 264 项
+cd java   && mvn test                                  # 355 项
+cd python && ./.venv/bin/python -m pytest -q           # 277 项
 cd python && ./.venv/bin/python -m sqp.server          # gRPC 服务，默认 :50051
 cd python && ./.venv/bin/python -m sqp.gateway         # 紧凑绑定 HTTP 网关，默认 :8080
 ```
@@ -143,15 +143,15 @@ python/             Python 3.12 —— 校验器、protobuf 适配器、gRPC 服
   sqp/v1/             protoc 生成（由 scripts/gen-proto.sh 重建）
 
 conformance/        跨语言一致性套件
-  model.hotel_trade.json      13 个字段 / 1 个扩展运算符 / 4 项资源上限
-  model.hotel_trade_mc.json   同上 + MaxCompute 引擎画像
+  model.hotel_trade.json      20 个字段（含 6 个计算字段）/ 1 个扩展运算符 / 4 项资源上限
+  model.hotel_trade_mc.json   13 个字段 + MaxCompute 引擎画像
   cases.json                  规范形式 51 条用例
   compact-cases.json          紧凑形式 28 条用例
   capability-cases.json       引擎能力三态 9 条用例
   partition-cases.json        分区裁剪约束 12 条用例
   hint-cases.json             执行提示白名单 12 条用例
-  lint-cases.json             模型定义 lint 17 条用例
-  execution-cases.json        执行 29 条用例 × 2 个引擎 —— 断言【结果集】
+  lint-cases.json             模型定义 lint 28 条用例
+  execution-cases.json        执行 36 条用例 × 2 个引擎 —— 断言【结果集】
 
 docker/             MySQL + Postgres：compose + 建表 + 种子数据
                     期望值可手算复核，见 docker/README.md
@@ -235,18 +235,18 @@ gRPC 在 status 非 OK 时会丢弃响应体，而错误信封（含 JSON Pointe
 ## 测试
 
 ```
-Java   318 项  （protocol 235 + engine-jdbc 77 + console 6）
-Python 264 项  （129 条用例 + 84 条 schema 对账 + 33 项专项 + 17 项 gRPC/网关）
+Java   355 项  （protocol 246 + engine-jdbc 100 + console 9）
+Python 277 项  （140 条用例 + 84 条 schema 对账 + 36 项专项 + 17 项 gRPC/网关）
 ```
 
-两个实现在全部 129 条用例上逐字节一致：紧凑绑定连**脱糖产出的规范形式**
+两个实现在全部 140 条用例上逐字节一致：紧凑绑定连**脱糖产出的规范形式**
 都完全相同，能力校验连 **warnings** 都完全相同。
 
 **schema 是可执行契约**：两个语言各自的 JSON Schema 校验器，对全部 84 条查询的
 结构性裁决必须与各自读取器**完全一致** —— 一边接受另一边拒绝就是漂移，测试会红。
 
-**执行用例断言结果集，不断言 SQL 文本**。`execution-cases.json` 的 29 条 × 2 个引擎会把
-Dialect 生成的 SQL 交给真实 MySQL 执行，逐行比对结果 ——
+**执行用例断言结果集，不断言 SQL 文本**。`execution-cases.json` 的 36 条 × 2 个引擎会把
+Dialect 生成的 SQL 交给真实 MySQL 与 PostgreSQL 执行，逐行比对结果 ——
 字符串断言能证明「生成的字符串长这样」，证明不了这串 SQL 引擎能解析、
 更证明不了它算得对。这组在没起 Docker 时**跳过而不是失败**，
 所以只看到 PASS 不代表它们跑过了，要看 Skipped 计数。
@@ -254,6 +254,11 @@ Dialect 生成的 SQL 交给真实 MySQL 执行，逐行比对结果 ——
 引入这一组时立刻抓出了三个此前全绿的缺陷：MySQL 方言忽略分区值格式声明
 （静默返回空集）、HAVING 引用裸列名（别名与字段名不同时报 Unknown column）、
 优化器提示放在 `SELECT` 之前（被当成注释静默丢弃）。
+
+**第二个引擎抓出的又是另一类**：同名不同义。Postgres 的 `concat()` 忽略 NULL、
+MySQL 的 `CONCAT` 传染 NULL —— 照函数名翻译会得到一个合法、成功、
+**结果不同**的查询（NULL 分组被并进别的分组，总额还是对的，没有任何报错）。
+一个引擎绿只证明「实现和自己一致」，这就是那句话的具体样子。
 
 ---
 
@@ -263,7 +268,7 @@ Dialect 生成的 SQL 交给真实 MySQL 执行，逐行比对结果 ——
 
 | 项 | 状态 |
 |---|---|
-| 真实执行引擎 | **MySQL 已接通**（`JdbcExecutor` + Docker 容器），29 条执行用例逐行比对结果。生产级引擎（MaxCompute 等）仍需集群与授权；Python 侧的 `EchoExecutor` 仍是造假数据 |
+| 真实执行引擎 | **MySQL 与 PostgreSQL 已接通**（`JdbcExecutor` + Docker 容器），36 条执行用例 × 2 个引擎逐行比对结果。生产级引擎（MaxCompute 等）仍需集群与授权；Python 侧的 `EchoExecutor` 仍是造假数据 |
 | 规范形式 writer | Java 只有 `QueryReader`（JSON → Query），没有反向的 writer，因此 Query 无法回写成规范形式 JSON |
 | 异步任务生命周期 | `Get` / `Watch` 走内存字典，无真正调度 |
 | `Explain` 成本预估 | 返回固定值 |

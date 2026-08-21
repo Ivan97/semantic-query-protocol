@@ -18,6 +18,10 @@ import java.util.Set;
  * <p>对照：某些实现的字段级白名单默认为空数组、含义却是「全部允许」，
  * 于是新加一个字段自动获得全部查询能力，包括模糊匹配。机制是对的，
  * 默认值反了。此处取其机制，反其默认。
+ *
+ * <p>{@code expr} 非空即<b>计算字段</b>：值不来自同名列，而是由
+ * {@link FieldExpr} 算出来。这对调用方是<b>完全透明的</b> ——
+ * 它看到的还是一个普通字段，上面三样东西一件都不变。
  */
 public record FieldSpec(
         String name,
@@ -32,7 +36,8 @@ public record FieldSpec(
         Set<String> allowedOps,
         Set<Agg> allowedAggs,
         Agg defaultAgg,
-        Cluster cluster) {
+        Cluster cluster,
+        FieldExpr expr) {
 
     public FieldSpec {
         Objects.requireNonNull(name, "FieldSpec.name");
@@ -42,6 +47,9 @@ public record FieldSpec(
         allowedAggs = Set.copyOf(allowedAggs == null ? Set.of() : allowedAggs);
         if (cluster == null) cluster = Cluster.AUTO;
     }
+
+    /** 计算字段：值由 {@link #expr()} 算出，而不是取同名物理列。 */
+    public boolean isComputed() { return expr != null; }
 
     /** 默认拒绝：未在白名单中出现的运算符一律不允许。 */
     public boolean allowsOp(String opName) {

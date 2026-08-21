@@ -41,6 +41,102 @@ class Cluster(str, Enum):
     FALSE = "false"
 
 
+class Ret(str, Enum):
+    """返回类型的求法。多态只此一种，不做泛化 —— 泛化的代价是两边校验器都要跟着长。"""
+
+    STRING = "string"
+    FIRST_ARG = "firstArg"
+
+
+class ArgRule(str, Enum):
+    """实参形态约束。最后一条规则对变参函数的多余实参重复适用。"""
+
+    ANY = "any"
+    #: 必须是对一个**非计算**字段的引用。
+    FIELD = "field"
+    CONST_STRING = "constString"
+    #: ``$.a.b`` 子集：``$`` 起头，一到多段 ``.标识符``。数组下标与通配符不在闭集内。
+    CONST_JSON_PATH = "constJsonPath"
+    CONST_POSITIVE_INT = "constPositiveInt"
+    CONST_NON_NEGATIVE_INT = "constNonNegativeInt"
+
+
+class Fn(str, Enum):
+    """中性函数闭集。用于模型的**计算字段**，永远不出现在请求里。
+
+    **这个枚举不是、也不该是各引擎函数库的并集。** MySQL、Postgres、MaxCompute
+    各有几百个内建函数，穷举既做不到也没有意义 —— 绝大多数函数的参数**由模型决定
+    而不是由调用方决定**（JSON 路径、拼接规则、正则、大小写归一），这类函数根本
+    不需要协议名字，写进逐方言绑定就够了，且零协议代价。
+
+    入场券，三条全部满足才配拥有中性名字：
+
+    1. 至少两个引擎有**语义等价**的原生实现 —— 是「等价」不是「能凑出来」
+    2. 模型作者确实需要同一份模型定义跑在多个引擎上
+    3. 语义能被精确写死：返回类型、NULL 行为、边界行为
+
+    拿不准就**不进**。代价不对称：进闭集是永久的协议兼容包袱，
+    而逐方言绑定是局部的、可回收的。
+
+    ``SPLIT_PART`` 是留在这里的活体反例：Postgres 与 MaxCompute 原生有，
+    MySQL 只能用 ``SUBSTRING_INDEX`` 凑 —— 而 ``split_part('a,b,c', ',', 5)``
+    给空串、那套凑法给 ``'c'``。不等价，所以 MySQL 声明 unsupported 而不是
+    emulated，模型带这个字段就在加载期被拒。
+
+    完整语义与理由见 Java 侧 ``dev.sqp.model.Fn``，两边逐条对应。
+    """
+
+    JSON_EXTRACT = "jsonExtract"
+    CONCAT = "concat"
+    SUBSTRING = "substring"
+    LOWER = "lower"
+    UPPER = "upper"
+    COALESCE = "coalesce"
+    SPLIT_PART = "splitPart"
+
+    @property
+    def min_arity(self) -> int:
+        return _FN_SPEC[self][0]
+
+    @property
+    def max_arity(self) -> int:
+        """-1 表示变参。"""
+        return _FN_SPEC[self][1]
+
+    @property
+    def ret(self) -> Ret:
+        return _FN_SPEC[self][2]
+
+    def rule_at(self, i: int) -> ArgRule:
+        """第 i 个实参适用的规则；变参函数用最后一条。"""
+        rules = _FN_SPEC[self][3]
+        return rules[min(i, len(rules) - 1)]
+
+    def arity_ok(self, n: int) -> bool:
+        return n >= self.min_arity and (self.max_arity < 0 or n <= self.max_arity)
+
+    def arity_text(self) -> str:
+        if self.max_arity < 0:
+            return f"at least {self.min_arity}"
+        if self.min_arity == self.max_arity:
+            return str(self.min_arity)
+        return f"{self.min_arity}..{self.max_arity}"
+
+
+#: (最小元数, 最大元数 / -1 变参, 返回类型, 实参规则)。与 Java 侧 Fn 的枚举常量逐条对应。
+_FN_SPEC: dict[Fn, tuple] = {
+    Fn.JSON_EXTRACT: (2, 2, Ret.STRING, (ArgRule.FIELD, ArgRule.CONST_JSON_PATH)),
+    Fn.CONCAT: (2, -1, Ret.STRING, (ArgRule.ANY,)),
+    Fn.SUBSTRING: (3, 3, Ret.STRING,
+                   (ArgRule.ANY, ArgRule.CONST_POSITIVE_INT, ArgRule.CONST_NON_NEGATIVE_INT)),
+    Fn.LOWER: (1, 1, Ret.STRING, (ArgRule.ANY,)),
+    Fn.UPPER: (1, 1, Ret.STRING, (ArgRule.ANY,)),
+    Fn.COALESCE: (2, -1, Ret.FIRST_ARG, (ArgRule.ANY,)),
+    Fn.SPLIT_PART: (3, 3, Ret.STRING,
+                    (ArgRule.ANY, ArgRule.CONST_STRING, ArgRule.CONST_POSITIVE_INT)),
+}
+
+
 class Scope(str, Enum):
     PAGE = "page"
     ALL = "all"

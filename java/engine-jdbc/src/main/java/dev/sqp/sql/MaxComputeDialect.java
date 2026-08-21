@@ -44,6 +44,14 @@ public final class MaxComputeDialect implements Dialect {
                     Capability.CURSOR_PAGINATION,     CapabilitySupport.NATIVE,
                     Capability.COMPARE_PERIOD,        CapabilitySupport.UNSUPPORTED,
                     Capability.TIME_FILL,             CapabilitySupport.UNSUPPORTED)),
+            new EnumMap<>(Map.of(
+                    Fn.JSON_EXTRACT, CapabilitySupport.NATIVE,
+                    Fn.CONCAT,       CapabilitySupport.NATIVE,
+                    Fn.SUBSTRING,    CapabilitySupport.NATIVE,
+                    Fn.LOWER,        CapabilitySupport.NATIVE,
+                    Fn.UPPER,        CapabilitySupport.NATIVE,
+                    Fn.COALESCE,     CapabilitySupport.NATIVE,
+                    Fn.SPLIT_PART,   CapabilitySupport.NATIVE)),
             List.of(
                     new HintSpec("splitSize", "int", 64L, 1024L, List.of(), "MB", "map 阶段切分大小"),
                     new HintSpec("priority", "int", 1L, 9L, List.of(), null, "作业优先级"),
@@ -119,6 +127,29 @@ public final class MaxComputeDialect implements Dialect {
             case HintValue.Int64 i -> String.valueOf(i.v());
             case HintValue.Bool b -> String.valueOf(b.v());
             case HintValue.Str s -> s.v();
+        };
+    }
+
+    /**
+     * 中性函数 → MaxCompute。
+     *
+     * <p>{@code GET_JSON_OBJECT} 直接吃 {@code '$.a.b'} 整串并返回去引号的字符串，
+     * 与闭集约定的语义正好吻合，不需要 MySQL 那层 {@code JSON_UNQUOTE}。
+     *
+     * <p>大小写用 {@code TOLOWER}/{@code TOUPPER} —— 这就是「① 纯语法差异」
+     * 那一类：调用方永远写 {@code lower}，名字的分歧在这里消化掉。
+     */
+    @Override
+    public String function(Fn fn, List<FnArg> args) {
+        return switch (fn) {
+            case JSON_EXTRACT -> "GET_JSON_OBJECT(" + args.get(0).sql() + ", "
+                    + args.get(1).sql() + ")";
+            case CONCAT -> "CONCAT(" + FnArg.joined(args) + ")";
+            case SUBSTRING -> "SUBSTR(" + FnArg.joined(args) + ")";
+            case LOWER -> "TOLOWER(" + args.get(0).sql() + ")";
+            case UPPER -> "TOUPPER(" + args.get(0).sql() + ")";
+            case COALESCE -> "COALESCE(" + FnArg.joined(args) + ")";
+            case SPLIT_PART -> "SPLIT_PART(" + FnArg.joined(args) + ")";
         };
     }
 

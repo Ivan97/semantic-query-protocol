@@ -83,12 +83,22 @@
 ```json
 { "models": [
   { "name": "hotel_trade", "displayName": "酒店交易", "engineFamily": "mysql",
-    "engineDeclared": false, "fieldCount": 13, "executable": true }
+    "engineDeclared": false, "fieldCount": 20, "executable": true,
+    "unloadableOn": { "maxcompute": "MODEL_EXPR_BINDING_MISSING @ /fields/16/expr/bindings" } }
 ] }
 ```
 
 `executable` 为 false 表示该模型没有对应的物理表（例如 MaxCompute 模型），
 只能校验与预览 SQL，不能执行。
+
+**`unloadableOn`** 是「模型 → 引擎」这一层的拒绝：键是方言名，值是 lint 给出的原因。
+非空表示该模型在那个引擎上**根本装不上去**（用了它不支持的中性函数，
+或者逐方言原生绑定里没有它那一份），因此在那个方言下它不会出现在目录里。
+
+这跟 `executable` 是两回事：`executable` 说的是「物理表在不在」，
+`unloadableOn` 说的是「模型定义与这个引擎兼容不兼容」。
+UI 上值得显示 —— 逐方言原生绑定的代价就是「模型绑死在某几个引擎上」，
+代价看不见的话人就会当它没有代价。空对象表示处处装得上。
 
 **`engineDeclared` 区分「模型声明的画像」与「控制台注入的画像」**。
 `hotel_trade` 与 `hotel_trade_part` 的模型文件里没有 `engine` 块——这是刻意的，
@@ -144,6 +154,16 @@
 **`allowedOps` 是 UI 契约**：筛选器控件能提供哪些运算符，完全由它决定。
 不在列表里的运算符**不要渲染**——渲染了再被后端拒绝，是把协议的保证退化成了提示。
 `allowedOps` 为空数组（如 `audit_note`）意味着该字段根本不可筛选。
+
+### 计算字段对前端是透明的
+
+模型里有些字段的值是**算出来的**（JSON 抽取、拼接、脱敏），但 `GetModel` 的响应里
+**看不出来**：没有 `expr`，也没有任何「是不是计算字段」的标记。这是有意的 ——
+表达式属于物理绑定，和表名、分区列一样不对外。
+
+对前端的含义：**不需要为它做任何事**。`allowedOps`、`type`、`displayName`
+一切照旧，筛选控件照常渲染。如果哪天发现某个字段「看着普通但行为特殊」，
+那是后端漏了边界，不是前端要适配的东西。
 
 ## 4. `POST /api/validate`
 

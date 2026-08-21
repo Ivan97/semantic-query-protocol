@@ -9,14 +9,24 @@ JSON Schema 管形状，lint 管**语义**：那些形状合法、但配出来�
 
 from __future__ import annotations
 
-from .ast import FieldKind, ValueType
+import re
+
+from .ast import ArgRule, FieldKind, Fn, Ret, ValueType
 from .errors import ErrorCode, ValidationWarning, Violation, Violations, WarningCode
-from .spec import Capability, ModelSpec
+from .spec import (
+    Capability, CapabilitySupport, ExprCall, ExprConst, ExprFieldRef, ExprNative,
+    FieldSpec, ModelSpec,
+)
 
 #: 能裁剪分区的运算符。与 core.PRUNING_OPS 保持一致。
 _PRUNING_OPS = frozenset({"eq", "in", "between", "gt", "gte", "lt", "lte"})
 
 _TEMPORAL_TYPES = {ValueType.DATE, ValueType.TIMESTAMP}
+
+#: 中性 JSON 路径的语法子集：``$`` 起头，一到多段 ``.标识符``。
+#: 数组下标与通配符**不在闭集里**，因为三个引擎对它们的解释并不一致
+#: （越界、多值展开各有各的答案）。默认拒绝，将来要支持就补进闭集并写清语义。
+_JSON_PATH = re.compile(r"^\$(\.[A-Za-z_][A-Za-z0-9_]*)+$")
 
 #: 保留参数名，hint 不得与之冲突（紧凑绑定里它们是保留字）。
 _RESERVED_NAMES = frozenset({
@@ -51,6 +61,7 @@ def lint(model: ModelSpec) -> ModelLintResult:
     warnings: list[ValidationWarning] = []
 
     _fields(model, v)
+    _expressions(model, v)
     _operators(model, v)
     _partitions(model, v)
     _engine(model, v, warnings)
@@ -101,6 +112,157 @@ def _fields(model: ModelSpec, v: Violations) -> None:
                       "but the model does not declare it.")
 
 
+# ------------------------------------------------------------------- 计算字段
+
+
+def _expressions(model: ModelSpec, v: Violations) -> None:
+    """计算字段表达式检查。
+
+    **全部在加载期失败，不留到查询期。** 模型配错了就应当装载不上去 ——
+    留到查询期意味着「这个模型怎么查都报错」，而报错指向的是调用方的请求，
+    指错了地方。
+    """
+    by_name = {f.name: f for f in model.fields}
+
+    for i, f in enumerate(model.fields):
+        if not f.is_computed:
+            continue
+        p = f"/fields/{i}/expr"
+        e = f.expr
+
+        if isinstance(e, ExprNative):
+            _native(model, f, e, p, v)
+        else:
+            _call(model, by_name, e, p, v)
+            got = _type_of(e, by_name)
+            if got is not None and got is not f.type:
+                v.add(ErrorCode.MODEL_EXPR_TYPE_MISMATCH, p,
+                      f'"{f.name}" is declared {f.type.value} but its expression '
+                      f"yields {got.value}.")
+
+
+def _native(model: ModelSpec, f: FieldSpec, n: ExprNative, p: str, v: Violations) -> None:
+    """逐方言绑定：加载期能查的**只有「当前引擎有没有这一份」**。
+
+    片段是不透明 SQL，返回类型、引用了哪些列、里面写了什么，一概验不了。
+    这不是实现偷懒，是这种形态的固有代价 —— 也正是它应当罕见的理由。
+    """
+    for family, sql in n.bindings.items():
+        if not sql or not str(sql).strip():
+            v.add(ErrorCode.MODEL_EXPR_BINDING_MISSING, f"{p}/bindings/{family}",
+                  f'Binding for engine "{family}" is empty.')
+    if model.engine is None:
+        return  # 没声明引擎就无从判断，与能力检查同一条规矩
+    family = model.engine.family
+    if family not in n.bindings:
+        v.add(ErrorCode.MODEL_EXPR_BINDING_MISSING, f"{p}/bindings",
+              f'"{f.name}" is bound to specific engines {sorted(n.bindings)} and has no '
+              f'binding for "{family}"; this model cannot be loaded on that engine.')
+
+
+def _call(model: ModelSpec, by_name: dict, c: ExprCall, p: str, v: Violations) -> None:
+    fn = c.fn
+
+    if model.engine is not None and model.engine.supports_fn(fn) is CapabilitySupport.UNSUPPORTED:
+        v.add(ErrorCode.MODEL_FUNCTION_NOT_SUPPORTED, f"{p}/fn",
+              f'Engine "{model.engine.family}" does not support "{fn.value}". '
+              'Use an engine-specific "bindings" expression, or accept that this model '
+              "does not load on that engine.")
+    if not fn.arity_ok(len(c.args)):
+        v.add(ErrorCode.MODEL_FUNCTION_ARITY_MISMATCH, f"{p}/args",
+              f'"{fn.value}" takes {fn.arity_text()} argument(s), got {len(c.args)}.')
+        return  # 元数不对，逐个实参查下去只会连锁报错
+
+    for i, a in enumerate(c.args):
+        ap = f"{p}/args/{i}"
+        _arg(model, by_name, a, fn.rule_at(i), fn, ap, v)
+        if isinstance(a, ExprCall):
+            _call(model, by_name, a, ap, v)
+
+    # coalesce 是闭集里唯一的多态函数：各分支类型不一致的话，
+    # 结果列的类型就随数据而变 —— 那是没人会来报障的那种错
+    if fn.ret is Ret.FIRST_ARG:
+        first = _type_of(c.args[0], by_name)
+        for i in range(1, len(c.args)):
+            t = _type_of(c.args[i], by_name)
+            if first is not None and t is not None and t is not first:
+                v.add(ErrorCode.MODEL_FUNCTION_ARG_INVALID, f"{p}/args/{i}",
+                      f'"{fn.value}" arguments must all have the same type; argument 0 is '
+                      f"{first.value} but argument {i} is {t.value}.")
+
+
+def _arg(model: ModelSpec, by_name: dict, a, rule: ArgRule, fn: Fn,
+         p: str, v: Violations) -> None:
+    if isinstance(a, ExprFieldRef):
+        target = by_name.get(a.field)
+        if target is None:
+            v.add(ErrorCode.MODEL_FUNCTION_ARG_INVALID, p,
+                  f'References unknown field "{a.field}".')
+        elif target.is_computed:
+            # 计算字段引用计算字段就会有环。默认拒绝，于是环不可能存在；
+            # 嵌套用嵌套的调用表达，表达力没有损失
+            v.add(ErrorCode.MODEL_FUNCTION_ARG_INVALID, p,
+                  f'References computed field "{a.field}"; a computed field may only be '
+                  "built from physical fields. Nest the call instead.")
+        if rule is not ArgRule.FIELD and rule is not ArgRule.ANY:
+            v.add(ErrorCode.MODEL_FUNCTION_ARG_INVALID, p,
+                  f'"{fn.value}" requires a constant here, not a field reference.')
+        return
+
+    if isinstance(a, ExprCall):
+        if rule is not ArgRule.ANY:
+            v.add(ErrorCode.MODEL_FUNCTION_ARG_INVALID, p,
+                  f'"{fn.value}" does not accept a nested call here.')
+        return
+
+    lit = a.value
+    if rule is ArgRule.FIELD:
+        v.add(ErrorCode.MODEL_FUNCTION_ARG_INVALID, p,
+              f'"{fn.value}" requires a field reference here, not a constant.')
+        return
+
+    if rule in (ArgRule.CONST_STRING, ArgRule.CONST_JSON_PATH):
+        if lit.type is not ValueType.STRING:
+            v.add(ErrorCode.MODEL_FUNCTION_ARG_INVALID, p,
+                  f'"{fn.value}" requires a string constant here.')
+        elif rule is ArgRule.CONST_JSON_PATH and not _JSON_PATH.match(lit.value):
+            v.add(ErrorCode.MODEL_FUNCTION_ARG_INVALID, p,
+                  f'JSON path "{lit.value}" is outside the neutral subset $.name(.name)* '
+                  "— array indexes and wildcards are not portable.")
+    elif rule in (ArgRule.CONST_POSITIVE_INT, ArgRule.CONST_NON_NEGATIVE_INT):
+        if lit.type is not ValueType.INT:
+            v.add(ErrorCode.MODEL_FUNCTION_ARG_INVALID, p,
+                  f'"{fn.value}" requires an int constant here.')
+        else:
+            floor = 1 if rule is ArgRule.CONST_POSITIVE_INT else 0
+            if lit.value < floor:
+                v.add(ErrorCode.MODEL_FUNCTION_ARG_INVALID, p,
+                      f'"{fn.value}" argument must be >= {floor}, got {lit.value}.')
+
+    # 模型常量会被内联进 SQL 文本（见 Java 侧 SqlBuilder 对这一点的说明），
+    # 所以这里对字符常量再加一道字符白名单 —— 转义正确不该是唯一的防线
+    if lit.type is ValueType.STRING and not _safe_constant(lit.value):
+        v.add(ErrorCode.MODEL_FUNCTION_ARG_INVALID, p,
+              "String constant contains a quote, a backslash or a control character; "
+              "model constants are inlined into SQL text and must not carry them.")
+
+
+def _safe_constant(s: str) -> bool:
+    return not any(ch in "'\"\\" or ord(ch) < 0x20 or ord(ch) == 0x7F for ch in s)
+
+
+def _type_of(a, by_name: dict) -> ValueType | None:
+    """表达式的产出类型；推不出来（引用了未知字段）时返回 None，让别的规则去报。"""
+    if isinstance(a, ExprFieldRef):
+        f = by_name.get(a.field)
+        return None if f is None else f.type
+    if isinstance(a, ExprConst):
+        return a.value.type
+    if a.fn.ret is Ret.STRING:
+        return ValueType.STRING
+    return None if not a.args else _type_of(a.args[0], by_name)
+
+
 def _operators(model: ModelSpec, v: Violations) -> None:
     for i, o in enumerate(model.operators):
         if o.value_types and len(o.value_types) != o.arity:
@@ -119,6 +281,13 @@ def _partitions(model: ModelSpec, v: Violations) -> None:
         if spec is None:
             v.add(ErrorCode.MODEL_PARTITION_FIELD_UNKNOWN, f"{p}/field",
                   f'Partition key references unknown field "{pk.field}".')
+            continue
+        # 分区键指向的必须是**物理列**。计算字段没有一个可以裁剪的列可言，
+        # 而分区裁剪恰恰是靠「打在分区列上的谓词」成立的
+        if spec.is_computed:
+            v.add(ErrorCode.MODEL_PARTITION_FIELD_UNUSABLE, f"{p}/field",
+                  f'Partition key "{pk.field}" points at a computed field; '
+                  "partition pruning needs a physical column.")
             continue
         if not pk.required:
             continue

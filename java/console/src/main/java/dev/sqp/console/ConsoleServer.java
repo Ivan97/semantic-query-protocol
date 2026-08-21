@@ -167,6 +167,9 @@ public final class ConsoleServer {
             n.put("engineDeclared", catalog.engineDeclared(resolved.name()));
             n.put("fieldCount", resolved.fields().size());
             n.put("executable", catalog.isExecutable(resolved.name()));
+            // 逐方言绑定的代价要看得见：这个模型在哪些引擎上装不上去，以及为什么
+            ObjectNode unloadable = n.putObject("unloadableOn");
+            catalog.unloadableOn(resolved.name()).forEach(unloadable::put);
         }
         Json.send(ex, 200, out);
     }

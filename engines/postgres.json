@@ -11,6 +11,15 @@
     "notPredicate" : "native",
     "cursorPagination" : "native"
   },
+  "functions" : {
+    "jsonExtract" : "native",
+    "concat" : "native",
+    "substring" : "native",
+    "lower" : "native",
+    "upper" : "native",
+    "coalesce" : "native",
+    "splitPart" : "native"
+  },
   "hints" : [ {
     "name" : "maxExecutionMs",
     "type" : "int",

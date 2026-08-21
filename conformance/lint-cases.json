@@ -528,6 +528,842 @@
         ],
         "warnings": []
       }
+    },
+    {
+      "name": "lint/computed-field-clean",
+      "why": "计算字段的正路：JSON 路径写在模型里，调用方看到的仍是一个普通字段，allowedOps 与类型标签照常生效。引擎声明了用到的中性函数，装载通过。",
+      "model": {
+        "name": "m",
+        "fields": [
+          {
+            "name": "profile",
+            "kind": "dimension",
+            "type": "string",
+            "selectable": false,
+            "filterable": false,
+            "groupable": false,
+            "allowedOps": []
+          },
+          {
+            "name": "traffic_source",
+            "kind": "dimension",
+            "type": "string",
+            "selectable": true,
+            "filterable": true,
+            "groupable": true,
+            "allowedOps": [
+              "eq",
+              "in"
+            ],
+            "expr": {
+              "fn": "lower",
+              "args": [
+                {
+                  "fn": "jsonExtract",
+                  "args": [
+                    {
+                      "field": "profile"
+                    },
+                    {
+                      "const": {
+                        "t": "string",
+                        "v": "$.source"
+                      }
+                    }
+                  ]
+                }
+              ]
+            }
+          }
+        ],
+        "engine": {
+          "family": "mysql",
+          "capabilities": {
+            "nullsOrdering": "native",
+            "caseInsensitiveMatch": "native",
+            "filteredMeasure": "native",
+            "comparePeriod": "native",
+            "scopeAll": "native",
+            "timeFill": "native",
+            "orPredicate": "native",
+            "notPredicate": "native",
+            "cursorPagination": "native"
+          },
+          "functions": {
+            "jsonExtract": "native",
+            "lower": "native",
+            "upper": "native",
+            "concat": "native",
+            "substring": "native",
+            "coalesce": "native"
+          }
+        }
+      },
+      "expect": {
+        "violations": [],
+        "warnings": []
+      }
+    },
+    {
+      "name": "lint/function-not-supported-by-engine",
+      "why": "splitPart 在 MySQL 上是 unsupported（SUBSTRING_INDEX 那套凑法在越界时不等价，所以不是 emulated）。带这个字段的模型必须在【装载期】被拒，而不是等到运行期让引擎报语法错。",
+      "model": {
+        "name": "m",
+        "fields": [
+          {
+            "name": "geo_point",
+            "kind": "dimension",
+            "type": "string",
+            "selectable": false,
+            "filterable": false,
+            "groupable": false,
+            "allowedOps": []
+          },
+          {
+            "name": "lat",
+            "kind": "dimension",
+            "type": "string",
+            "selectable": true,
+            "filterable": true,
+            "groupable": true,
+            "allowedOps": [
+              "eq",
+              "in"
+            ],
+            "expr": {
+              "fn": "splitPart",
+              "args": [
+                {
+                  "field": "geo_point"
+                },
+                {
+                  "const": {
+                    "t": "string",
+                    "v": ","
+                  }
+                },
+                {
+                  "const": {
+                    "t": "int",
+                    "v": 2
+                  }
+                }
+              ]
+            }
+          }
+        ],
+        "engine": {
+          "family": "mysql",
+          "capabilities": {
+            "nullsOrdering": "native",
+            "caseInsensitiveMatch": "native",
+            "filteredMeasure": "native",
+            "comparePeriod": "native",
+            "scopeAll": "native",
+            "timeFill": "native",
+            "orPredicate": "native",
+            "notPredicate": "native",
+            "cursorPagination": "native"
+          },
+          "functions": {
+            "jsonExtract": "native",
+            "lower": "native",
+            "upper": "native",
+            "concat": "native",
+            "substring": "native",
+            "coalesce": "native",
+            "splitPart": "unsupported"
+          }
+        }
+      },
+      "expect": {
+        "violations": [
+          {
+            "code": "MODEL_FUNCTION_NOT_SUPPORTED",
+            "target": "/fields/1/expr/fn"
+          }
+        ],
+        "warnings": []
+      }
+    },
+    {
+      "name": "lint/function-arity-mismatch",
+      "why": "元数错了就不再逐个查实参 —— 那只会连锁报错，把真正的问题埋掉。",
+      "model": {
+        "name": "m",
+        "fields": [
+          {
+            "name": "profile",
+            "kind": "dimension",
+            "type": "string",
+            "selectable": false,
+            "filterable": false,
+            "groupable": false,
+            "allowedOps": []
+          },
+          {
+            "name": "x",
+            "kind": "dimension",
+            "type": "string",
+            "selectable": true,
+            "filterable": true,
+            "groupable": true,
+            "allowedOps": [
+              "eq",
+              "in"
+            ],
+            "expr": {
+              "fn": "lower",
+              "args": [
+                {
+                  "field": "profile"
+                },
+                {
+                  "field": "profile"
+                }
+              ]
+            }
+          }
+        ],
+        "engine": {
+          "family": "mysql",
+          "capabilities": {
+            "nullsOrdering": "native",
+            "caseInsensitiveMatch": "native",
+            "filteredMeasure": "native",
+            "comparePeriod": "native",
+            "scopeAll": "native",
+            "timeFill": "native",
+            "orPredicate": "native",
+            "notPredicate": "native",
+            "cursorPagination": "native"
+          },
+          "functions": {
+            "jsonExtract": "native",
+            "lower": "native",
+            "upper": "native",
+            "concat": "native",
+            "substring": "native",
+            "coalesce": "native"
+          }
+        }
+      },
+      "expect": {
+        "violations": [
+          {
+            "code": "MODEL_FUNCTION_ARITY_MISMATCH",
+            "target": "/fields/1/expr/args"
+          }
+        ],
+        "warnings": []
+      }
+    },
+    {
+      "name": "lint/json-path-outside-neutral-subset",
+      "why": "数组下标不在中性子集里：三个引擎对越界与多值展开各有各的答案，放进来就是「两个引擎各自解释」。默认拒绝。",
+      "model": {
+        "name": "m",
+        "fields": [
+          {
+            "name": "profile",
+            "kind": "dimension",
+            "type": "string",
+            "selectable": false,
+            "filterable": false,
+            "groupable": false,
+            "allowedOps": []
+          },
+          {
+            "name": "first_tag",
+            "kind": "dimension",
+            "type": "string",
+            "selectable": true,
+            "filterable": true,
+            "groupable": true,
+            "allowedOps": [
+              "eq",
+              "in"
+            ],
+            "expr": {
+              "fn": "jsonExtract",
+              "args": [
+                {
+                  "field": "profile"
+                },
+                {
+                  "const": {
+                    "t": "string",
+                    "v": "$.tags[0]"
+                  }
+                }
+              ]
+            }
+          }
+        ],
+        "engine": {
+          "family": "mysql",
+          "capabilities": {
+            "nullsOrdering": "native",
+            "caseInsensitiveMatch": "native",
+            "filteredMeasure": "native",
+            "comparePeriod": "native",
+            "scopeAll": "native",
+            "timeFill": "native",
+            "orPredicate": "native",
+            "notPredicate": "native",
+            "cursorPagination": "native"
+          },
+          "functions": {
+            "jsonExtract": "native",
+            "lower": "native",
+            "upper": "native",
+            "concat": "native",
+            "substring": "native",
+            "coalesce": "native"
+          }
+        }
+      },
+      "expect": {
+        "violations": [
+          {
+            "code": "MODEL_FUNCTION_ARG_INVALID",
+            "target": "/fields/1/expr/args/1"
+          }
+        ],
+        "warnings": []
+      }
+    },
+    {
+      "name": "lint/function-arg-unknown-field",
+      "why": "表达式引用了模型里没有的字段。schema 挑不出毛病，但生成的 SQL 一定是 Unknown column。",
+      "model": {
+        "name": "m",
+        "fields": [
+          {
+            "name": "profile",
+            "kind": "dimension",
+            "type": "string",
+            "selectable": false,
+            "filterable": false,
+            "groupable": false,
+            "allowedOps": []
+          },
+          {
+            "name": "x",
+            "kind": "dimension",
+            "type": "string",
+            "selectable": true,
+            "filterable": true,
+            "groupable": true,
+            "allowedOps": [
+              "eq",
+              "in"
+            ],
+            "expr": {
+              "fn": "jsonExtract",
+              "args": [
+                {
+                  "field": "nope"
+                },
+                {
+                  "const": {
+                    "t": "string",
+                    "v": "$.source"
+                  }
+                }
+              ]
+            }
+          }
+        ],
+        "engine": {
+          "family": "mysql",
+          "capabilities": {
+            "nullsOrdering": "native",
+            "caseInsensitiveMatch": "native",
+            "filteredMeasure": "native",
+            "comparePeriod": "native",
+            "scopeAll": "native",
+            "timeFill": "native",
+            "orPredicate": "native",
+            "notPredicate": "native",
+            "cursorPagination": "native"
+          },
+          "functions": {
+            "jsonExtract": "native",
+            "lower": "native",
+            "upper": "native",
+            "concat": "native",
+            "substring": "native",
+            "coalesce": "native"
+          }
+        }
+      },
+      "expect": {
+        "violations": [
+          {
+            "code": "MODEL_FUNCTION_ARG_INVALID",
+            "target": "/fields/1/expr/args/0"
+          }
+        ],
+        "warnings": []
+      }
+    },
+    {
+      "name": "lint/computed-field-cannot-reference-computed-field",
+      "why": "计算字段引用计算字段就会有环。默认拒绝，于是环不可能存在 —— 嵌套用嵌套的调用表达，表达力没有损失。",
+      "model": {
+        "name": "m",
+        "fields": [
+          {
+            "name": "profile",
+            "kind": "dimension",
+            "type": "string",
+            "selectable": false,
+            "filterable": false,
+            "groupable": false,
+            "allowedOps": []
+          },
+          {
+            "name": "traffic_source",
+            "kind": "dimension",
+            "type": "string",
+            "selectable": true,
+            "filterable": true,
+            "groupable": true,
+            "allowedOps": [
+              "eq",
+              "in"
+            ],
+            "expr": {
+              "fn": "lower",
+              "args": [
+                {
+                  "fn": "jsonExtract",
+                  "args": [
+                    {
+                      "field": "profile"
+                    },
+                    {
+                      "const": {
+                        "t": "string",
+                        "v": "$.source"
+                      }
+                    }
+                  ]
+                }
+              ]
+            }
+          },
+          {
+            "name": "shouty",
+            "kind": "dimension",
+            "type": "string",
+            "selectable": true,
+            "filterable": true,
+            "groupable": true,
+            "allowedOps": [
+              "eq",
+              "in"
+            ],
+            "expr": {
+              "fn": "upper",
+              "args": [
+                {
+                  "field": "traffic_source"
+                }
+              ]
+            }
+          }
+        ],
+        "engine": {
+          "family": "mysql",
+          "capabilities": {
+            "nullsOrdering": "native",
+            "caseInsensitiveMatch": "native",
+            "filteredMeasure": "native",
+            "comparePeriod": "native",
+            "scopeAll": "native",
+            "timeFill": "native",
+            "orPredicate": "native",
+            "notPredicate": "native",
+            "cursorPagination": "native"
+          },
+          "functions": {
+            "jsonExtract": "native",
+            "lower": "native",
+            "upper": "native",
+            "concat": "native",
+            "substring": "native",
+            "coalesce": "native"
+          }
+        }
+      },
+      "expect": {
+        "violations": [
+          {
+            "code": "MODEL_FUNCTION_ARG_INVALID",
+            "target": "/fields/2/expr/args/0"
+          }
+        ],
+        "warnings": []
+      }
+    },
+    {
+      "name": "lint/expr-type-mismatch",
+      "why": "字段声明 int，表达式却产出 string —— 结果集里那一列会是另一种东西，而调用方是按声明的类型解析的。",
+      "model": {
+        "name": "m",
+        "fields": [
+          {
+            "name": "profile",
+            "kind": "dimension",
+            "type": "string",
+            "selectable": false,
+            "filterable": false,
+            "groupable": false,
+            "allowedOps": []
+          },
+          {
+            "name": "tag_count",
+            "kind": "dimension",
+            "type": "int",
+            "selectable": true,
+            "filterable": true,
+            "groupable": true,
+            "allowedOps": [
+              "eq",
+              "in"
+            ],
+            "expr": {
+              "fn": "lower",
+              "args": [
+                {
+                  "field": "profile"
+                }
+              ]
+            }
+          }
+        ],
+        "engine": {
+          "family": "mysql",
+          "capabilities": {
+            "nullsOrdering": "native",
+            "caseInsensitiveMatch": "native",
+            "filteredMeasure": "native",
+            "comparePeriod": "native",
+            "scopeAll": "native",
+            "timeFill": "native",
+            "orPredicate": "native",
+            "notPredicate": "native",
+            "cursorPagination": "native"
+          },
+          "functions": {
+            "jsonExtract": "native",
+            "lower": "native",
+            "upper": "native",
+            "concat": "native",
+            "substring": "native",
+            "coalesce": "native"
+          }
+        }
+      },
+      "expect": {
+        "violations": [
+          {
+            "code": "MODEL_EXPR_TYPE_MISMATCH",
+            "target": "/fields/1/expr"
+          }
+        ],
+        "warnings": []
+      }
+    },
+    {
+      "name": "lint/native-binding-missing-for-engine",
+      "why": "逐方言绑定把模型显式标成引擎绑定的。装到没有绑定的引擎上必须【装载期】失败 —— 这正是它比「假装可移植」诚实的地方。",
+      "model": {
+        "name": "m",
+        "fields": [
+          {
+            "name": "profile",
+            "kind": "dimension",
+            "type": "string",
+            "selectable": false,
+            "filterable": false,
+            "groupable": false,
+            "allowedOps": []
+          },
+          {
+            "name": "tag_count",
+            "kind": "dimension",
+            "type": "int",
+            "selectable": true,
+            "filterable": true,
+            "groupable": true,
+            "allowedOps": [
+              "eq",
+              "in"
+            ],
+            "expr": {
+              "bindings": {
+                "postgres": "jsonb_array_length(profile->'tags')"
+              }
+            }
+          }
+        ],
+        "engine": {
+          "family": "mysql",
+          "capabilities": {
+            "nullsOrdering": "native",
+            "caseInsensitiveMatch": "native",
+            "filteredMeasure": "native",
+            "comparePeriod": "native",
+            "scopeAll": "native",
+            "timeFill": "native",
+            "orPredicate": "native",
+            "notPredicate": "native",
+            "cursorPagination": "native"
+          },
+          "functions": {
+            "jsonExtract": "native",
+            "lower": "native",
+            "upper": "native",
+            "concat": "native",
+            "substring": "native",
+            "coalesce": "native"
+          }
+        }
+      },
+      "expect": {
+        "violations": [
+          {
+            "code": "MODEL_EXPR_BINDING_MISSING",
+            "target": "/fields/1/expr/bindings"
+          }
+        ],
+        "warnings": []
+      }
+    },
+    {
+      "name": "lint/coalesce-branches-disagree-on-type",
+      "why": "coalesce 是闭集里唯一的多态函数。各分支类型不一致的话，结果列的类型就随数据而变 —— 那是没人会来报障的那种错。",
+      "model": {
+        "name": "m",
+        "fields": [
+          {
+            "name": "profile",
+            "kind": "dimension",
+            "type": "string",
+            "selectable": false,
+            "filterable": false,
+            "groupable": false,
+            "allowedOps": []
+          },
+          {
+            "name": "x",
+            "kind": "dimension",
+            "type": "string",
+            "selectable": true,
+            "filterable": true,
+            "groupable": true,
+            "allowedOps": [
+              "eq",
+              "in"
+            ],
+            "expr": {
+              "fn": "coalesce",
+              "args": [
+                {
+                  "fn": "jsonExtract",
+                  "args": [
+                    {
+                      "field": "profile"
+                    },
+                    {
+                      "const": {
+                        "t": "string",
+                        "v": "$.vip"
+                      }
+                    }
+                  ]
+                },
+                {
+                  "const": {
+                    "t": "int",
+                    "v": 0
+                  }
+                }
+              ]
+            }
+          }
+        ],
+        "engine": {
+          "family": "mysql",
+          "capabilities": {
+            "nullsOrdering": "native",
+            "caseInsensitiveMatch": "native",
+            "filteredMeasure": "native",
+            "comparePeriod": "native",
+            "scopeAll": "native",
+            "timeFill": "native",
+            "orPredicate": "native",
+            "notPredicate": "native",
+            "cursorPagination": "native"
+          },
+          "functions": {
+            "jsonExtract": "native",
+            "lower": "native",
+            "upper": "native",
+            "concat": "native",
+            "substring": "native",
+            "coalesce": "native"
+          }
+        }
+      },
+      "expect": {
+        "violations": [
+          {
+            "code": "MODEL_FUNCTION_ARG_INVALID",
+            "target": "/fields/1/expr/args/1"
+          }
+        ],
+        "warnings": []
+      }
+    },
+    {
+      "name": "lint/model-constant-with-quote-is-rejected",
+      "why": "模型常量会被内联进 SQL 文本，所以对字符常量再加一道字符白名单 —— 「转义写得对」不该是唯一的防线。",
+      "model": {
+        "name": "m",
+        "fields": [
+          {
+            "name": "profile",
+            "kind": "dimension",
+            "type": "string",
+            "selectable": false,
+            "filterable": false,
+            "groupable": false,
+            "allowedOps": []
+          },
+          {
+            "name": "x",
+            "kind": "dimension",
+            "type": "string",
+            "selectable": true,
+            "filterable": true,
+            "groupable": true,
+            "allowedOps": [
+              "eq",
+              "in"
+            ],
+            "expr": {
+              "fn": "concat",
+              "args": [
+                {
+                  "field": "profile"
+                },
+                {
+                  "const": {
+                    "t": "string",
+                    "v": "it's"
+                  }
+                }
+              ]
+            }
+          }
+        ],
+        "engine": {
+          "family": "mysql",
+          "capabilities": {
+            "nullsOrdering": "native",
+            "caseInsensitiveMatch": "native",
+            "filteredMeasure": "native",
+            "comparePeriod": "native",
+            "scopeAll": "native",
+            "timeFill": "native",
+            "orPredicate": "native",
+            "notPredicate": "native",
+            "cursorPagination": "native"
+          },
+          "functions": {
+            "jsonExtract": "native",
+            "lower": "native",
+            "upper": "native",
+            "concat": "native",
+            "substring": "native",
+            "coalesce": "native"
+          }
+        }
+      },
+      "expect": {
+        "violations": [
+          {
+            "code": "MODEL_FUNCTION_ARG_INVALID",
+            "target": "/fields/1/expr/args/1"
+          }
+        ],
+        "warnings": []
+      }
+    },
+    {
+      "name": "lint/partition-key-on-computed-field",
+      "why": "分区键必须指向物理列。计算字段没有一个可以裁剪的列可言，而分区裁剪恰恰是靠「打在分区列上的谓词」成立的。",
+      "model": {
+        "name": "m",
+        "fields": [
+          {
+            "name": "profile",
+            "kind": "dimension",
+            "type": "string",
+            "selectable": false,
+            "filterable": false,
+            "groupable": false,
+            "allowedOps": []
+          },
+          {
+            "name": "traffic_source",
+            "kind": "dimension",
+            "type": "string",
+            "selectable": true,
+            "filterable": true,
+            "groupable": true,
+            "allowedOps": [
+              "eq",
+              "in"
+            ],
+            "expr": {
+              "fn": "jsonExtract",
+              "args": [
+                {
+                  "field": "profile"
+                },
+                {
+                  "const": {
+                    "t": "string",
+                    "v": "$.source"
+                  }
+                }
+              ]
+            }
+          }
+        ],
+        "physical": {
+          "partitionKeys": [
+            {
+              "field": "traffic_source",
+              "required": true
+            }
+          ]
+        }
+      },
+      "expect": {
+        "violations": [
+          {
+            "code": "MODEL_PARTITION_FIELD_UNUSABLE",
+            "target": "/physical/partitionKeys/0/field"
+          }
+        ],
+        "warnings": []
+      }
     }
   ]
 }

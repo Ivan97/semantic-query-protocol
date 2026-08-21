@@ -30,6 +30,18 @@ public final class MySqlDialect implements Dialect {
                     Capability.CURSOR_PAGINATION,     CapabilitySupport.NATIVE,
                     Capability.COMPARE_PERIOD,        CapabilitySupport.UNSUPPORTED,
                     Capability.TIME_FILL,             CapabilitySupport.UNSUPPORTED)),
+            new EnumMap<>(Map.of(
+                    Fn.JSON_EXTRACT, CapabilitySupport.NATIVE,
+                    Fn.CONCAT,       CapabilitySupport.NATIVE,
+                    Fn.SUBSTRING,    CapabilitySupport.NATIVE,
+                    Fn.LOWER,        CapabilitySupport.NATIVE,
+                    Fn.UPPER,        CapabilitySupport.NATIVE,
+                    Fn.COALESCE,     CapabilitySupport.NATIVE,
+                    // 唯一的 unsupported，而且刻意【不是】emulated：
+                    // SUBSTRING_INDEX 那套凑法在越界时给最后一段，
+                    // 而 split_part 给空串 —— 不等价的近似实现正是本协议要挡的东西。
+                    // 需要它的模型请用 expr.bindings 把自己显式标成 MySQL 绑定的。
+                    Fn.SPLIT_PART,   CapabilitySupport.UNSUPPORTED)),
             List.of(new HintSpec("maxExecutionMs", "int", 100L, 300_000L,
                     List.of(), "ms", "单条 SQL 最长执行时间")));
 
@@ -108,6 +120,34 @@ public final class MySqlDialect implements Dialect {
     public String selectHints(Map<String, HintValue> hints) {
         HintValue v = hints.get("maxExecutionMs");
         return v instanceof HintValue.Int64(long v1) ? "/*+ MAX_EXECUTION_TIME(" + v1 + ") */ " : "";
+    }
+
+    /**
+     * 中性函数 → MySQL。
+     *
+     * <p>两处值得记：{@code JSON_EXTRACT} 返回的是 JSON 值（字符串会带引号），
+     * 而闭集约定 {@code jsonExtract} 一律产出<b>去引号的字符串</b>，
+     * 所以这里必须套一层 {@code JSON_UNQUOTE} —— 少了它，
+     * 结果列里每个值都多两个引号，而 SQL 完全合法、执行完全成功。
+     *
+     * <p>{@code CONCAT} 在 MySQL 里遇 NULL 返回 NULL，正好是闭集约定的语义；
+     * Postgres 的同名函数<b>不是</b>（它忽略 NULL），那边只能用 {@code ||}。
+     * 同名不同义，是这类翻译最容易踩的坑。
+     */
+    @Override
+    public String function(Fn fn, List<FnArg> args) {
+        return switch (fn) {
+            case JSON_EXTRACT -> "JSON_UNQUOTE(JSON_EXTRACT(" + args.get(0).sql() + ", "
+                    + args.get(1).sql() + "))";
+            case CONCAT -> "CONCAT(" + FnArg.joined(args) + ")";
+            case SUBSTRING -> "SUBSTRING(" + FnArg.joined(args) + ")";
+            case LOWER -> "LOWER(" + args.get(0).sql() + ")";
+            case UPPER -> "UPPER(" + args.get(0).sql() + ")";
+            case COALESCE -> "COALESCE(" + FnArg.joined(args) + ")";
+            case SPLIT_PART -> throw new UnsupportedOperationException(
+                    "MySQL declares splitPart unsupported; the model should not have loaded. "
+                    + "This means the engine profile and this implementation have drifted.");
+        };
     }
 
     /**

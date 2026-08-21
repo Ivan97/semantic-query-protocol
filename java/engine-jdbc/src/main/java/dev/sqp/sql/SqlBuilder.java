@@ -14,9 +14,13 @@ import java.util.*;
  *
  * <p>两条不变量：
  * <ul>
- *   <li><b>每一个字面量都变成 {@code ?} 并进入参数列表</b>，绝不拼进 SQL 文本</li>
+ *   <li><b>请求里的每一个字面量都变成 {@code ?} 并进入参数列表</b>，绝不拼进 SQL 文本。
+ *       <b>模型里的常量是例外且必须是例外</b>：计算字段的 JSON 路径、分隔符要在
+ *       生成期参与拼装（Postgres 得把路径拆成变长 key 列表），而且它和表名、列名
+ *       同属被治理、被版本化的服务端配置 —— 那两样本来就是内联的。
+ *       模型常量另有装载期的字符白名单兜底，见 {@code ModelLinter}</li>
  *   <li>列名来自模型，不来自请求 —— 请求里的 field 是<b>语义名</b>，
- *       经模型解析后才得到物理列名</li>
+ *       经模型解析后才得到物理列名或计算表达式</li>
  * </ul>
  *
  * <p>参考实现的边界：WHERE / HAVING 的拆分只处理顶层 AND；不生成 compare、
@@ -125,14 +129,52 @@ public final class SqlBuilder {
     }
 
     /**
-     * 语义字段名 → 物理列名。
+     * 语义字段名 → 物理列名<b>或计算表达式</b>。
      *
-     * <p>分区字段走 {@link PartitionKey#column()}，其余按同名映射。
-     * <b>列名永远来自模型，不来自请求</b>。
+     * <p>三条路：计算字段展开成表达式；分区字段走 {@link PartitionKey#column()}；
+     * 其余按同名映射。<b>取值永远来自模型，不来自请求</b>。
+     *
+     * <p>计算字段对上层是完全透明的 —— 投影、GROUP BY、WHERE、HAVING 一路都只调用
+     * 这一个方法，所以它们不需要知道自己拿到的是列名还是一大坨函数调用。
      */
     private String column(ModelSpec model, String field) {
+        FieldSpec f = model.field(field).orElse(null);
+        if (f != null && f.isComputed()) return computed(model, f);
         PartitionKey pk = partitionKey(model, field);
         return dialect.quote(pk != null && !pk.column().isEmpty() ? pk.column() : field);
+    }
+
+    /** 计算字段的表达式。外层一律加括号 —— 它可能被塞进 {@code SUM(...)} 或比较式里。 */
+    private String computed(ModelSpec model, FieldSpec f) {
+        return switch (f.expr()) {
+            case FieldExpr.Native n -> {
+                String sql = n.forEngine(dialect.family());
+                if (sql == null) {
+                    // 装载期的 lint 已经挡过了。走到这里说明模型是绕过 lint 装进来的，
+                    // 大声失败好过悄悄生成一段引用了不存在的列的 SQL
+                    throw new IllegalStateException(
+                            "Field \"" + f.name() + "\" has no engine binding for \""
+                            + dialect.family() + "\"; this model should not have been loaded "
+                            + "on that engine (ModelLinter would have refused it).");
+                }
+                yield "(" + sql + ")";
+            }
+            case FieldExpr.Call c -> renderCall(model, c);
+        };
+    }
+
+    private String renderCall(ModelSpec model, FieldExpr.Call c) {
+        List<FnArg> args = new ArrayList<>();
+        for (FieldExpr.Arg a : c.args()) {
+            args.add(switch (a) {
+                // 嵌套字段引用同样走 column() —— 它自己会拒绝指向另一个计算字段，
+                // 因为那在装载期就被 lint 挡掉了，这里不会出现
+                case FieldExpr.FieldRef r -> new FnArg(column(model, r.field()), null);
+                case FieldExpr.Const k -> new FnArg(dialect.constant(k.value()), k.value());
+                case FieldExpr.Call nested -> new FnArg(renderCall(model, nested), null);
+            });
+        }
+        return dialect.function(c.fn(), args);
     }
 
     private static PartitionKey partitionKey(ModelSpec model, String field) {

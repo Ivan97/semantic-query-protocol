@@ -12,6 +12,17 @@
 --   周(周一起)   01-05 3600    01-12 1300    02-02 1300   03-09 1300
 --   note 前缀「连住」 2900        note 后缀「早餐」 1200
 --
+-- 计算字段（profile 这一列是它们的原料）的可核对合计：
+--   traffic_source  = lower(jsonExtract(profile,'$.source'))
+--                     app_ios 3500   h5_wap 2200   app_android 1800
+--   vip_level       = coalesce(jsonExtract(profile,'$.vip.level'), 'standard')
+--                     gold 3500      silver 1700   standard 2300
+--   tag_count       = 逐方言原生绑定（JSON 数组长度）
+--                     0 -> 1300      1 -> 3500     2 -> 2700
+--
+-- vip_level 的三组数字刻意与 member_level（3300/2500/1700）【不同】：
+-- 两者相同的话，一个「读错字段、读成 member_level」的 bug 会一路绿着过去。
+--
 -- 日期校验：2026-01-01 是周四，故 01-05 / 01-12 / 02-02 / 03-09 均为周一，
 -- 03-10 是周二 —— 这样 WEEK 粒度才有非平凡的截断可验证。
 
@@ -21,25 +32,35 @@ USE sqp;
 
 INSERT INTO hotel_trade
   (seller_id, seller_nick, city, mobile, channel, member_level,
-   order_time, note, geo_point, audit_note, gmv, book_quantity, internal_cost)
+   order_time, note, geo_point, audit_note, gmv, book_quantity, internal_cost, profile)
 VALUES
-  (1001, '亚朵酒店', '北京', '13800000001', 'app',  'gold',   '2026-01-05', '连住三晚', '116.40,39.90', '风控留痕 A', 1200.00, 3, 120.00),
-  (1001, '亚朵酒店', '北京', '13800000002', 'h5',   'silver', '2026-01-05', '协议价',   '116.41,39.91', '风控留痕 B',  800.00, 2,  80.00),
-  (1002, '全季酒店', '北京', '13800000003', 'app',  'bronze', '2026-01-06', '含早餐',   '116.42,39.92', '风控留痕 C',  600.00, 1,  60.00),
-  (1003, '如家',     '北京', '13800000004', NULL,   'gold',   '2026-01-12', '免费取消', '116.43,39.93', '风控留痕 D',  400.00, 2,  40.00),
-  (1001, '亚朵酒店', '上海', '13800000005', 'app',  'gold',   '2026-01-06', '连住两晚', '121.47,31.23', '风控留痕 E', 1000.00, 2, 100.00),
-  (1002, '全季酒店', '上海', '13800000006', 'h5',   'silver', '2026-01-12', '协议价',   '121.48,31.24', '风控留痕 F',  900.00, 3,  90.00),
-  (1003, '如家',     '上海', '13800000007', NULL,   'bronze', '2026-02-02', '含早餐',   '121.49,31.25', '风控留痕 G',  600.00, 1,  60.00),
-  (1001, '亚朵酒店', '杭州', '13800000008', 'app',  'gold',   '2026-02-02', '连住三晚', '120.15,30.28', '风控留痕 H',  700.00, 2,  70.00),
-  (1002, '全季酒店', '杭州', '13800000009', 'app',  'silver', '2026-03-10', '免费取消', '120.16,30.29', '风控留痕 I',  800.00, 2,  80.00),
-  (1003, '如家',     '杭州', '13800000010', 'h5',   'bronze', '2026-03-10', '协议价',   '120.17,30.30', '风控留痕 J',  500.00, 1,  50.00);
+  (1001, '亚朵酒店', '北京', '13800000001', 'app',  'gold',   '2026-01-05', '连住三晚', '116.40,39.90', '风控留痕 A', 1200.00, 3, 120.00,
+   '{"source":"App_iOS","vip":{"level":"gold"},"tags":["business","late"]}'),
+  (1001, '亚朵酒店', '北京', '13800000002', 'h5',   'silver', '2026-01-05', '协议价',   '116.41,39.91', '风控留痕 B',  800.00, 2,  80.00,
+   '{"source":"H5_Wap","vip":{"level":"gold"},"tags":["coupon"]}'),
+  (1002, '全季酒店', '北京', '13800000003', 'app',  'bronze', '2026-01-06', '含早餐',   '116.42,39.92', '风控留痕 C',  600.00, 1,  60.00,
+   '{"source":"App_iOS","tags":[]}'),
+  (1003, '如家',     '北京', '13800000004', NULL,   'gold',   '2026-01-12', '免费取消', '116.43,39.93', '风控留痕 D',  400.00, 2,  40.00,
+   '{"source":"App_Android","vip":{"level":"silver"},"tags":["business"]}'),
+  (1001, '亚朵酒店', '上海', '13800000005', 'app',  'gold',   '2026-01-06', '连住两晚', '121.47,31.23', '风控留痕 E', 1000.00, 2, 100.00,
+   '{"source":"App_iOS","vip":{"level":"gold"},"tags":["business","coupon"]}'),
+  (1002, '全季酒店', '上海', '13800000006', 'h5',   'silver', '2026-01-12', '协议价',   '121.48,31.24', '风控留痕 F',  900.00, 3,  90.00,
+   '{"source":"H5_Wap","tags":["coupon"]}'),
+  (1003, '如家',     '上海', '13800000007', NULL,   'bronze', '2026-02-02', '含早餐',   '121.49,31.25', '风控留痕 G',  600.00, 1,  60.00,
+   '{"source":"App_Android","vip":{"level":"silver"},"tags":["late"]}'),
+  (1001, '亚朵酒店', '杭州', '13800000008', 'app',  'gold',   '2026-02-02', '连住三晚', '120.15,30.28', '风控留痕 H',  700.00, 2,  70.00,
+   '{"source":"App_iOS","vip":{"level":"silver"},"tags":[]}'),
+  (1002, '全季酒店', '杭州', '13800000009', 'app',  'silver', '2026-03-10', '免费取消', '120.16,30.29', '风控留痕 I',  800.00, 2,  80.00,
+   '{"source":"App_Android","tags":["business"]}'),
+  (1003, '如家',     '杭州', '13800000010', 'h5',   'bronze', '2026-03-10', '协议价',   '120.17,30.30', '风控留痕 J',  500.00, 1,  50.00,
+   '{"source":"H5_Wap","vip":{"level":"gold"},"tags":["coupon","late"]}');
 
 -- 分区表：同样的 10 行，order_time 换成 ds 的 yyyyMMdd 字符串形态。
 -- 两张表的聚合结果必须一致 —— 差异只应来自方言的分区值格式化。
 INSERT INTO fliggy_dw.dwd_htl_trade_di
   (seller_id, seller_nick, city, mobile, channel, member_level,
-   ds, note, geo_point, audit_note, gmv, book_quantity, internal_cost)
+   ds, note, geo_point, audit_note, gmv, book_quantity, internal_cost, profile)
 SELECT seller_id, seller_nick, city, mobile, channel, member_level,
        DATE_FORMAT(order_time, '%Y%m%d'), note, geo_point, audit_note,
-       gmv, book_quantity, internal_cost
+       gmv, book_quantity, internal_cost, profile
   FROM hotel_trade;

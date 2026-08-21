@@ -3,6 +3,7 @@ package dev.sqp;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import dev.sqp.json.ModelSpecReader;
 import dev.sqp.meta.*;
+import dev.sqp.model.Fn;
 import dev.sqp.sql.*;
 import org.junit.jupiter.api.Test;
 
@@ -44,6 +45,13 @@ class EngineProfileTest {
                 assertEquals(fromCode.support(c), fromFile.support(c),
                         d.family() + " 的 " + c.wire() + " 与代码不一致");
             }
+            // 函数支持度同样逐项比对。这一项比能力更容易漂：新加一个中性函数时，
+            // 方言的 switch 会编译失败提醒你写实现，但【画像文件不会】——
+            // 于是很容易出现「实现写了、画像没声明」，表现为模型莫名装不上去
+            for (Fn f : Fn.values()) {
+                assertEquals(fromCode.support(f), fromFile.support(f),
+                        d.family() + " 的函数 " + f.wire() + " 与代码不一致");
+            }
             assertEquals(fromCode.hints().size(), fromFile.hints().size(), d.family());
             for (HintSpec h : fromCode.hints()) {
                 HintSpec f = fromFile.hint(h.name());
@@ -52,6 +60,33 @@ class EngineProfileTest {
                 assertEquals(h.min(), f.min());
                 assertEquals(h.max(), f.max());
                 assertEquals(h.values(), f.values());
+            }
+        }
+    }
+
+    @Test
+    void splitPartIsTheOneFunctionTheEnginesDisagreeOn() {
+        // 「函数三态」需要有东西可证伪。全部 native 的清单证明不了默认拒绝真的在工作 ——
+        // 就像 Postgres 接进来之前，两个方言的 nullsOrdering 都是 emulated，
+        // 「模拟得语义等价」那句话没有任何东西可以反驳它。
+        //
+        // splitPart 是真实的分歧：Postgres / MaxCompute 原生有，MySQL 只能用
+        // SUBSTRING_INDEX 凑，而越界时两者结果不同 —— 不等价的近似实现
+        // 应当声明 unsupported，不是 emulated。
+        assertEquals(CapabilitySupport.UNSUPPORTED,
+                new MySqlDialect().engineSpec().support(Fn.SPLIT_PART));
+        assertEquals(CapabilitySupport.NATIVE,
+                new PostgresDialect().engineSpec().support(Fn.SPLIT_PART));
+        assertEquals(CapabilitySupport.NATIVE,
+                new MaxComputeDialect().engineSpec().support(Fn.SPLIT_PART));
+
+        // 且没有任何一个方言用 emulated 蒙混过关
+        for (Dialect d : List.of(new MySqlDialect(), new MaxComputeDialect(),
+                                 new PostgresDialect())) {
+            for (Fn f : Fn.values()) {
+                assertNotEquals(CapabilitySupport.EMULATED, d.engineSpec().support(f),
+                        d.family() + " 把 " + f.wire() + " 声明成 emulated —— "
+                        + "对函数，等价要有人举证，见 EngineSpec.support(Fn) 的说明");
             }
         }
     }

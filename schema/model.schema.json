@@ -144,6 +144,10 @@
             "true",
             "false"
           ]
+        },
+        "expr": {
+          "description": "计算字段的取值表达式。属于物理绑定（方言四分法 ④）：和表名、分区列一样是纯服务端配置，不出现在 GetModel 的响应里。调用方看到的仍是一个普通字段。fn 走中性函数闭集（可移植），bindings 走逐方言原生 SQL（显式的引擎绑定），二者互斥。",
+          "$ref": "#/$defs/fieldExpr"
         }
       }
     },
@@ -235,6 +239,23 @@
             }
           }
         },
+        "functions": {
+          "description": "本引擎对中性函数的支持度。与能力同一条默认：未声明即不支持 —— 方言没显式说自己会翻译哪个函数，就应当一个都不会。对函数，emulated 要有人举证：用字符串操作近似一个 JSON 抽取不是等价，那正是「引擎自作主张换近似实现」。",
+          "type": "object",
+          "additionalProperties": false,
+          "propertyNames": {
+            "$ref": "#/$defs/fnName"
+          },
+          "patternProperties": {
+            "^.*$": {
+              "enum": [
+                "native",
+                "emulated",
+                "unsupported"
+              ]
+            }
+          }
+        },
         "hints": {
           "type": "array",
           "items": {
@@ -315,6 +336,119 @@
             }
           }
         }
+      }
+    },
+    "fnName": {
+      "description": "中性函数闭集。刻意【不是】各引擎函数库的并集 —— 绝大多数函数的参数由模型决定而非调用方决定，写进 bindings 就够了且零协议代价。入场券：至少两个引擎有语义等价的原生实现、模型作者确实需要跨引擎、语义能被精确写死（返回类型 / NULL 行为 / 边界行为）。",
+      "enum": [
+        "jsonExtract",
+        "concat",
+        "substring",
+        "lower",
+        "upper",
+        "coalesce",
+        "splitPart"
+      ]
+    },
+    "fieldExpr": {
+      "type": "object",
+      "oneOf": [
+        {
+          "$ref": "#/$defs/fnCall"
+        },
+        {
+          "$ref": "#/$defs/nativeExpr"
+        }
+      ]
+    },
+    "fnCall": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "fn",
+        "args"
+      ],
+      "properties": {
+        "fn": {
+          "$ref": "#/$defs/fnName"
+        },
+        "args": {
+          "type": "array",
+          "minItems": 1,
+          "items": {
+            "$ref": "#/$defs/fnArg"
+          }
+        }
+      }
+    },
+    "nativeExpr": {
+      "description": "逐方言原生 SQL，按引擎 family 索引。显式的逃生口：有些东西确实没有跨引擎形式，硬造一个中性名是「抽象错了，将来所有引擎都得围着这个错误的名字适配」。用它把模型明确标成引擎绑定的，linter 据此拒绝把该模型装载到别的引擎上。代价是加载期只能检查「当前引擎有没有这一份」—— 片段内容一概验不了，所以它应当罕见。",
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "bindings"
+      ],
+      "properties": {
+        "bindings": {
+          "type": "object",
+          "minProperties": 1,
+          "additionalProperties": {
+            "type": "string",
+            "minLength": 1
+          }
+        }
+      }
+    },
+    "fnArg": {
+      "description": "函数实参：字段引用、模型常量，或嵌套的调用。",
+      "type": "object",
+      "oneOf": [
+        {
+          "additionalProperties": false,
+          "required": [
+            "field"
+          ],
+          "properties": {
+            "field": {
+              "type": "string",
+              "minLength": 1
+            }
+          }
+        },
+        {
+          "additionalProperties": false,
+          "required": [
+            "const"
+          ],
+          "properties": {
+            "const": {
+              "$ref": "#/$defs/modelConst"
+            }
+          }
+        },
+        {
+          "$ref": "#/$defs/fnCall"
+        }
+      ]
+    },
+    "modelConst": {
+      "description": "模型常量。沿用协议的带类型字面量，但类型集合更窄：date / timestamp / relative 被挡在外面，相对时间要在查询期按调用方时区求值，写进模型意味着这个字段的含义随查询时刻漂移。",
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "t",
+        "v"
+      ],
+      "properties": {
+        "t": {
+          "enum": [
+            "string",
+            "int",
+            "decimal",
+            "bool"
+          ]
+        },
+        "v": true
       }
     }
   }

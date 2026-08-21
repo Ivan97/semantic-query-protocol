@@ -36,6 +36,16 @@ public final class PostgresDialect implements Dialect {
                     Capability.CURSOR_PAGINATION,     CapabilitySupport.NATIVE,
                     Capability.COMPARE_PERIOD,        CapabilitySupport.UNSUPPORTED,
                     Capability.TIME_FILL,             CapabilitySupport.UNSUPPORTED)),
+            // 闭集里的七个全部原生。splitPart 正是 MySQL 那侧 unsupported 的那一个 ——
+            // 有一个引擎有、另一个没有，「函数三态」才有东西可证伪
+            new EnumMap<>(Map.of(
+                    Fn.JSON_EXTRACT, CapabilitySupport.NATIVE,
+                    Fn.CONCAT,       CapabilitySupport.NATIVE,
+                    Fn.SUBSTRING,    CapabilitySupport.NATIVE,
+                    Fn.LOWER,        CapabilitySupport.NATIVE,
+                    Fn.UPPER,        CapabilitySupport.NATIVE,
+                    Fn.COALESCE,     CapabilitySupport.NATIVE,
+                    Fn.SPLIT_PART,   CapabilitySupport.NATIVE)),
             // 中立名与 MySQL 完全相同 —— 这正是「换引擎不动调用方」的落点：
             // 同一个 maxExecutionMs，一边变成优化器提示，一边变成 SET 语句
             List.of(new HintSpec("maxExecutionMs", "int", 100L, 300_000L,
@@ -138,6 +148,47 @@ public final class PostgresDialect implements Dialect {
     public String preamble(Map<String, HintValue> hints) {
         HintValue v = hints.get("maxExecutionMs");
         return v instanceof HintValue.Int64(long ms) ? "SET statement_timeout = " + ms : "";
+    }
+
+    /**
+     * 中性函数 → Postgres。三处与 MySQL 的答案不一样，每一处都是真踩过的：
+     *
+     * <ol>
+     *   <li><b>{@code CONCAT} 不能用。</b>Postgres 的 {@code concat()}
+     *       <b>忽略 NULL</b>（把 NULL 当空串），MySQL 的 {@code CONCAT}
+     *       遇 NULL 返回 NULL。闭集约定取后者，所以这里必须用 {@code ||} 操作符。
+     *       同名不同义 —— 照着函数名翻译会得到一个合法、成功、<b>结果不同</b>的查询</li>
+     *   <li><b>JSON 路径要拆开。</b>{@code jsonb_extract_path_text} 吃的是变长 key 列表，
+     *       不是 {@code '$.a.b'} 整串。这就是 {@link FnArg} 要同时带上常量原值的理由</li>
+     *   <li><b>{@code ::jsonb} 是显式的。</b>列可能建成 json、jsonb 或 text，
+     *       转一次让三种都work，而 jsonb 转 jsonb 本身不花代价</li>
+     * </ol>
+     */
+    @Override
+    public String function(Fn fn, List<FnArg> args) {
+        return switch (fn) {
+            case JSON_EXTRACT -> {
+                StringBuilder sb = new StringBuilder("jsonb_extract_path_text((")
+                        .append(args.get(0).sql()).append(")::jsonb");
+                for (String seg : JsonPath.segments(args.get(1).constString())) {
+                    sb.append(", ").append(stringLiteral(seg));
+                }
+                yield sb.append(")").toString();
+            }
+            // || 而不是 concat()：见方法注释第 1 条
+            case CONCAT -> "(" + FnArg.joined(args, " || ") + ")";
+            case SUBSTRING -> "SUBSTR(" + FnArg.joined(args) + ")";
+            case LOWER -> "LOWER(" + args.get(0).sql() + ")";
+            case UPPER -> "UPPER(" + args.get(0).sql() + ")";
+            case COALESCE -> "COALESCE(" + FnArg.joined(args) + ")";
+            case SPLIT_PART -> "split_part(" + FnArg.joined(args) + ")";
+        };
+    }
+
+    /** 反斜杠不加倍，理由同 {@link #escapeCharLiteral}。 */
+    @Override
+    public String stringLiteral(String s) {
+        return "'" + s.replace("'", "''") + "'";
     }
 
     @Override

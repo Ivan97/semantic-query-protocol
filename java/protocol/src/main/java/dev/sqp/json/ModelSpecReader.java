@@ -82,7 +82,26 @@ public final class ModelSpecReader {
                     h.has("max") ? h.get("max").asLong() : null,
                     vals, text(h, "unit", null), text(h, "description", null)));
         }
-        return new EngineSpec(text(e, "family", ""), caps, hs);
+        // 函数支持度。与能力同一条默认：未声明即不支持。
+        // 未知函数名【不能静默丢弃】—— 那会让画像里一个拼错的名字表现为
+        // 「这个引擎不支持该函数」，而报错会指向模型，指错地方。
+        Map<Fn, CapabilitySupport> fns = new EnumMap<>(Fn.class);
+        JsonNode fnNode = e.get("functions");
+        if (fnNode != null) {
+            Iterator<String> it = fnNode.fieldNames();
+            while (it.hasNext()) {
+                String k = it.next();
+                Fn fn = Fn.fromWire(k);
+                if (fn == null) {
+                    throw new IllegalArgumentException(
+                            "Engine profile \"" + text(e, "family", "") + "\" declares unknown "
+                            + "function \"" + k + "\". Known: " + wireNames());
+                }
+                CapabilitySupport sup = CapabilitySupport.fromWire(fnNode.get(k).asText());
+                if (sup != null) fns.put(fn, sup);
+            }
+        }
+        return new EngineSpec(text(e, "family", ""), caps, fns, hs);
     }
 
     public static ModelSpec fromNode(JsonNode n, Map<String, EngineSpec> engines) {
@@ -162,7 +181,106 @@ public final class ModelSpecReader {
                 allowedOps,
                 allowedAggs,
                 Agg.fromWire(text(f, "defaultAgg", null)),
-                Cluster.fromWire(text(f, "cluster", "auto")));
+                Cluster.fromWire(text(f, "cluster", "auto")),
+                expr(f.get("expr"), text(f, "name", "")));
+    }
+
+    /**
+     * 计算字段表达式。
+     *
+     * <p>这一段是读取器里<b>唯一严格的地方</b>，与文件头「模型是自家配置，宽松即可」
+     * 那条并不矛盾：宽松的代价在别处只是「配了没生效」，在这里却是
+     * <b>静默换一列</b> —— 函数名拼错、形状写歪，如果按宽松处理返回 null，
+     * 这个字段就退化成裸列名，查出来是另一列的值，而且一路绿着。
+     * 本仓库为 {@code fromWire} 返回 null 这种形状出过 7 个洞，见交接文档 §7。
+     */
+    private static FieldExpr expr(JsonNode n, String fieldName) {
+        if (n == null || n.isNull()) return null;
+        String where = "Field \"" + fieldName + "\" expr";
+        if (!n.isObject()) throw new IllegalArgumentException(where + " must be an object.");
+
+        boolean hasFn = n.has("fn");
+        boolean hasBindings = n.has("bindings");
+        if (hasFn == hasBindings) {
+            throw new IllegalArgumentException(where + " must declare exactly one of "
+                    + "\"fn\" (portable) or \"bindings\" (engine-bound); got "
+                    + (hasFn ? "both" : "neither") + ".");
+        }
+        if (hasBindings) {
+            JsonNode b = n.get("bindings");
+            if (!b.isObject() || b.isEmpty()) {
+                throw new IllegalArgumentException(where + " bindings must be a non-empty object "
+                        + "keyed by engine family.");
+            }
+            Map<String, String> out = new LinkedHashMap<>();
+            Iterator<String> it = b.fieldNames();
+            while (it.hasNext()) {
+                String k = it.next();
+                out.put(k, b.get(k).asText());
+            }
+            return new FieldExpr.Native(out);
+        }
+        return call(n, where);
+    }
+
+    private static FieldExpr.Call call(JsonNode n, String where) {
+        String name = text(n, "fn", "");
+        Fn fn = Fn.fromWire(name);
+        if (fn == null) {
+            throw new IllegalArgumentException(where + " references unknown function \"" + name
+                    + "\". The neutral set is closed: " + wireNames()
+                    + ". Engine-specific functions go in \"bindings\".");
+        }
+        List<FieldExpr.Arg> args = new ArrayList<>();
+        JsonNode as = n.get("args");
+        if (as != null) for (JsonNode a : as) args.add(arg(a, where));
+        return new FieldExpr.Call(fn, args);
+    }
+
+    private static FieldExpr.Arg arg(JsonNode a, String where) {
+        if (a == null || !a.isObject()) {
+            throw new IllegalArgumentException(where + " has a malformed argument.");
+        }
+        if (a.has("fn")) return call(a, where);
+        if (a.has("field")) return new FieldExpr.FieldRef(a.get("field").asText());
+        if (a.has("const")) return new FieldExpr.Const(constant(a.get("const"), where));
+        throw new IllegalArgumentException(where
+                + " argument must be one of {\"field\"}, {\"const\"} or a nested {\"fn\"}.");
+    }
+
+    /**
+     * 模型常量。沿用协议的带类型字面量，但<b>类型集合更窄</b>。
+     *
+     * <p>只放行 string / int / decimal / bool。日期与相对时间被挡在外面是有意的：
+     * 相对时间要在<b>查询期</b>按调用方时区求值，写进模型就意味着
+     * 「这个字段的含义随查询时刻漂移」，而模型是被治理、被版本化的东西。
+     */
+    private static Literal constant(JsonNode c, String where) {
+        if (c == null || !c.isObject() || !c.has("t") || !c.has("v")) {
+            throw new IllegalArgumentException(where
+                    + " constant must be a typed literal {\"t\":..,\"v\":..}.");
+        }
+        ValueType t = ValueType.fromWire(c.get("t").asText());
+        JsonNode v = c.get("v");
+        if (t == null) {
+            throw new IllegalArgumentException(where + " constant has unknown type \""
+                    + c.get("t").asText() + "\".");
+        }
+        return switch (t) {
+            case STRING  -> new Literal.Str(v.asText());
+            case INT     -> new Literal.Int64(v.asLong());
+            case DECIMAL -> new Literal.Decimal(v.asText());
+            case BOOL    -> new Literal.Bool(v.asBoolean());
+            case DATE, TIMESTAMP, NULL, RELATIVE -> throw new IllegalArgumentException(
+                    where + " constant type \"" + t.wire() + "\" is not allowed in a model "
+                    + "expression; use string / int / decimal / bool.");
+        };
+    }
+
+    private static String wireNames() {
+        List<String> out = new ArrayList<>();
+        for (Fn f : Fn.values()) out.add(f.wire());
+        return out.toString();
     }
 
     private static String text(JsonNode n, String f, String dflt) {

@@ -12,10 +12,10 @@
 """
 
 from .ast import (
-    Agg, And, Between, BoundValue, Cluster, Comparison, DimensionProjection,
-    Extension, FieldKind, InList, Literal, MeasureProjection, Not, NullCheck,
-    HintValue, Or, OrderBy, Page, Query, QueryOptions, RequestContext, Scope, TextMatch,
-    Unbounded, ValueType,
+    Agg, And, ArgRule, Between, BoundValue, Cluster, Comparison, DimensionProjection,
+    Extension, FieldKind, Fn, InList, Literal, MeasureProjection, Not, NullCheck,
+    HintValue, Or, OrderBy, Page, Query, QueryOptions, RequestContext, Ret, Scope,
+    TextMatch, Unbounded, ValueType,
 )
 from .compact import CompactParser, CompactResult
 from .core import QueryValidator, ValidationResult, compatible, covers
@@ -24,7 +24,8 @@ from .errors import (ErrorCategory, ErrorCode, ValidationWarning, Violation,
                      Violations, WarningCode)
 from .reader import QueryReader
 from .spec import (
-    Capability, CapabilitySupport, EngineSpec, FieldSpec, Limits, ModelRegistry,
+    Capability, CapabilitySupport, EngineSpec, ExprCall, ExprConst, ExprFieldRef,
+    ExprNative, FieldSpec, Limits, ModelRegistry,
     HintSpec, ModelSpec, OperatorSpec, PartitionKey, PhysicalBinding, WeekStart,
     load_engines, load_model, model_from_dict,
 )
@@ -44,4 +45,6 @@ __all__ = [
     "And", "Or", "Not", "Comparison", "InList", "Between", "NullCheck",
     "TextMatch", "Extension", "Literal", "BoundValue", "Unbounded",
     "ValueType", "FieldKind", "Agg", "Cluster", "Scope",
+    "Fn", "Ret", "ArgRule",
+    "ExprCall", "ExprConst", "ExprFieldRef", "ExprNative",
 ]

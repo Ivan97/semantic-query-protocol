@@ -73,6 +73,14 @@ public final class ErrorCode {
     public static final String MODEL_HINT_RANGE_ON_NON_INT    = "MODEL_HINT_RANGE_ON_NON_INT";
     public static final String MODEL_HINT_VALUES_ON_NON_STRING= "MODEL_HINT_VALUES_ON_NON_STRING";
     public static final String MODEL_HINT_RANGE_INVERTED      = "MODEL_HINT_RANGE_INVERTED";
+    /** 计算字段用了一个本引擎未声明支持的中性函数。装载期就该拒绝，别拖到运行期报语法错。 */
+    public static final String MODEL_FUNCTION_NOT_SUPPORTED    = "MODEL_FUNCTION_NOT_SUPPORTED";
+    public static final String MODEL_FUNCTION_ARITY_MISMATCH   = "MODEL_FUNCTION_ARITY_MISMATCH";
+    public static final String MODEL_FUNCTION_ARG_INVALID      = "MODEL_FUNCTION_ARG_INVALID";
+    /** expr 算出来的类型与字段声明的 type 不符 —— 结果集里那一列会是另一种东西。 */
+    public static final String MODEL_EXPR_TYPE_MISMATCH        = "MODEL_EXPR_TYPE_MISMATCH";
+    /** 逐方言绑定里没有当前引擎的那一份 —— 这个模型装不到这个引擎上。 */
+    public static final String MODEL_EXPR_BINDING_MISSING      = "MODEL_EXPR_BINDING_MISSING";
 
     // —— 执行提示 ——
     /** hint 未在引擎画像中声明。默认拒绝，绝不自由透传。 */

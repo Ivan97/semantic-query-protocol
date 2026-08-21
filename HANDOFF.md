@@ -25,9 +25,9 @@ gRPC 服务端 + HTTP 网关 + SQL 方言层 + 跨语言一致性套件。
 ## 2. 当前状态
 
 ```
-Java   318 项测试   Python 264 项测试   全绿
-158 条一致性用例（129 条跨语言 + 29 条执行，执行侧跑两个引擎）
-56 个错误码 / 6 个告警码，55 个被用例覆盖
+Java   355 项测试   Python 277 项测试   全绿
+176 条一致性用例（140 条跨语言 + 36 条执行，执行侧跑两个引擎）
+61 个错误码 / 6 个告警码
 Java 拆成四个 Maven 模块，依赖单向
 ```
 
@@ -43,11 +43,12 @@ Java 拆成四个 Maven 模块，依赖单向
 | 分区裁剪约束 | ✅ |
 | 模型定义 lint | ✅ 双语言 |
 | SQL 方言层 | ✅ **仅 Java**（MySQL / Postgres / MaxCompute） |
-| **JDBC 执行器** | ✅ 接 MySQL 与 Postgres 两个引擎，29 条用例各跑两遍 |
+| **JDBC 执行器** | ✅ 接 MySQL 与 Postgres 两个引擎，36 条用例各跑两遍 |
+| **计算字段（`expr`）** | ✅ 双语言。中性函数闭集 7 个 + 逐方言原生绑定逃生口 + 6 条装载期 lint |
 | **控制台服务端** | ✅ 开发用，非生产组件（无鉴权、无限流、只绑回环） |
 | **React 前端** | ⚠️ 构建通过、契约对齐、端点逐个验证过；**渲染层没被人眼看过**（见下） |
 | 生产级执行引擎 | ❌ 见 §8 |
-| **函数支持（JSON / 字符串 / 日期时间）** | 🚧 计划已定、Phase 1 完成，见 [§9](#functions) |
+| **函数支持（JSON / 字符串 / 日期时间）** | ✅ Phase 1 与 2 完成；Phase 3（`DatePart` 抽取）待做，见 [§9](#functions) |
 
 ### 前端的验证边界
 
@@ -124,7 +125,7 @@ curl "localhost:8080/v1/models/hotel_trade/rows?select=city&mobile.op=like&mobil
 schema/          JSON Schema —— 可执行契约，不是文档摆设
 engines/         引擎画像，由 Java Dialect 导出
 proto/sqp/v1/    protobuf 定义 + gRPC 服务
-conformance/     129 条跨语言用例 + 29 条执行用例 + 3 个模型 fixture   ← 核心资产
+conformance/     140 条跨语言用例 + 36 条执行用例 + 3 个模型 fixture   ← 核心资产
 java/            四个 Maven 模块（见 §2）
   protocol/        协议层。不知道任何引擎的存在
   sdk/             接口与信封 DTO
@@ -164,6 +165,11 @@ scripts/         setup / test / console / gen-proto
 | 行数上限兜底在 Executor，不在 SqlBuilder | `page` 可选，不写 limit 时生成的 SQL 里没有 LIMIT。**别去 SqlBuilder 里补** —— 那是为保护一个消费者改所有人共用的生成语义。上限落在会撑爆的那一层（`ps.setMaxRows`），且撞上时报 `truncatedBy: policyLimit` 而非静默截断 | `JdbcExecutor` 类注释 |
 | 行级安全声明式，不是命令式钩子 | 漏配的是模型（数量少两个数量级），不是调用点 | [架构](docs/architecture.md) |
 | 每端点一方法，零重载 | 对照 `OlapAdHocQueryService` 9 重载与 Bean Searcher 20 方法 | [接口定义](docs/api.md) |
+| **中性函数是闭集，不追求覆盖各引擎函数库** | 三个引擎各有几百个内建函数，穷举做不到也没意义 —— 绝大多数函数的参数**由模型决定**，走计算字段就够了。入场券三条全满足才给中性名字：两个引擎有**语义等价**原生实现、模型作者真的需要跨引擎、语义能精确写死 | [方言适配](docs/dialect.md#computed) |
+| **逐方言原生绑定是显式逃生口，不是补丁** | 没有跨引擎形式的东西硬造中性名 = 抽象错了，将来所有引擎都得围着这个错误的名字适配。用它把模型**明确标成引擎绑定**，linter 拒绝装到别的引擎上 —— 比假装可移植诚实 | [方言适配](docs/dialect.md#computed) |
+| **JSON 路径只能在模型里，永不进请求** | 允许查询期传路径，字段就不再可枚举，而 `FieldSpec` / `allowedOps` 整套机制的前提正是「有限、已声明的字段集」—— 等于把默认拒绝那一层整个拆掉 | [方言适配](docs/dialect.md#computed) |
+| **模型常量内联进 SQL 文本，请求值仍然绑参** | 不变量准确的说法是「**请求来的**值不进 SQL 文本」。模型常量与表名、列名同属被治理配置，那两样本来就内联。技术上也必须：Postgres 的 JSON 路径要在生成期拆成变长 key 列表，且同一表达式在 SELECT 与 GROUP BY 复用同一个字符串，含占位符就得复制参数，漏掉就是参数错位 | `Dialect.constant` 注释 |
+| **计算字段不能引用计算字段** | 会有环。默认拒绝，于是环不可能存在；嵌套用嵌套的调用表达，表达力没有损失 | `FieldExpr.FieldRef` 注释 |
 
 **两处刻意的绑定差异**（不是不一致，别去「修」）：
 
@@ -272,6 +278,24 @@ scripts/         setup / test / console / gen-proto
   这句声明没有对照物可以证伪。Postgres 原生支持，同一条用例两边给出相同结果，
   那句话才算被验证过。
 
+### 第四轮：同名函数不同义
+
+计算字段接进来的时候，两个引擎又抓到两处 —— 这一轮的形态和前三轮都不同：
+**不是写错了，是「照着函数名翻译」这个动作本身错了**。
+
+| 分歧 | 后果 | 处置 |
+|---|---|---|
+| `CONCAT` 的 NULL 语义相反：MySQL 遇 NULL 返回 NULL，Postgres 的 `concat()` **忽略 NULL**（当空串） | NULL 分组被并进别的分组。**总额不变**（7500 还是 7500）、分组数从 6 变 7、没有任何报错 | Postgres 侧改用 `\|\|` 操作符；闭集把语义钉死为「有 NULL 则结果 NULL」 |
+| JSON 抽取的返回形态：MySQL 的 `JSON_EXTRACT` 返回 JSON 值（字符串**带引号**），Postgres 的 `jsonb_extract_path_text` 返回 text | 结果列每个值多两个引号 | 闭集钉死「一律去引号的字符串」，MySQL 侧自己补 `JSON_UNQUOTE` |
+
+两条都配了跨引擎执行用例。**并且验证过用例真的会红**：把 `PostgresDialect`
+临时改回 `concat()`，`computed/concat-propagates-null` 立刻失败并打印出
+`bronze/`、`gold/` 两个凭空多出来的分组。**一条不会失败的用例什么都没证明** ——
+这一步别省。
+
+这一轮的方法论收获：闭集里每个函数的**返回类型、NULL 行为、边界行为**都必须写死，
+写不死就说明它不该进闭集。「两个引擎都有同名函数」离「语义等价」还差得远。
+
 ---
 
 ## 7. 已知的坑（我踩过的）
@@ -283,6 +307,8 @@ scripts/         setup / test / console / gen-proto
 | MySQL 8.4 移除了 `--skip-character-set-client-handshake` | 连变量形态也没了，服务端堵不住，只能在 init 脚本里 `SET NAMES utf8mb4` |
 | `mvn exec:java` 用的是本地仓库的 jar | 改完 engine-jdbc 后不 `install` 就起 console，跑的还是旧代码。现象是「代码明明改了但行为没变」。`scripts/console.sh` 里已经带上 install |
 | 字符串断言证明不了 SQL 是对的 | 三个此前全绿的缺陷都是执行用例抓出来的，见 §6 末尾 |
+| **同名函数不同义，而且不报错** | `CONCAT` 在 MySQL 传染 NULL、在 Postgres 忽略 NULL。照名字翻译得到的是一个合法、成功、**结果不同**的查询。见 §6 第四轮 |
+| **端口被上一轮的进程占着** | 控制台起不来时不会大声报错，`curl` 打到的是**上一个会话遗留的旧进程**，于是「代码明明改了但行为没变」。判断依据：`fieldCount` 之类的数字对不上。先 `lsof -ti :8090 \| xargs kill` |
 | Jackson `IntNode(50) ≠ LongNode(50)` | 比较 JSON 时要用数值感知比较器，见 `CompactConformanceTest.NUMERIC_AWARE` |
 | 断言 SQL 无注入要写准 | 别名 `gmv_vip` 含 `vip`（按子串查误报）；`DATETRUNC(x,'dd')` 的 `'dd'` 是方言常量（按「无字符串字面量」查误判）。**断言对象是「请求来的值」** |
 | `fromWire(x)` 返回 null 的 API 形状 | 天然诱导静默降级。这个仓库因此出过 7 个洞，现已堵上并有用例 |
@@ -305,6 +331,8 @@ scripts/         setup / test / console / gen-proto
 | **`bytesScanned` 恒为 0** | 「扫了 0 字节」与「不知道扫了多少」在结构上分不开，任何基于它的成本闸门都会一律放行。协议在别处的态度是三态而不是二态，这里也该是 null。但 `QueryStats` 用的是 `long` 不是 `Long`，改成可空是 SDK 的形状变更 |
 | **`submit()` 只报第一条 violation** | README 把「一次报全部问题」列为设计要点，SDK 这条路径却退回成首个即报。根因是形状：信封里 warnings 是列表、error 是单数。控制台因为自己单独跑了一遍校验器所以不受影响，直接用 SDK 的人拿不到全部 |
 | **输出别名会进入 SQL 文本** | 仓库的安全论点写成「没有值能进入 SQL 文本」，实际依赖的是更弱的**「标识符转义正确」**：`as` 来自请求，校验器只查重复，字符集与长度都不限。已实测反引号翻倍转义是对的（注入打不进去），但两件事要补：文档措辞与现实对齐；一致性套件里加别名转义用例 —— 现在**一条都没有**。另外 `MaxComputeDialect.quote` 是 MySQL 那份的逐字复制，而 MaxCompute 永远跑不到执行用例 |
+| **`groupable` 在投影时不生效** | 做计算字段时发现的：`QueryValidator` 投影那一趟只查 `selectable`，从不查 `groupable`。于是一个声明 `groupable:false` 的维度照样能被投影，并被 `SqlBuilder` 加进 GROUP BY —— **声明了但没人执行**，正是本仓库最在意的那种默认。不敢顺手改：现有夹具可能正踩在这条路上（我把 `masked_mobile` 改成 `groupable:true` 就是为了不让新用例靠这个缺口过），改之前要先把 129 条用例逐条过一遍 |
+| **逐方言绑定的内容验不了** | `expr.bindings` 是不透明 SQL，装载期只能检查「当前引擎有没有这一份」。返回类型对不对、引用了哪些列，一概验不了。这不是实现偷懒，是这种形态的固有代价 —— 也正是它应当罕见的理由。要缓解只能靠执行用例（已配）或者接引擎做 `EXPLAIN` |
 | 异步任务生命周期 | `Get`/`Watch` 走内存字典，无调度、无超时回收 |
 | `Explain` 成本预估 | 返回固定值 |
 | Arrow 结果编码 | 协议已定义，是纯工程量 |
@@ -351,11 +379,16 @@ OR 的两侧在不同的聚合层级上，没法一致求值。
 
 ---
 
-## 9. 进行中：函数支持（JSON / 字符串 / 日期时间）
+## 9. 函数支持（JSON / 字符串 / 日期时间）
 
 <a id="functions"></a>
 
-起因是一个问题：**不同数据库的 JSON、字符串、日期时间函数怎么支持？**
+起因是两个问题：**不同数据库的 JSON、字符串、日期时间函数怎么支持？**
+以及紧接着的那个 —— **各引擎都有几百个内建函数，协议不可能穷举，做到什么程度？**
+
+第二问的答案决定了整块的形状：**不穷举，而且不该穷举。**
+中性函数闭集只有 7 个且几乎不会长，覆盖率不靠它靠逃生口。
+Phase 1 与 2 已完成，Phase 3 待做。
 
 ### 结论：函数不是第五类方言差异
 
@@ -369,7 +402,22 @@ OR 的两侧在不同的聚合层级上，没法一致求值。
 | 调用方决定，但人人都有 | `LIMIT` vs `FETCH` | ① Dialect 内部消化 |
 | 只有某个引擎有，且是布尔谓词 | `x:geo:within` | `x:` 扩展运算符 |
 
-**绝大多数函数是第一种。** 判定树见本节末尾那段推理。
+**绝大多数函数是第一种**，因此一个都不进协议。
+
+三层结构，各自职责不同：
+
+| 层 | 规模 | 谁能改 | 代价 |
+|---|---|---|---|
+| 中性闭集（`Fn`） | 7 个 | 往 Dialect 提 PR | 每个引擎画像多一行 |
+| 逐方言绑定（`expr.bindings`） | **无限** | 模型作者自己写 | 模型显式绑死引擎，linter 拒绝装到别处 |
+| 引擎不支持 | — | — | **加载期**报错，不是运行期 |
+
+一个函数要挣到中性名字，三条必须**全部**满足：两个引擎有**语义等价**的原生实现
+（是「等价」不是「能凑出来」）、模型作者真的需要同一份模型跨引擎、
+语义能被精确写死（返回类型 / NULL 行为 / 边界行为）。
+
+**拿不准就不进。** 代价不对称：进闭集是永久的协议兼容包袱（发布了撤不掉，
+每个引擎画像永远多一行），而逐方言绑定是局部的、可回收的。
 
 ### 三条不能让步的
 
@@ -391,60 +439,58 @@ OR 的两侧在不同的聚合层级上，没法一致求值。
 
 结果见 §6 第三轮：27/29 逐字节一致，2 处分歧（1 个翻译 bug、1 个协议空缺）。
 
-### Phase 2：计算字段 —— 待做
+### Phase 2：计算字段 —— ✅ 已完成
 
-**这一块解决你问的 JSON 与字符串函数的绝大部分。** 目前仓库完全没有这一层：
-`FieldSpec` 只有 `name/kind/type/allowedOps/...`，`PhysicalBinding` 只有
-`table` 与 `partitionKeys`，一个字段的值只能来自一个同名的列。
+**这一块解决了「不同数据库的 JSON / 字符串函数怎么支持」的绝大部分。**
+完整设计见 [方言适配 · 计算字段](docs/dialect.md#computed)，这里只记结论与踩点。
 
-目标形状：
+落地形状：
 
 ```jsonc
-{
-  "name": "user_city", "kind": "dimension", "type": "string",
+{ "name": "traffic_source", "kind": "dimension", "type": "string",
   "allowedOps": ["eq", "in"],
-  "expr": { "fn": "jsonExtract",
-            "args": [ { "field": "profile" }, { "const": "$.city" } ] }
-}
+  "expr": { "fn": "lower",
+            "args": [ { "fn": "jsonExtract",
+                        "args": [ { "field": "profile" },
+                                  { "const": { "t": "string", "v": "$.source" } } ] } ] } }
 ```
 
-调用方看到的仍是一个普通字段，`allowedOps`、`{t,v}` 类型标签照常生效，
-函数文本一个字都没进请求。
+调用方看到的仍是一个普通字段，`expr` **不出现在 `GetModel` 的响应里**
+（`ModelJsonTest` 盯着，连「是不是计算字段」都不说）。
 
-**两层，都要：**
+**两层都做了：**
 
-- **中性函数闭集**（`Fn` 枚举 + `Dialect.render(Fn, args)`）。入场券与
-  `Capability` 一样严 —— 抄它的注释：「某个查询特性映射到它，且现实中有引擎
-  缺少它。不满足就不该进这个枚举 —— 清单膨胀的代价是每个引擎画像都要多填一行。」
-  起步只放 `jsonExtract` / `concat` / `substring` / `lower` / `upper` / `coalesce`。
-- **逐方言原生绑定**作为显式逃生口：`"expr": { "bindings": { "mysql": "..." } }`。
-  有些东西确实没有跨引擎形式，硬造中性名是「抽象错了，将来所有引擎都得围着
-  这个错误的名字适配」。用它把模型**明确标成引擎绑定的**，linter 据此拒绝把
-  该模型装载到别的引擎上 —— 比假装可移植诚实。注意原生 SQL 在**模型**里
-  （被治理、被评审、被版本化），不在请求里，核心保证没破。
+- **中性函数闭集 7 个** —— `jsonExtract` / `concat` / `substring` / `lower` /
+  `upper` / `coalesce` / `splitPart`。入场券写在 `Fn` 的类注释里，三条全满足才给。
+- **逐方言原生绑定** `expr.bindings` —— 无限覆盖，代价是模型显式绑死引擎。
+  本仓库的 `hotel_trade` 因为一个 `tag_count` 字段（JSON 数组长度）
+  **真的装不到 MaxCompute 上**，控制台启动时会说出来，
+  `/api/models` 的 `unloadableOn` 带上原因。**代价必须看得见，否则人会当它没代价。**
 
-**这是双语言改动，别以为协议免费：**
+**`splitPart` 是刻意放进来的活体反例**：Postgres / MaxCompute 原生有，
+MySQL 只能用 `SUBSTRING_INDEX` 凑，而越界时 `split_part` 给空串、那套凑法给最后一段。
+**不等价就该是 `unsupported` 而不是 `emulated`。** 没有它的话，
+七个函数在三个引擎上全是 `native`，「函数三态」就没有任何东西可以证伪 ——
+这和 Postgres 接进来之前 `nullsOrdering` 两边都是 `emulated` 是同一个问题。
 
-| 层 | 文件 | 语言 |
-|---|---|---|
-| 模型 schema | `schema/model.schema.json` | 共享，有 86 条 schema 对账测试盯着 |
-| 模型读取 | `json/ModelSpecReader.java` + Python 侧模型加载 | **双语言**（Python 严格模式会直接拒绝未知字段） |
-| lint | `meta/ModelLinter.java` + `python/sqp/validator/lint.py` | **双语言** |
-| 翻译 | `sql/Dialect.java` + 三个方言 + `SqlBuilder` | 仅 Java |
+**装载期 lint 6 条**（全部双语言，`conformance/lint-cases.json` 新增 11 条用例）：
+`MODEL_FUNCTION_NOT_SUPPORTED` / `MODEL_FUNCTION_ARITY_MISMATCH` /
+`MODEL_FUNCTION_ARG_INVALID` / `MODEL_EXPR_TYPE_MISMATCH` /
+`MODEL_EXPR_BINDING_MISSING`，外加分区键指向计算字段落 `MODEL_PARTITION_FIELD_UNUSABLE`。
 
-**新增 lint 规则**（都要在加载期失败，不是查询期 —— 沿用「模型配错要在加载期发现」）：
-引擎声明不支持该函数、逐方言绑定用在了别的引擎上、`expr` 产出类型与字段声明的
-`type` 不符。
+**另有三样直接让模型加载失败**，不是产生 violation：函数名拼错、
+`fn` 与 `bindings` 同时出现或都不出现、常量用了 date/timestamp/relative。
+理由是宽松处理会让 `expr` 变成 null，字段静默退化成同名裸列 ——
+查出来是另一列的值，而且一路绿着。本仓库为 `fromWire` 返回 null 这种形状出过 7 个洞。
 
-**`emulated` 要收紧。** 对能力，等价有明确标准（`ISNULL` 模拟 NULLS LAST）；
-对函数，用字符串操作模拟 JSON 抽取**不是**等价，那正是「引擎自作主张换近似实现」。
-函数画像实际上大多是 `native` / `unsupported` 两态，用 `emulated` 要有人举证。
+**踩到的两处见 §6 第四轮**（同名函数不同义）。方法论收获：闭集里每个函数的
+返回类型、NULL 行为、边界行为都必须写死，写不死就说明它不该进闭集。
 
-**必须配执行用例，两个引擎都跑。** 见 §6 —— 函数翻译比谓词翻译更容易
-「SQL 文本看着对、跑出来错」（`DATE_FORMAT` 返回字符串、`date_trunc` 返回
-timestamp，类型都可能不同）。
+**关于「协议不免费」这句，实测的账是**：`schema/model.schema.json` +
+`ModelSpecReader` + `ModelLinter` 三处是双语言共享契约，Python 侧全部同步实现；
+只有翻译（`Dialect` + `SqlBuilder`）是 Java 独有。Java +37 项测试、Python +13 项。
 
-### Phase 3：`DatePart` 抽取 —— 待做
+### Phase 3：`DatePart` 抽取 —— 待做（下一步）
 
 日期时间大部分已经被 `Granularity` 解决了（它就是「查询期日期函数、中性枚举、
 按方言翻译」的模板）。真正缺的是**截断之外的抽取**：
@@ -461,8 +507,18 @@ timestamp，类型都可能不同）。
 ### 字符串：匹配已有，变换属于模型
 
 `TextOp`（like/startsWith/endsWith）加 `ignoreCase` 能力已经覆盖了查询期的
-字符串需求。拼接、截取、大小写归一是「这个字段怎么算出来的」，属于 Phase 2。
+字符串需求。拼接、截取、大小写归一是「这个字段怎么算出来的」，已由 Phase 2 覆盖。
 想不出一个必须由调用方在查询期指定的字符串变换。
+
+### 要往闭集里加函数时，照这个来
+
+1. 先拿三条入场券对一遍。过不了就写 `expr.bindings`，**这不是降级方案**
+2. 加进 `Fn`（Java）与 `ast.py`（Python）—— 元数、返回类型、实参规则四样都要填
+3. 三个方言的 `function()` 是不带 `default` 的穷尽 switch，会**同时编译失败**。
+   翻译不了的写 `throw`，画像里声明 `unsupported`，别写近似实现
+4. 三份 `engines/*.json` 各加一行（`EngineProfileTest` 逐项比对，漏了就红）
+5. **两个引擎都配执行用例**，并且把方言临时改错一次，确认用例真的会红 ——
+   一条不会失败的用例什么都没证明
 
 ---
 
@@ -470,6 +526,8 @@ timestamp，类型都可能不同）。
 
 按「决策成本」排，不是按工作量：
 
+0. **[Phase 3：`DatePart` 抽取](#functions)** —— 唯一一件已经写好规格、直接能开工的。
+   是协议变更（双语言校验器 + `conformance/cases.json` 逐字节一致 + 三个方言 + 执行用例）
 1. **规范形式 writer** —— 纯工程，且能顺带做 JSON → Query → JSON 的 round-trip 用例，
    补上协议绑定目前只有单向的缺口。控制台的 explain 也就能返回真正的加固后查询
 2. **SDK 生成** —— schema 已就位，纯工程

@@ -26,13 +26,20 @@ SqlBuilder 把 `Literal.Date` 绑成字符串（分区键那条路径要求它�
 
 ## 两个引擎已经查出来的差异
 
-`conformance/execution-cases.json` 的 29 条在两个引擎上各跑一遍，
-**27 条逐字节一致**。两处分歧：
+`conformance/execution-cases.json` 的 36 条在两个引擎上各跑一遍，
+**34 条逐字节一致**。四处分歧，只有一处最终留在 `expectBy` 里：
 
 | 分歧 | 性质 | 处置 |
 |---|---|---|
 | `LIKE ... ESCAPE '\\'` 在 Postgres 报 `22025 invalid escape string` | **翻译 bug**：反斜杠加倍是 MySQL/Hive 的字符串字面量语义，Postgres 在 `standard_conforming_strings=on` 下不认 | 已修，转义符的字面量渲染下放给 Dialect |
+| **`concat()` 的 NULL 语义相反**：MySQL 的 `CONCAT` 遇 NULL 返回 NULL，Postgres 的 `concat()` **忽略 NULL**（当空串） | **同名不同义**，照函数名翻译会得到一个合法、成功、结果不同的查询 | 已修，Postgres 侧改用 `\|\|` 操作符；`computed/concat-propagates-null` 钉住它 |
+| **JSON 抽取的返回形态**：MySQL 的 `JSON_EXTRACT` 返回 JSON 值（字符串带引号），Postgres 的 `jsonb_extract_path_text` 返回 text | **闭集必须钉死返回形态**，否则就是方言差异泄漏给调用方 | 已修，约定「一律去引号的字符串」，MySQL 侧自己补 `JSON_UNQUOTE` |
 | `AVG` 标度：MySQL 6 位、Postgres 16 位 | **协议空缺**：协议规定 decimal 用字符串承载，却没规定标度 | 记录在 `expectBy` 里，未修 |
+
+中间那条值得单看一眼：照名字翻译的话，`channel` 为 NULL 的两行会被并进
+`gold/` 与 `bronze/` 两个分组里 —— **总额仍然是 7500**，分组数从 6 变 7，
+没有任何报错。把 `PostgresDialect` 临时改回 `concat()` 就能看到这个结果。
+这正是「一个引擎绿只证明和自己一致」的具体样子。
 
 `case.expectBy.<engine>` 按引擎覆盖期望值。**每一条覆盖都是一处已查明的引擎差异**，
 这份清单本身就是产出，所以覆盖应当罕见且必须写明理由。
@@ -59,6 +66,11 @@ MySQL 的 preamble 恒为空串，那段代码此前从没被执行过。
 `audit_note` 列存在但模型声明 `selectable:false`。留着它，是为了让
 「查不到」能被证明是协议拦的，而不是列不存在。
 
+`profile`（MySQL `JSON` / Postgres `JSONB`）是[计算字段](../docs/dialect.md#computed)的原料。
+它同样声明 `selectable:false` —— **能算出来不等于能查原文**。
+JSON 路径全部写在模型里：允许调用方在查询时传路径，字段就不再可枚举，
+而 `allowedOps` 整套机制的前提正是「有限、已声明的字段集」。
+
 ---
 
 ## 种子数据
@@ -80,6 +92,21 @@ MySQL 的 preamble 恒为空串，那段代码此前从没被执行过。
 | 周（周一起） | 01-05 → 3600 · 01-12 → 1300 · 02-02 → 1300 · 03-09 → 1300 |
 
 合计 7500.00，book_quantity 合计 19。
+
+计算字段（原料是 `profile` 列）：
+
+| 计算字段 | 表达式 | 分组合计 |
+|---|---|---|
+| `traffic_source` | `lower(jsonExtract(profile,'$.source'))` | app_ios 3500 · h5_wap 2200 · app_android 1800 |
+| `vip_level` | `coalesce(jsonExtract(profile,'$.vip.level'), 'standard')` | gold 3500 · silver 1700 · standard 2300 |
+| `tag_count` | 逐方言原生绑定（JSON 数组长度） | 0 → 1300 · 1 → 3500 · 2 → 2700 |
+| `level_channel` | `concat(member_level, '/', channel)` | gold/app 2900 · silver/h5 1700 · **NULL 1000** · silver/app 800 · bronze/app 600 · bronze/h5 500 |
+
+`vip_level` 的三个数字刻意与 `member_level`（3300/2500/1700）**不同** ——
+两者相同的话，一个「读错字段、读成 member_level」的 bug 会一路绿着过去。
+
+`level_channel` 的六个分组合计刻意**两两不同**，于是可以按 gmv 排序而不必按字符串排 ——
+中文与标点的排序规则本身就是引擎差异，拿它排序等于让用例顺带在考排序规则。
 
 日期是挑过的：2026-01-01 是周四，所以 01-05 / 01-12 / 02-02 / 03-09 都是周一，
 而 **03-10 是周二** —— 周粒度截断因此有非平凡的行为可验证。

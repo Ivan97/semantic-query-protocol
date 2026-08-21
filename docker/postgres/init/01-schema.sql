@@ -24,6 +24,8 @@ CREATE TABLE hotel_trade (
   -- selectable:false —— 存在于物理表，但协议层不许查。
   -- 留着它才能证明「查不到」是协议拦的，而不是列不存在
   audit_note     VARCHAR(256)   NOT NULL,
+  -- 计算字段的原料。JSON 路径写在【模型】里，不在请求里。
+  profile        JSONB              NULL,
   gmv            NUMERIC(18,2)  NOT NULL,
   book_quantity  INTEGER        NOT NULL,
   internal_cost  NUMERIC(18,2)  NOT NULL
@@ -46,6 +48,7 @@ CREATE TABLE fliggy_dw.dwd_htl_trade_di (
   note           VARCHAR(128)   NOT NULL,
   geo_point      VARCHAR(64)    NOT NULL,
   audit_note     VARCHAR(256)   NOT NULL,
+  profile        JSONB              NULL,
   gmv            NUMERIC(18,2)  NOT NULL,
   book_quantity  INTEGER        NOT NULL,
   internal_cost  NUMERIC(18,2)  NOT NULL

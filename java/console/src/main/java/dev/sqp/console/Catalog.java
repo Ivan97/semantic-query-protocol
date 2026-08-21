@@ -1,8 +1,10 @@
 package dev.sqp.console;
 
 import dev.sqp.json.ModelSpecReader;
+import dev.sqp.meta.ModelLinter;
 import dev.sqp.meta.ModelRegistry;
 import dev.sqp.meta.ModelSpec;
+import dev.sqp.validate.Violation;
 import dev.sqp.sql.Dialect;
 import dev.sqp.sql.MaxComputeDialect;
 import dev.sqp.sql.MySqlDialect;
@@ -29,6 +31,8 @@ final class Catalog {
     private final Map<String, ModelSpec> base = new LinkedHashMap<>();
     /** 方言名 → 该方言下装配好的注册表。引擎画像随方言变，注册表也得跟着变。 */
     private final Map<String, ModelRegistry> byDialect = new LinkedHashMap<>();
+    /** 模型名 → 方言名 → 装不上去的原因。空即处处装得上。 */
+    private final Map<String, Map<String, String>> unloadable = new LinkedHashMap<>();
     private final Map<String, Boolean> executable = new LinkedHashMap<>();
 
     private final String jdbcUrl;
@@ -56,7 +60,24 @@ final class Catalog {
         for (String family : dialectNames()) {
             Dialect d = dialect(family);
             ModelRegistry reg = new ModelRegistry();
-            for (ModelSpec m : base.values()) reg.register(withEngine(m, d));
+            for (ModelSpec m : base.values()) {
+                ModelSpec assembled = withEngine(m, d);
+                // 装配完就 lint 一遍。一个模型可能在某个引擎上根本装不上去 ——
+                // 用了该引擎不支持的中性函数，或者逐方言绑定里没有它那一份。
+                // 那时【不注册】才是对的：注册进去等于假装它能用，
+                // 而失败会推迟到查询时，形态是引擎报语法错，指错地方
+                ModelLinter.Result r = ModelLinter.lint(assembled);
+                if (!r.ok()) {
+                    List<String> keys = new ArrayList<>();
+                    for (Violation v : r.violations()) keys.add(v.code() + " @ " + v.target());
+                    unloadable.computeIfAbsent(m.name(), k -> new LinkedHashMap<>())
+                              .put(family, String.join("; ", keys));
+                    System.err.println("[catalog] " + m.name() + " 装不到 " + family
+                            + " 上：" + keys + "（这是逐方言绑定的代价，不是故障）");
+                    continue;
+                }
+                reg.register(assembled);
+            }
             byDialect.put(family, reg);
         }
 
@@ -126,6 +147,16 @@ final class Catalog {
             return m.engine().family();
         }
         return "mysql";
+    }
+
+    /**
+     * 这个模型在哪些方言上装不上去，以及为什么。
+     *
+     * <p>把它交给前端不是可有可无的：逃生口（{@code expr.bindings}）的代价就是
+     * 「这个模型绑死在某几个引擎上」，而代价看不见的话，人就会当它没有代价。
+     */
+    Map<String, String> unloadableOn(String modelName) {
+        return unloadable.getOrDefault(modelName, Map.of());
     }
 
     boolean isExecutable(String modelName) {

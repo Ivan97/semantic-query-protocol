@@ -697,6 +697,182 @@
         "schema": [{ "name": "gmv", "kind": "measure", "type": "decimal", "unit": "CNY", "displayName": "成交金额" }],
         "rows": [["7500.00"]]
       }
+    },
+    {
+      "name": "computed/json-extract-then-lower",
+      "why": "计算字段的正路。调用方写的是 traffic_source 这个普通字段名，JSON 路径 $.source 全程留在模型里 —— 请求里一个函数字都没有。嵌套调用（lower 套 jsonExtract）在两个引擎上给出逐字节相同的结果，而两边的 SQL 完全不同：MySQL 要补 JSON_UNQUOTE，Postgres 要把路径拆成 key 列表。",
+      "model": "hotel_trade",
+      "dialects": ["mysql", "postgres"],
+      "query": {
+        "model": "hotel_trade",
+        "select": [
+          { "kind": "dimension", "field": "traffic_source", "as": "source" },
+          { "kind": "measure", "measure": "gmv", "as": "gmv" }
+        ],
+        "orderBy": [{ "ref": "gmv", "direction": "desc" }],
+        "page": { "limit": 10 }
+      },
+      "expect": {
+        "schema": [
+          { "name": "source", "kind": "dimension", "type": "string", "displayName": "流量来源" },
+          { "name": "gmv", "kind": "measure", "type": "decimal", "unit": "CNY", "displayName": "成交金额" }
+        ],
+        "rows": [
+          ["app_ios", "3500.00"],
+          ["h5_wap", "2200.00"],
+          ["app_android", "1800.00"]
+        ]
+      }
+    },
+    {
+      "name": "computed/coalesce-fills-a-missing-json-path",
+      "why": "路径不存在时 jsonExtract 给 NULL，coalesce 兜成 'standard'。这三个数字刻意与 member_level 的 3300/2500/1700【不同】—— 相同的话，一个「读错字段、读成 member_level」的 bug 会一路绿着过去。",
+      "model": "hotel_trade",
+      "dialects": ["mysql", "postgres"],
+      "query": {
+        "model": "hotel_trade",
+        "select": [
+          { "kind": "dimension", "field": "vip_level", "as": "vip" },
+          { "kind": "measure", "measure": "gmv", "as": "gmv" }
+        ],
+        "orderBy": [{ "ref": "gmv", "direction": "desc" }],
+        "page": { "limit": 10 }
+      },
+      "expect": {
+        "schema": [
+          { "name": "vip", "kind": "dimension", "type": "string", "displayName": "会员等级（画像）" },
+          { "name": "gmv", "kind": "measure", "type": "decimal", "unit": "CNY", "displayName": "成交金额" }
+        ],
+        "rows": [
+          ["gold", "3500.00"],
+          ["standard", "2300.00"],
+          ["silver", "1700.00"]
+        ]
+      }
+    },
+    {
+      "name": "computed/filter-on-a-computed-field",
+      "why": "计算字段在 WHERE 里同样展开成表达式，而 allowedOps 照常生效 —— 对调用方来说它就是个普通字段，这正是这套设计要的效果。",
+      "model": "hotel_trade",
+      "dialects": ["mysql", "postgres"],
+      "query": {
+        "model": "hotel_trade",
+        "select": [{ "kind": "measure", "measure": "gmv", "as": "gmv" }],
+        "where": { "type": "eq", "field": "traffic_source", "value": { "t": "string", "v": "app_ios" } },
+        "page": { "limit": 10 }
+      },
+      "expect": {
+        "schema": [{ "name": "gmv", "kind": "measure", "type": "decimal", "unit": "CNY", "displayName": "成交金额" }],
+        "rows": [["3500.00"]]
+      }
+    },
+    {
+      "name": "computed/upper-preserves-null-and-orders-last",
+      "why": "upper(NULL) 必须还是 NULL，不能变成空串 —— 变了的话 NULL 分组会悄悄并进别的分组里。同时这条让 NULLS LAST 的模拟作用在【计算列】上：MySQL 那侧是 ISNULL 前导键，Postgres 是原生，两边结果必须一致。",
+      "model": "hotel_trade",
+      "dialects": ["mysql", "postgres"],
+      "query": {
+        "model": "hotel_trade",
+        "select": [
+          { "kind": "dimension", "field": "channel_code", "as": "code" },
+          { "kind": "measure", "measure": "gmv", "as": "gmv" }
+        ],
+        "orderBy": [{ "ref": "code", "direction": "asc", "nulls": "last" }],
+        "page": { "limit": 10 }
+      },
+      "expect": {
+        "schema": [
+          { "name": "code", "kind": "dimension", "type": "string", "displayName": "渠道代码" },
+          { "name": "gmv", "kind": "measure", "type": "decimal", "unit": "CNY", "displayName": "成交金额" }
+        ],
+        "rows": [
+          ["APP", "4300.00"],
+          ["H5", "2200.00"],
+          [null, "1000.00"]
+        ]
+      }
+    },
+    {
+      "name": "computed/concat-propagates-null",
+      "why": "闭集把 concat 的 NULL 语义写死为「有 NULL 则结果 NULL」，这一条钉住它。钉的必要性是真的：MySQL 的 CONCAT 正是这个语义，而 Postgres 的同名函数 concat() 【忽略 NULL】（把它当空串）—— 照着函数名翻译会得到一个合法、成功、结果不同的查询。channel 有两行为 NULL，照名字翻译的话它们会并进 gold/ 与 bronze/ 两个分组里，总额仍然是 7500，分组数从 6 变 7，没有任何报错。所以 PostgresDialect 用的是 || 而不是 concat()。六个分组的合计刻意各不相同，于是可以按 gmv 排序而不必按字符串排 —— 中文与标点的排序规则本身就是引擎差异，拿它排序等于让这条用例顺带在考排序规则。",
+      "model": "hotel_trade",
+      "dialects": ["mysql", "postgres"],
+      "query": {
+        "model": "hotel_trade",
+        "select": [
+          { "kind": "dimension", "field": "level_channel", "as": "lc" },
+          { "kind": "measure", "measure": "gmv", "as": "gmv" }
+        ],
+        "orderBy": [{ "ref": "gmv", "direction": "desc" }],
+        "page": { "limit": 10 }
+      },
+      "expect": {
+        "schema": [
+          { "name": "lc", "kind": "dimension", "type": "string", "displayName": "等级/渠道" },
+          { "name": "gmv", "kind": "measure", "type": "decimal", "unit": "CNY", "displayName": "成交金额" }
+        ],
+        "rows": [
+          ["gold/app", "2900.00"],
+          ["silver/h5", "1700.00"],
+          [null, "1000.00"],
+          ["silver/app", "800.00"],
+          ["bronze/app", "600.00"],
+          ["bronze/h5", "500.00"]
+        ]
+      }
+    },
+    {
+      "name": "computed/concat-and-substring-mask-in-the-model",
+      "why": "脱敏规则写在模型里，于是它被治理、被评审、被版本化。写在每个调用方那里漏掉一处就是一次真实的信息泄漏。substring 的位置从 1 起、按字符不按字节，这是闭集写死的语义；MySQL 用 SUBSTRING、Postgres 用 SUBSTR，结果相同。别名刻意不叫 mobile —— 与物理列同名的话，ORDER BY 究竟解析到输出列还是原始列就成了引擎的实现细节，用例会悄悄改成在考这个。",
+      "model": "hotel_trade",
+      "dialects": ["mysql", "postgres"],
+      "query": {
+        "model": "hotel_trade",
+        "select": [
+          { "kind": "dimension", "field": "masked_mobile", "as": "masked" },
+          { "kind": "measure", "measure": "gmv", "as": "gmv" }
+        ],
+        "where": { "type": "eq", "field": "seller_id", "value": { "t": "int", "v": 1003 } },
+        "orderBy": [{ "ref": "masked", "direction": "asc" }],
+        "page": { "limit": 10 }
+      },
+      "expect": {
+        "schema": [
+          { "name": "masked", "kind": "dimension", "type": "string", "displayName": "手机号（脱敏）" },
+          { "name": "gmv", "kind": "measure", "type": "decimal", "unit": "CNY", "displayName": "成交金额" }
+        ],
+        "rows": [
+          ["138****0004", "400.00"],
+          ["138****0007", "600.00"],
+          ["138****0010", "500.00"]
+        ]
+      }
+    },
+    {
+      "name": "computed/engine-bound-binding-gives-the-same-answer",
+      "why": "逃生口这一条最要紧：两个引擎跑的是【完全不同】的 SQL 片段 —— JSON_LENGTH(JSON_EXTRACT(profile,'$.tags')) 对 jsonb_array_length(profile->'tags') —— 结果必须逐字节相同。不可移植的是实现，不是语义。代价也是真的：这个模型因此装不到 maxcompute 上，而 linter 会在装载期说出来。",
+      "model": "hotel_trade",
+      "dialects": ["mysql", "postgres"],
+      "query": {
+        "model": "hotel_trade",
+        "select": [
+          { "kind": "dimension", "field": "tag_count", "as": "tags" },
+          { "kind": "measure", "measure": "gmv", "as": "gmv" }
+        ],
+        "orderBy": [{ "ref": "tags", "direction": "asc" }],
+        "page": { "limit": 10 }
+      },
+      "expect": {
+        "schema": [
+          { "name": "tags", "kind": "dimension", "type": "int", "displayName": "标签数" },
+          { "name": "gmv", "kind": "measure", "type": "decimal", "unit": "CNY", "displayName": "成交金额" }
+        ],
+        "rows": [
+          ["0", "1300.00"],
+          ["1", "3500.00"],
+          ["2", "2700.00"]
+        ]
+      }
     }
   ]
 }

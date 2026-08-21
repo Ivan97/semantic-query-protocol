@@ -2,10 +2,13 @@ package dev.sqp.meta;
 
 import dev.sqp.model.Agg;
 import dev.sqp.model.FieldKind;
+import dev.sqp.model.Fn;
+import dev.sqp.model.Literal;
 import dev.sqp.model.ValueType;
 import dev.sqp.validate.*;
 
 import java.util.*;
+import java.util.regex.Pattern;
 
 /**
  * 模型定义 lint。
@@ -25,6 +28,15 @@ public final class ModelLinter {
 
     private static final Set<ValueType> TEMPORAL_TYPES =
             Set.of(ValueType.DATE, ValueType.TIMESTAMP);
+
+    /**
+     * 中性 JSON 路径的语法子集：{@code $} 起头，一到多段 {@code .标识符}。
+     *
+     * <p>数组下标与通配符<b>不在闭集里</b>，因为三个引擎对它们的解释并不一致
+     * （越界、多值展开各有各的答案）。默认拒绝，将来要支持就补进闭集并写清语义。
+     */
+    private static final Pattern JSON_PATH =
+            Pattern.compile("^\\$(\\.[A-Za-z_][A-Za-z0-9_]*)+$");
 
     /** 保留参数名，hint 不得与之冲突（紧凑绑定里它们是保留字）。 */
     private static final Set<String> RESERVED_NAMES = Set.of(
@@ -47,6 +59,7 @@ public final class ModelLinter {
         List<ValidationWarning> warnings = new ArrayList<>();
 
         lintFields(model, v);
+        lintExpressions(model, v);
         lintOperators(model, v);
         lintPartitions(model, v);
         lintEngine(model, v, warnings);
@@ -113,6 +126,210 @@ public final class ModelLinter {
         }
     }
 
+    // --------------------------------------------------------------- 计算字段
+
+    /**
+     * 计算字段表达式检查。
+     *
+     * <p><b>全部在加载期失败，不留到查询期。</b>模型配错了就应当装载不上去 ——
+     * 留到查询期意味着「这个模型怎么查都报错」，而报错指向的是调用方的请求，
+     * 指错了地方。
+     */
+    private static void lintExpressions(ModelSpec model, Violations v) {
+        Map<String, FieldSpec> byName = new HashMap<>();
+        for (FieldSpec f : model.fields()) byName.put(f.name(), f);
+
+        for (int i = 0; i < model.fields().size(); i++) {
+            FieldSpec f = model.fields().get(i);
+            if (!f.isComputed()) continue;
+            String p = "/fields/" + i + "/expr";
+
+            switch (f.expr()) {
+                case FieldExpr.Native n -> lintNative(model, f, n, p, v);
+                case FieldExpr.Call c -> {
+                    lintCall(model, byName, c, p, v);
+                    ValueType got = typeOf(c, byName);
+                    if (got != null && got != f.type()) {
+                        v.add(ErrorCode.MODEL_EXPR_TYPE_MISMATCH, p,
+                              "\"" + f.name() + "\" is declared " + f.type().wire()
+                              + " but its expression yields " + got.wire() + ".");
+                    }
+                }
+            }
+        }
+    }
+
+    /**
+     * 逐方言绑定：加载期能查的<b>只有「当前引擎有没有这一份」</b>。
+     *
+     * <p>片段是不透明 SQL，返回类型、引用了哪些列、里面写了什么，一概验不了。
+     * 这不是实现偷懒，是这种形态的固有代价 —— 也正是它应当罕见的理由。
+     */
+    private static void lintNative(ModelSpec model, FieldSpec f, FieldExpr.Native n,
+                                   String p, Violations v) {
+        for (Map.Entry<String, String> e : n.bindings().entrySet()) {
+            if (e.getValue() == null || e.getValue().isBlank()) {
+                v.add(ErrorCode.MODEL_EXPR_BINDING_MISSING, p + "/bindings/" + e.getKey(),
+                      "Binding for engine \"" + e.getKey() + "\" is empty.");
+            }
+        }
+        if (!model.hasEngine()) return;   // 没声明引擎就无从判断，与能力检查同一条规矩
+        String family = model.engine().family();
+        if (!n.bindings().containsKey(family)) {
+            v.add(ErrorCode.MODEL_EXPR_BINDING_MISSING, p + "/bindings",
+                  "\"" + f.name() + "\" is bound to specific engines "
+                  + new TreeSet<>(n.bindings().keySet()) + " and has no binding for \""
+                  + family + "\"; this model cannot be loaded on that engine.");
+        }
+    }
+
+    private static void lintCall(ModelSpec model, Map<String, FieldSpec> byName,
+                                 FieldExpr.Call c, String p, Violations v) {
+        Fn fn = c.fn();
+
+        if (model.hasEngine()
+                && model.engine().support(fn) == CapabilitySupport.UNSUPPORTED) {
+            v.add(ErrorCode.MODEL_FUNCTION_NOT_SUPPORTED, p + "/fn",
+                  "Engine \"" + model.engine().family() + "\" does not support \""
+                  + fn.wire() + "\". Use an engine-specific \"bindings\" expression, "
+                  + "or accept that this model does not load on that engine.");
+        }
+        if (!fn.arityOk(c.args().size())) {
+            v.add(ErrorCode.MODEL_FUNCTION_ARITY_MISMATCH, p + "/args",
+                  "\"" + fn.wire() + "\" takes " + fn.arityText() + " argument(s), got "
+                  + c.args().size() + ".");
+            return;   // 元数不对，逐个实参查下去只会连锁报错
+        }
+
+        for (int i = 0; i < c.args().size(); i++) {
+            String ap = p + "/args/" + i;
+            lintArg(model, byName, c.args().get(i), fn.ruleAt(i), fn, ap, v);
+            if (c.args().get(i) instanceof FieldExpr.Call nested) {
+                lintCall(model, byName, nested, ap, v);
+            }
+        }
+
+        // coalesce 是闭集里唯一的多态函数：各分支类型不一致的话，
+        // 结果列的类型就随数据而变 —— 那是没人会来报障的那种错
+        if (fn.ret() == Fn.Ret.FIRST_ARG) {
+            ValueType first = typeOf(c.args().get(0), byName);
+            for (int i = 1; i < c.args().size(); i++) {
+                ValueType t = typeOf(c.args().get(i), byName);
+                if (first != null && t != null && t != first) {
+                    v.add(ErrorCode.MODEL_FUNCTION_ARG_INVALID, p + "/args/" + i,
+                          "\"" + fn.wire() + "\" arguments must all have the same type; "
+                          + "argument 0 is " + first.wire() + " but argument " + i
+                          + " is " + t.wire() + ".");
+                }
+            }
+        }
+    }
+
+    private static void lintArg(ModelSpec model, Map<String, FieldSpec> byName,
+                                FieldExpr.Arg a, Fn.ArgRule rule, Fn fn,
+                                String p, Violations v) {
+        if (a instanceof FieldExpr.FieldRef ref) {
+            FieldSpec target = byName.get(ref.field());
+            if (target == null) {
+                v.add(ErrorCode.MODEL_FUNCTION_ARG_INVALID, p,
+                      "References unknown field \"" + ref.field() + "\".");
+            } else if (target.isComputed()) {
+                // 计算字段引用计算字段就会有环。默认拒绝，于是环不可能存在；
+                // 嵌套用嵌套的调用表达，表达力没有损失
+                v.add(ErrorCode.MODEL_FUNCTION_ARG_INVALID, p,
+                      "References computed field \"" + ref.field() + "\"; a computed field may "
+                      + "only be built from physical fields. Nest the call instead.");
+            }
+            if (rule != Fn.ArgRule.FIELD && rule != Fn.ArgRule.ANY) {
+                v.add(ErrorCode.MODEL_FUNCTION_ARG_INVALID, p,
+                      "\"" + fn.wire() + "\" requires a constant here, not a field reference.");
+            }
+            return;
+        }
+        if (a instanceof FieldExpr.Call) {
+            if (rule != Fn.ArgRule.ANY) {
+                v.add(ErrorCode.MODEL_FUNCTION_ARG_INVALID, p,
+                      "\"" + fn.wire() + "\" does not accept a nested call here.");
+            }
+            return;
+        }
+
+        Literal lit = ((FieldExpr.Const) a).value();
+        if (rule == Fn.ArgRule.FIELD) {
+            v.add(ErrorCode.MODEL_FUNCTION_ARG_INVALID, p,
+                  "\"" + fn.wire() + "\" requires a field reference here, not a constant.");
+            return;
+        }
+        switch (rule) {
+            case CONST_STRING, CONST_JSON_PATH -> {
+                if (!(lit instanceof Literal.Str str)) {
+                    v.add(ErrorCode.MODEL_FUNCTION_ARG_INVALID, p,
+                          "\"" + fn.wire() + "\" requires a string constant here.");
+                } else if (rule == Fn.ArgRule.CONST_JSON_PATH
+                        && !JSON_PATH.matcher(str.v()).matches()) {
+                    v.add(ErrorCode.MODEL_FUNCTION_ARG_INVALID, p,
+                          "JSON path \"" + str.v() + "\" is outside the neutral subset "
+                          + "$.name(.name)* — array indexes and wildcards are not portable.");
+                }
+            }
+            case CONST_POSITIVE_INT, CONST_NON_NEGATIVE_INT -> {
+                if (!(lit instanceof Literal.Int64 n)) {
+                    v.add(ErrorCode.MODEL_FUNCTION_ARG_INVALID, p,
+                          "\"" + fn.wire() + "\" requires an int constant here.");
+                } else {
+                    long floor = rule == Fn.ArgRule.CONST_POSITIVE_INT ? 1 : 0;
+                    if (n.v() < floor) {
+                        v.add(ErrorCode.MODEL_FUNCTION_ARG_INVALID, p,
+                              "\"" + fn.wire() + "\" argument must be >= " + floor
+                              + ", got " + n.v() + ".");
+                    }
+                }
+            }
+            case ANY, FIELD -> { }
+        }
+
+        // 模型常量会被内联进 SQL 文本（见 SqlBuilder 对这一点的说明），
+        // 所以这里对字符常量再加一道字符白名单 —— 转义正确不该是唯一的防线
+        if (lit instanceof Literal.Str str && !safeConstant(str.v())) {
+            v.add(ErrorCode.MODEL_FUNCTION_ARG_INVALID, p,
+                  "String constant contains a quote, a backslash or a control character; "
+                  + "model constants are inlined into SQL text and must not carry them.");
+        }
+    }
+
+    private static boolean safeConstant(String s) {
+        for (int i = 0; i < s.length(); i++) {
+            char ch = s.charAt(i);
+            if (ch == '\'' || ch == '"' || ch == '\\' || ch < 0x20 || ch == 0x7f) return false;
+        }
+        return true;
+    }
+
+    /** 表达式的产出类型；推不出来（引用了未知字段）时返回 null，让别的规则去报。 */
+    private static ValueType typeOf(FieldExpr.Arg a, Map<String, FieldSpec> byName) {
+        if (a instanceof FieldExpr.FieldRef ref) {
+            FieldSpec f = byName.get(ref.field());
+            return f == null ? null : f.type();
+        }
+        if (a instanceof FieldExpr.Const c) return typeOfLiteral(c.value());
+        FieldExpr.Call call = (FieldExpr.Call) a;
+        if (call.fn().ret() == Fn.Ret.STRING) return ValueType.STRING;
+        return call.args().isEmpty() ? null : typeOf(call.args().get(0), byName);
+    }
+
+    private static ValueType typeOfLiteral(Literal l) {
+        return switch (l) {
+            case Literal.Str ignored -> ValueType.STRING;
+            case Literal.Int64 ignored -> ValueType.INT;
+            case Literal.Decimal ignored -> ValueType.DECIMAL;
+            case Literal.Bool ignored -> ValueType.BOOL;
+            case Literal.Date ignored -> ValueType.DATE;
+            case Literal.Timestamp ignored -> ValueType.TIMESTAMP;
+            case Literal.Null ignored -> ValueType.NULL;
+            case Literal.Relative ignored -> ValueType.RELATIVE;
+        };
+    }
+
     private static void lintOperators(ModelSpec model, Violations v) {
         for (int i = 0; i < model.operators().size(); i++) {
             OperatorSpec o = model.operators().get(i);
@@ -137,6 +354,14 @@ public final class ModelLinter {
             if (spec == null) {
                 v.add(ErrorCode.MODEL_PARTITION_FIELD_UNKNOWN, p + "/field",
                       "Partition key references unknown field \"" + pk.field() + "\".");
+                continue;
+            }
+            // 分区键指向的必须是【物理列】。计算字段没有一个可以裁剪的列可言，
+            // 而分区裁剪恰恰是靠「打在分区列上的谓词」成立的
+            if (spec.isComputed()) {
+                v.add(ErrorCode.MODEL_PARTITION_FIELD_UNUSABLE, p + "/field",
+                      "Partition key \"" + pk.field() + "\" points at a computed field; "
+                      + "partition pruning needs a physical column.");
                 continue;
             }
             if (!pk.required()) continue;

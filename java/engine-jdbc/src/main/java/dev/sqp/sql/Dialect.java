@@ -53,6 +53,66 @@ public interface Dialect {
         return "'" + (ch.equals("\\") ? "\\\\" : ch) + "'";
     }
 
+    /**
+     * 中性函数的翻译。<b>计算字段</b>（{@link dev.sqp.meta.FieldExpr}）落到这里。
+     *
+     * <p>实现<b>必须</b>写成对 {@link Fn} 的穷尽 switch 且不带 {@code default} ——
+     * 闭集里新加一个函数时，三个方言应当同时编译失败。用 {@code default} 兜住，
+     * 新函数就会在运行期变成「引擎报语法错」或者更糟：翻译成一个近似实现。
+     *
+     * <p>翻译不了的函数在这里<b>抛异常</b>，这条路正常走不到：模型装载期的 lint
+     * 已经按 {@link #engineSpec()} 里的函数支持度拒绝过了。抛出来是为了让
+     * 「画像说支持、实现其实没写」这种漂移大声暴露，而不是悄悄返回一段错 SQL。
+     *
+     * <p>实参已经渲染好：字段引用变成了列表达式，模型常量变成了内联字面量。
+     * 需要常量原值的（Postgres 拆 JSON 路径）走 {@link FnArg#constString()}。
+     */
+    String function(Fn fn, List<FnArg> args);
+
+    /**
+     * 把一个<b>模型常量</b>渲染成本方言的 SQL 字面量。
+     *
+     * <p><b>这里是内联而不是绑参，说明一下为什么。</b>SqlBuilder 的不变量是
+     * 「请求来的值绝不进入 SQL 文本」—— 模型常量不是请求来的值，它和表名、列名
+     * 一样是被治理、被评审、被版本化的服务端配置，而那两样本来就是内联的。
+     *
+     * <p>技术上也必须内联：Postgres 的 JSON 路径要在生成期拆成变长的 key 列表，
+     * 而且同一个计算表达式会同时出现在 SELECT 与 GROUP BY 里 —— 那两处复用的是
+     * <b>同一个字符串</b>，里面若含占位符，参数就得跟着复制一份，
+     * 一旦漏掉就是参数错位这种最难查的静默错误。
+     *
+     * <p>防线不止一道：字符常量在<b>装载期</b>就过了一遍字符白名单
+     * （引号、反斜杠、控制字符一律拒绝），这里再按方言正确转义。
+     */
+    default String constant(Literal l) {
+        return switch (l) {
+            case Literal.Str s -> stringLiteral(s.v());
+            case Literal.Int64 i -> String.valueOf(i.v());
+            case Literal.Decimal d -> d.v();
+            case Literal.Bool b -> b.v() ? "TRUE" : "FALSE";
+            // 装载期只放行 string / int / decimal / bool，走到这里是编码错误
+            case Literal.Date d -> throw new IllegalArgumentException(
+                    "date constants are not allowed in a model expression");
+            case Literal.Timestamp t -> throw new IllegalArgumentException(
+                    "timestamp constants are not allowed in a model expression");
+            case Literal.Null n -> throw new IllegalArgumentException(
+                    "null constants are not allowed in a model expression");
+            case Literal.Relative r -> throw new IllegalArgumentException(
+                    "relative-time constants are not allowed in a model expression");
+        };
+    }
+
+    /**
+     * 字符串字面量。默认按反斜杠需要加倍处理（MySQL / MaxCompute 都是这样）。
+     *
+     * <p>与 {@link #escapeCharLiteral} 同一处方言差异的两个落点：
+     * Postgres 在 {@code standard_conforming_strings=on} 下反斜杠就是它自己，
+     * 加倍会凭空多出一个字符。
+     */
+    default String stringLiteral(String s) {
+        return "'" + s.replace("\\", "\\\\").replace("'", "''") + "'";
+    }
+
     /** 时间截断到粒度起始。 */
     String truncate(String columnExpr, Granularity granularity, dev.sqp.meta.WeekStart weekStart);
 
