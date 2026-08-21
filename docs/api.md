@@ -30,7 +30,7 @@ service QueryService {
 | `Watch` | 进度流 | 与 Submit 返回同一类型 |
 | `Cancel` | 取消执行中的查询 | 运维底线，不是可选项 |
 | `Validate` | 只校验不执行 | **一次返回全部问题**，不是首个 |
-| `Explain` | 计划与成本预估 | 让前端在按钮上标「预计扫描 4.2 TB」 |
+| `Explain` | 计划与成本预估 | 让前端在按钮上标「预计扫描 4.2 TB」。**估不出来时字段不设**，不返回 0 也不编一个 |
 | `ListModels` / `GetModel` | 模型发现 | 返回值不含行级安全谓词 |
 | `FieldValues` | 字段值检索 | 供筛选器做候选联想 |
 
@@ -82,6 +82,38 @@ Java 侧由 `QueryResponse` 的构造器强制，写不一致直接抛 —— �
 
 gRPC 的 trailing metadata 仍然是**单数**的（见下面「gRPC 的取舍」）——
 它是给网关按类别路由用的，不是给人读的。
+
+### stats.bytesScanned：不知道就说不知道
+
+```protobuf
+message QueryStats {
+  int64          row_count     = 1;
+  bool           truncated     = 2;
+  TruncatedBy    truncated_by  = 3;
+  string         next_cursor   = 4;
+  optional int64 bytes_scanned = 5;   // 不设 = 不知道，不是 0
+  int64          elapsed_ms    = 6;   // 实测，所以不可空
+}
+```
+
+`optional` 不是装饰：没有它，proto3 标量的默认值不上线，
+「扫了 0 字节」与「不知道扫了多少」在 wire 上就是同一个东西。
+
+**这个字段此前恒为 0**，没有任何执行器真的量过。后果不是「少一个指标」，
+是一整条治理链默默失效：
+
+| 环节 | 状态 |
+|---|---|
+| `options.maxBytesScanned` / `limits.maxBytesScanned` | 只在**校验期**互相比较（请求预算不得超过模型天花板）|
+| 事后闸门「扫超了就停」 | 需要读 `bytes_scanned`，而它恒为 0 → **一律放行** |
+| `TRUNCATED_BY_BYTE_BUDGET` | 于是**一处都产生不出来** —— 说不出扫了多少，就没法说「因为扫超了才停」 |
+
+现在最后一条是**连贯地**不可达而不是悄悄不可达：
+`truncated_by = BYTE_BUDGET` 而 `bytes_scanned` 未设，Java 侧直接拒绝构造。
+
+> 协议在别处的态度一贯是三态而不是二态 —— 能力的
+> native / emulated / unsupported、decimal 标度的「说不清」是 `null` 而不是 `0`。
+> 这里也该是。**说不知道，好过报一个会被当真的 0。**
 
 调用方用 `options.wait_ms` 声明愿意同步等多久：
 

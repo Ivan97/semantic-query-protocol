@@ -169,7 +169,9 @@ final class QueryHandlers {
             st.put("truncated", false);
             st.putNull("truncatedBy");
             st.putNull("nextCursor");
-            st.put("bytesScanned", 0);
+            // null = 不知道，不是 0 —— 校验都没过，什么都没扫，但「没扫」
+            // 与「扫了 0 字节」也不是一回事
+            st.putNull("bytesScanned");
             st.put("elapsedMs", 0);
             out.putNull("sql");
             Json.send(ex, 200, out);
@@ -238,7 +240,10 @@ final class QueryHandlers {
         Json.putOrNull(stats, "truncatedBy",
                 s.truncatedBy() == null ? null : s.truncatedBy().wire());
         Json.putOrNull(stats, "nextCursor", s.nextCursor());
-        stats.put("bytesScanned", s.bytesScanned());
+        // Long 而不是 long：null 表示【不知道扫了多少】。前端据此显示「—」
+        // 而不是「0 B」—— 后者会让人以为这是个不花钱的查询
+        if (s.bytesScanned() == null) stats.putNull("bytesScanned");
+        else stats.put("bytesScanned", s.bytesScanned());
         stats.put("elapsedMs", s.elapsedMs());
 
         if (resp.error() == null) {

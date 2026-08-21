@@ -95,8 +95,20 @@ message QueryStats {
   bool        truncated     = 2;  // 任何截断都必须显式说出来
   TruncatedBy truncated_by  = 3;
   string      next_cursor   = 4;
-  int64       bytes_scanned = 5;
-  int64       elapsed_ms    = 6;
+
+  // optional 不是装饰：没有它，「扫了 0 字节」与「不知道扫了多少」
+  // 在 proto3 里就是同一个值（标量默认值不上线）。
+  //
+  // 而这个字段此前【恒为 0】—— 没有任何执行器真的量过。于是
+  // options.maxBytesScanned / limits.maxBytesScanned 这条预算链只剩下
+  // 校验期的天花板比较，真正的事后闸门「扫超了就停」一律放行；
+  // TRUNCATED_BY_BYTE_BUDGET 也就一处都产生不出来 ——
+  // 说不出扫了多少，就没法说「因为扫超了才停」。
+  //
+  // 不变量：truncated_by = BYTE_BUDGET 时，bytes_scanned 必须存在。
+  optional int64 bytes_scanned = 5;
+
+  int64       elapsed_ms    = 6;  // 实测，执行器总归知道自己跑了多久
 }
 
 // 同步与异步共用的信封。
@@ -144,8 +156,14 @@ message ExplainResponse {
   bool             valid                    = 1;
   repeated Error   violations               = 2;
   string           plan                     = 3;
-  int64            estimated_bytes_scanned  = 4;
-  int64            estimated_elapsed_ms     = 5;
+
+  // 同样 optional：给不出估算就【不设】，不要返回 0，更不要编一个。
+  // 这里曾经两个实现各错各的 —— Java 返回 0（前端显示「将扫描 0 字节」，
+  // 看着像个便宜查询），Python 返回写死的 4_200_000_000（一个凭空编出来的
+  // 具体数字，比 0 更容易被当真）。
+  optional int64   estimated_bytes_scanned  = 4;
+  optional int64   estimated_elapsed_ms     = 5;
+
   string           query_hash               = 6;
 }
 

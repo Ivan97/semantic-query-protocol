@@ -309,7 +309,7 @@ AST 压根没建起来）。
     { "values": ["3000.00", "2500.00", "2000.00"], "nulls": [false, false, false] }
   ],
   "stats": { "rowCount": 3, "truncated": false, "truncatedBy": null,
-             "nextCursor": null, "bytesScanned": 0, "elapsedMs": 12 },
+             "nextCursor": null, "bytesScanned": null, "elapsedMs": 12 },
   "warnings": [],
   "error": null,
   "sql": { /* 同 explain.sql */ }

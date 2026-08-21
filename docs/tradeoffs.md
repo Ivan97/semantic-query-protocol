@@ -349,7 +349,7 @@ RESERVED_OP_SUFFIXES = frozenset({"alwaystrue", "alwaysfalse", "true", "false", 
 |---|---|
 | 真实执行引擎 | `EchoExecutor` 按 select 形状造结构正确的假数据 |
 | 异步任务生命周期 | `Get` / `Watch` 走内存字典，无真正的调度 |
-| `Explain` 成本预估 | 返回固定值 |
+| `Explain` 成本预估 | 参考实现估不出来，字段不设。返回 0 或一个写死的常量都是会被照着显示出来的谎话 |
 | Arrow 结果编码 | 协议已定义，未实现 |
 | SDK 代码生成 | schema 已就位，未接生成器 |
 | 除零与 decimal 舍入的实际计算 | 语义已规范（[语义细则](semantics.md)），无引擎实现；时间求值已在 `RelativeTimeEvaluator` 落地 |

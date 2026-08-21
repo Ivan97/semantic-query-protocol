@@ -207,7 +207,15 @@ export interface QueryResponse {
 export interface QueryStats {
   rowCount: number;
   elapsedMs: number;
-  bytesScanned: number;
+  /**
+   * 扫描字节数。**`null` 表示不知道，不是 0。**
+   *
+   * 这个字段此前恒为 0 —— 没有任何执行器真的量过。于是「扫了 0 字节」与
+   * 「不知道扫了多少」在结构上是同一个值，任何基于它的成本闸门都会一律放行。
+   *
+   * 界面上 `null` 该显示「—」而不是「0 B」：后者会让人以为这是个不花钱的查询。
+   */
+  bytesScanned: number | null;
   /** 结果被截断。`truncatedBy` 说明是被谁截的（requestLimit / 模型上限 / …）。 */
   truncated?: boolean;
   truncatedBy?: string | null;

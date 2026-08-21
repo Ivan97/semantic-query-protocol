@@ -129,8 +129,11 @@ public final class JdbcExecutor implements QueryExecutor {
                 } else if (cap > 0 && rows >= cap) {
                     by = TruncatedBy.POLICY_LIMIT;
                 }
-                QueryStats stats = new QueryStats(rows, by != null, by,
-                        by == TruncatedBy.REQUEST_LIMIT ? next : null, 0, elapsedMs);
+                // 字节数【说不知道】而不是报 0：JDBC 这条路上没有任何东西
+                // 量得出扫了多少字节。报 0 的话，下游任何「扫超了就拦」的闸门
+                // 都会一律放行，而且看起来它是在正常工作的
+                QueryStats stats = QueryStats.withoutByteCount(rows, by != null, by,
+                        by == TruncatedBy.REQUEST_LIMIT ? next : null, elapsedMs);
 
                 return QueryResponse.succeeded(queryId, null,
                         new QueryResult(schema, columns), stats, List.of());

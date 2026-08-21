@@ -326,6 +326,45 @@ class JdbcExecutionTest {
      * 发明一条引擎并不施加的限制，而收益只是把一个已经会报错的情形提前报错。
      * 真要做，它属于引擎画像（方言四分法 ②）而不是协议层的硬编码。
      */
+    /**
+     * 真跑一条查询，看信封里的成本数字诚不诚实。
+     *
+     * <p>JDBC 这条路上没有任何东西量得出扫了多少字节 —— 那就<b>说不知道</b>。
+     * 上面那些 SDK 用例证明的是「{@code QueryStats} 装得下不知道」，
+     * 这一条证明的是「执行器真的这么报」。两件事，前者不蕴含后者。
+     *
+     * <p>{@code elapsedMs} 反过来：它是实测的，所以必须是个真数。
+     */
+    @org.junit.jupiter.api.Test
+    void executionReportsAnUnknownByteCountNotZero() throws Exception {
+        org.junit.jupiter.api.Assumptions.assumeTrue(unavailableReason() == null,
+                "引擎不可用，跳过");
+
+        for (Engine e : ENGINES) {
+            Dialect dialect = dialectOf(e.family());
+            ModelSpec model = modelFor("hotel_trade", dialect);
+            String json = """
+                { "model": "hotel_trade",
+                  "select": [ { "kind": "dimension", "field": "city", "as": "city" },
+                              { "kind": "measure", "measure": "gmv", "as": "gmv" } ],
+                  "page": { "limit": 10 },
+                  "context": { "tenant": "t", "actor": "a", "purpose": "cost" } }
+                """;
+            ValidationResult vr = new QueryValidator(new ModelRegistry().register(model))
+                    .validate(M.readTree(json));
+            assertTrue(vr.valid(), () -> "用例本身没通过校验: " + vr.violations());
+
+            QueryResponse resp = JdbcExecutor.forUrl(e.url(), e.user(), e.password(), dialect)
+                    .execute(vr.query(), model, "test_cost_" + e.family());
+
+            assertTrue(resp.succeeded(), () -> e.family() + " 执行失败: " + resp.errorOpt());
+            assertNull(resp.stats().bytesScanned(),
+                    e.family() + " 没量过字节数，就该说不知道而不是报 0");
+            assertTrue(resp.stats().elapsedMs() >= 0, "耗时是实测的");
+            assertEquals(3, resp.stats().rowCount());
+        }
+    }
+
     @org.junit.jupiter.api.Test
     void longAliasCollisionOnPostgresFailsLoudlyRatherThanSilently() throws Exception {
         org.junit.jupiter.api.Assumptions.assumeTrue(unavailableReason() == null,

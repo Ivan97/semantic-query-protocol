@@ -53,8 +53,8 @@ cd web && npm install && npm run dev                  # 控制台前端 :5173
 单独运行：
 
 ```bash
-cd java   && mvn test                                  # 488 项
-cd python && ./.venv/bin/python -m pytest -q           # 387 项
+cd java   && mvn test                                  # 493 项
+cd python && ./.venv/bin/python -m pytest -q           # 388 项
 cd python && ./.venv/bin/python -m sqp.server          # gRPC 服务，默认 :50051
 cd python && ./.venv/bin/python -m sqp.gateway         # 紧凑绑定 HTTP 网关，默认 :8080
 ```
@@ -236,8 +236,8 @@ gRPC 在 status 非 OK 时会丢弃响应体，而错误信封（含 JSON Pointe
 ## 测试
 
 ```
-Java   488 项  （protocol 322 + sdk 31 + engine-jdbc 126 + console 9）
-Python 387 项
+Java   493 项  （protocol 322 + sdk 35 + engine-jdbc 127 + console 9）
+Python 388 项
 ```
 
 `conformance/` 里 **166 条跨语言用例**驱动两个实现（另有 46 条执行用例仅 Java 侧跑）。
@@ -274,7 +274,7 @@ MySQL 的 `CONCAT` 传染 NULL —— 照函数名翻译会得到一个合法、
 |---|---|
 | 真实执行引擎 | **MySQL 与 PostgreSQL 已接通**（`JdbcExecutor` + Docker 容器），38 条执行用例 × 2 个引擎逐行比对结果。生产级引擎（MaxCompute 等）仍需集群与授权；Python 侧的 `EchoExecutor` 仍是造假数据 |
 | 异步任务生命周期 | `Get` / `Watch` 走内存字典，无真正调度 |
-| `Explain` 成本预估 | 返回固定值 |
+| `Explain` 成本预估 | 参考实现估不出来，因此**明说估不出来**（字段不设）。此前 Java 返回 0、Python 返回写死的 4.2e9 |
 | Arrow 结果编码 | 协议已定义，未实现 |
 | 紧凑绑定的执行 | 解析与校验已实现；网关未接执行引擎 |
 | `maxOffset` 执行 | 校验器不产生该错误，留给引擎（[原因](docs/api.md#关于-offset_exceeds_max)） |

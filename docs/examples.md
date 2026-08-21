@@ -453,11 +453,17 @@ book_quantity  ['gt', 'gte']
 
 ```python
 ex = stub.Explain(service_pb2.ValidateRequest(query=query))
-print(ex.estimated_bytes_scanned)   # 4200000000
-print(ex.query_hash)                # sha256:...
+print(ex.HasField("estimated_bytes_scanned"))   # False —— 参考实现给不出估算
+print(ex.query_hash)                            # sha256:...
 ```
 
-让前端能在按钮上标「预计扫描 4.2 GB」，把成本决策还给发起查询的人。
+协议的用意是让前端能在按钮上标「预计扫描 4.2 GB」，把成本决策还给发起查询的人。
+**但这个参考实现估不出来，所以它说不出来** —— 字段不设，`HasField` 为 `False`。
+
+> 这段示例此前印的是 `print(ex.estimated_bytes_scanned) # 4200000000`，
+> 而那个数字是服务端**写死**的。文档把一个编出来的常量当成真实输出展示，
+> 比留空更糟：照着抄的人会以为这个 API 真的会算成本。
+> Java 侧当时返回的是 `0`，同一个字段两个实现两种错法。
 
 ---
 

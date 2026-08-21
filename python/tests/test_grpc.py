@@ -174,11 +174,36 @@ def test_successful_submit_carries_no_violations(stub):
     assert resp.error.code == ""
 
 
-def test_explain_estimates_before_executing(stub):
+def test_explain_says_it_cannot_estimate_rather_than_making_one_up(stub):
+    """参考实现给不出成本估算，那就说不出 —— 不是返回 0，更不是编一个。
+
+    这条用例此前是 ``assert resp.estimated_bytes_scanned > 0``，
+    钉住的恰恰是服务端写死的那个 4_200_000_000。**一条用例可以把谎话钉牢**：
+    只要断言写成「必须大于 0」，那个凭空编出来的数字就永远不会被改掉。
+
+    optional 让「不知道」和「0」分得开 —— 没有它，proto3 标量的默认值
+    不上线，两者在 wire 上就是同一个东西。
+    """
     resp = stub.Explain(service_pb2.ValidateRequest(query=_valid_query()))
     assert resp.valid is True
-    assert resp.estimated_bytes_scanned > 0
+    assert resp.HasField("estimated_bytes_scanned") is False
+    assert resp.HasField("estimated_elapsed_ms") is False
+    # 取值仍然是 0 —— 正因为取值分不出来，才必须靠 presence 分
+    assert resp.estimated_bytes_scanned == 0
     assert resp.query_hash.startswith("sha256:")
+
+
+def test_submit_stats_say_bytes_scanned_is_unknown_not_zero(stub):
+    """执行器没量过字节数，信封里就得是「不知道」。
+
+    报 0 的话，下游任何「扫超了就拦」的闸门都会一律放行，
+    而且看起来它是在正常工作的。
+    """
+    resp = stub.Submit(service_pb2.SubmitRequest(query=_valid_query()))
+    assert resp.status == service_pb2.QUERY_STATUS_SUCCEEDED
+    assert resp.stats.HasField("bytes_scanned") is False
+    # elapsed_ms 是真的量出来的，所以它没有 optional，也不该有
+    assert resp.stats.elapsed_ms >= 0
 
 
 def test_get_model_exposes_field_capabilities(stub):

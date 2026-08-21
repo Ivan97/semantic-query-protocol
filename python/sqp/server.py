@@ -98,6 +98,8 @@ class EchoExecutor(QueryExecutor):
             query_id=query_id,
             status=service_pb2.QUERY_STATUS_SUCCEEDED,
             result=service_pb2.QueryResult(schema=schema, columns=columns),
+            # bytes_scanned 不设 —— EchoExecutor 造的是假数据，更没量过字节。
+            # 报 0 会让下游任何「扫超了就拦」的闸门一律放行
             stats=service_pb2.QueryStats(row_count=3, truncated=False, elapsed_ms=1),
         )
 
@@ -226,11 +228,13 @@ class QueryService(service_pb2_grpc.QueryServiceServicer):
             return service_pb2.ExplainResponse(
                 valid=False, violations=[_error_pb(x) for x in items],
                 query_hash=_query_hash(request.query))
+        # 两个预估【一个都不设】。此前这里写死 4_200_000_000 / 180_000 ——
+        # 前端会照着显示「将扫描 4.2 GB，预计 3 分钟」，一个凭空编出来的具体数字，
+        # 比返回 0 更容易被当真。而 Java 侧当时返回的是 0：同一个字段，
+        # 两个实现两种错法。现在两边都是「不设」= 给不出估算。
         return service_pb2.ExplainResponse(
             valid=True,
             plan="(reference implementation: no physical plan)",
-            estimated_bytes_scanned=4_200_000_000,
-            estimated_elapsed_ms=180_000,
             query_hash=_query_hash(request.query),
         )
 

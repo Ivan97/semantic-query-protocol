@@ -48,7 +48,8 @@ const LATENCY_MS = 120;
 const EMPTY_STATS = {
   rowCount: 0,
   elapsedMs: 0,
-  bytesScanned: 0,
+  // mock 同样没量过字节 —— null = 不知道。发 0 的话，mock 会比真后端更「自信」
+  bytesScanned: null,
   truncated: false,
   truncatedBy: null,
   nextCursor: null,
@@ -285,7 +286,7 @@ export const mockApi: SqpApi = {
         truncated,
         truncatedBy,
         nextCursor,
-        bytesScanned: 0,
+        bytesScanned: null,
         elapsedMs: 12,
       },
       // 成功时恒为空数组，不是省略 —— 调用方不必区分「没有问题」与「没这个字段」
