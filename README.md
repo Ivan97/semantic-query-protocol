@@ -53,8 +53,8 @@ cd web && npm install && npm run dev                  # 控制台前端 :5173
 单独运行：
 
 ```bash
-cd java   && mvn test                                  # 380 项
-cd python && ./.venv/bin/python -m pytest -q           # 293 项
+cd java   && mvn test                                  # 435 项
+cd python && ./.venv/bin/python -m pytest -q           # 356 项
 cd python && ./.venv/bin/python -m sqp.server          # gRPC 服务，默认 :50051
 cd python && ./.venv/bin/python -m sqp.gateway         # 紧凑绑定 HTTP 网关，默认 :8080
 ```
@@ -151,6 +151,7 @@ conformance/        跨语言一致性套件
   partition-cases.json        分区裁剪约束 12 条用例
   hint-cases.json             执行提示白名单 12 条用例
   lint-cases.json             模型定义 lint 30 条用例
+  hash-cases.json             规范形式与指纹 7 条用例
   execution-cases.json        执行 38 条用例 × 2 个引擎 —— 断言【结果集】
 
 docker/             MySQL + Postgres：compose + 建表 + 种子数据
@@ -235,11 +236,14 @@ gRPC 在 status 非 OK 时会丢弃响应体，而错误信封（含 JSON Pointe
 ## 测试
 
 ```
-Java   380 项  （protocol 265 + engine-jdbc 106 + console 9）
-Python 293 项  （149 条用例 + 91 条 schema 对账 + 36 项专项 + 17 项 gRPC/网关）
+Java   435 项  （protocol 298 + sdk 22 + engine-jdbc 106 + console 9）
+Python 356 项
 ```
 
-两个实现在全部 149 条用例上逐字节一致：紧凑绑定连**脱糖产出的规范形式**
+`conformance/` 里 **156 条跨语言用例**驱动两个实现（另有 38 条执行用例仅 Java 侧跑）。
+其余是各语言自有的专项测试：schema 对账、gRPC / 网关、writer 的 round-trip 与幂等。
+
+两个实现在全部 156 条用例上逐字节一致：紧凑绑定连**脱糖产出的规范形式**
 都完全相同，能力校验连 **warnings** 都完全相同。
 
 **schema 是可执行契约**：两个语言各自的 JSON Schema 校验器，对全部 91 条查询的

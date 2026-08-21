@@ -79,6 +79,22 @@ message QueryResponse {
 
 有测试验证：改 `purpose` 和 `wait_ms` 后 hash 不变。
 
+**「确定性序列化」指的是规范形式 writer 的输出**，不是某个实现的内部表示。
+契约钉在 `conformance/hash-cases.json` 里，两个语言各自跑，且三个字段
+（`canonical` / `semanticCanonical` / `queryHash`）都能用 `sha256sum` 手工复核：
+
+```
+$ printf '%s' '{"model":"hotel_trade","select":[{"kind":"dimension","field":"city","as":"city"}]}' \
+    | shasum -a 256 | cut -c1-16
+eb13780f269471dd
+```
+
+> **这一条曾经是假的。** Java 侧算的是 Java record 的 `toString()` 拼接，
+> Python 侧算的是 protobuf 字节 —— 字段名、`sha256:` 前缀都一样，值永远对不上。
+> 而它是拿来做结果缓存与幂等键的：跨实现不一致意味着缓存永远不命中；
+> 更糟的是给某个 record 改个字段名，全世界的指纹就都变了，
+> 幂等键跟着变意味着一次重构会让重试重新执行。
+
 ## Java 接口
 
 ### QueryService —— 六方法零重载

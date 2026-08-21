@@ -23,6 +23,7 @@ from .lint import ModelLintResult, lint
 from .errors import (ErrorCategory, ErrorCode, ValidationWarning, Violation,
                      Violations, WarningCode)
 from .reader import QueryReader
+from .writer import canonical_string, query_hash, write
 from .spec import (
     Capability, CapabilitySupport, EngineSpec, ExprCall, ExprColumn, ExprConst,
     ExprFieldRef, ExprNative, FieldSpec, Limits, ModelRegistry,
@@ -32,6 +33,7 @@ from .spec import (
 
 __all__ = [
     "QueryValidator", "ValidationResult", "QueryReader", "compatible", "covers",
+    "write", "canonical_string", "query_hash",
     "lint", "ModelLintResult",
     "CompactParser", "CompactResult",
     "ErrorCode", "ErrorCategory", "Violation", "Violations",

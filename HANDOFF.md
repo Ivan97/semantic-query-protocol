@@ -25,8 +25,8 @@ gRPC 服务端 + HTTP 网关 + SQL 方言层 + 跨语言一致性套件。
 ## 2. 当前状态
 
 ```
-Java   380 项测试   Python 293 项测试   全绿
-187 条一致性用例（149 条跨语言 + 38 条执行，执行侧跑两个引擎）
+Java   435 项测试   Python 356 项测试   全绿
+194 条一致性用例（156 条跨语言 + 38 条执行，执行侧跑两个引擎）
 64 个错误码 / 6 个告警码，63 个被用例覆盖（未覆盖的只有 OFFSET_EXCEEDS_MAX，见 §8）
 Java 拆成四个 Maven 模块，依赖单向
 ```
@@ -34,7 +34,7 @@ Java 拆成四个 Maven 模块，依赖单向
 | 模块 | 状态 |
 |---|---|
 | 协议定义（proto + JSON Schema） | ✅ |
-| 规范形式绑定（Canonical JSON） | ✅ 双语言，**只有读没有写**（见 §8） |
+| 规范形式绑定（Canonical JSON） | ✅ 双语言，读写双向。指纹算的就是 writer 的输出，两个语言逐字节相同 |
 | 紧凑形式绑定（query string） | ✅ 双语言 + HTTP 网关 |
 | protobuf 绑定 | ✅ Python（gRPC 服务端） |
 | 校验器 | ✅ 双语言，结构 + 语义两趟 |
@@ -130,7 +130,7 @@ curl "localhost:8080/v1/models/hotel_trade/rows?select=city&mobile.op=like&mobil
 schema/          JSON Schema —— 可执行契约，不是文档摆设
 engines/         引擎画像，由 Java Dialect 导出
 proto/sqp/v1/    protobuf 定义 + gRPC 服务
-conformance/     149 条跨语言用例 + 38 条执行用例 + 3 个模型 fixture   ← 核心资产
+conformance/     156 条跨语言用例 + 38 条执行用例 + 3 个模型 fixture   ← 核心资产
 java/            四个 Maven 模块（见 §2）
   protocol/        协议层。不知道任何引擎的存在
   sdk/             接口与信封 DTO
@@ -433,6 +433,38 @@ Postgres  ERROR       column "hotel_trade.member_level" must appear in the GROUP
 **教训**：记在待办里的「补法」是当时的判断，不是结论。真动手之前先用探针
 确认缺口的边界 —— 这次探针把改动面从「谓词层协议变更」缩到「模型层加一个形态」。
 
+### 第十轮：三个都叫 queryHash，三个都不一样
+
+做规范形式 writer 时顺手看了一眼 `queryHash` —— 它在文档里叫
+「规范形式的确定性指纹」，用途写着结果缓存、并发查询合并、审计。
+实际上仓库里有<b>三套</b>互不相干的算法：
+
+| 在哪 | 指纹算的是什么 |
+|---|---|
+| Java `ValidatingQueryService` | `q.model() + "\|" + q.select() + ...` —— **Java record 的 `toString()`** |
+| Python `server.py` | protobuf `SerializeToString(deterministic=True)` 的字节 |
+| 两侧紧凑解析器 | 各自构建了规范 JSON，但没人拿它算指纹 |
+
+字段名一样、`sha256:` 前缀一样、文档一样，值永远对不上。三个问题：
+
+1. **跨实现对不上** —— 同一个查询走 Java 网关和走 Python gRPC，缓存键不同
+2. **不是规范形式的指纹** —— 一个是 Java 实现细节，一个是 protobuf 绑定细节
+3. **给 record 改个字段名，全世界的指纹就变了** —— 而幂等键是
+   `tenant + actor + key + hash`，指纹一变，重试就会重新执行
+
+writer 正好是缺的那块：指纹应当算<b>规范形式串</b>的 SHA-256，那个串两个语言
+必须逐字节相同。契约钉在 `conformance/hash-cases.json`，三个字段都能用
+`sha256sum` 手工复核 —— 指纹不该是只有实现自己知道的魔数。
+
+**验证方式值得记**：两个 writer 是分别照着同一份规则写的，没有互相抄。
+Java 侧第一次跑就与 Python 侧逐字节相同 —— 如果是先写一个再让另一个对齐，
+这个测试就只证明了「抄对了」。
+
+另外一条：writer 的判据也不是新编的。紧凑绑定脱糖出来的规范形式
+（`compact-cases.json` 里的 `canonical`）必须是 writer 的<b>不动点</b> ——
+那 12 条向量早就在，两个语言早就对着它们跑绿。拿它当判据，
+等于让 writer 与已经立住的契约对齐，而不是自己发明一个「规范」。
+
 ---
 
 ## 7. 已知的坑（我踩过的）
@@ -444,6 +476,7 @@ Postgres  ERROR       column "hotel_trade.member_level" must appear in the GROUP
 | MySQL 8.4 移除了 `--skip-character-set-client-handshake` | 连变量形态也没了，服务端堵不住，只能在 init 脚本里 `SET NAMES utf8mb4` |
 | `mvn exec:java` 用的是本地仓库的 jar | 改完 engine-jdbc 后不 `install` 就起 console，跑的还是旧代码。现象是「代码明明改了但行为没变」。`scripts/console.sh` 里已经带上 install |
 | 字符串断言证明不了 SQL 是对的 | 三个此前全绿的缺陷都是执行用例抓出来的，见 §6 末尾 |
+| **同名字段不代表同一个东西** | 三处 `queryHash`、同样的 `sha256:` 前缀、同样的文档，算法完全不同。**跨实现的契约要有用例钉，光有文档不算数** |
 | **待办里写的「补法」不是结论** | 是记录当时的判断。`cluster` 那条记着「在度量谓词上加查询期标记」，真去做才发现诊断错了、正确补法小一个数量级。**动手前先用探针确认缺口边界** |
 | **驱动的元数据会理直气壮地说错** | pgjdbc 对无约束 `numeric` 报 `scale=0`，连真的是 2 位的 `SUM` 也报 0；MySQL 同样的查询报得准。**一处准一处不准就等于不能用** —— 照抄会给调用方一个自信的谎话。要自述精度就从送出去的字符串里数 |
 | **`valid: true` 不等于「跑得起来」** | `cases.json` 断言的是校验器的裁决，不是查询的可执行性。旗舰用例 `valid/full-query` 因此绿了很久，而它生成的 SQL 两个引擎都不接受。**展示性的用例尤其要配执行用例** —— 它是别人照着抄的那一份 |
@@ -466,7 +499,6 @@ Postgres  ERROR       column "hotel_trade.member_level" must appear in the GROUP
 | 项 | 为什么没做 |
 |---|---|
 | 生产级执行引擎 | **MySQL 已接通**（`JdbcExecutor` + Docker）。MaxCompute 这类仍需集群与授权，因此它的方言只能继续靠字符串断言 + 人工审 —— 这个不对称是要接受的 |
-| 规范形式 writer | Java 只有 `QueryReader`（JSON → Query），没有反向的。因此 `Query` 回写不成 JSON，控制台的 explain 只能返回 AST 树而不是加固后的规范形式。补上它不难，且能顺带做 round-trip 用例 |
 | Python 侧执行 | `EchoExecutor` 仍按 select 形状造假数据。Python 没有方言层（这是刻意的），要执行就得先决定方言层是否跨语言 |
 | **MySQL 游标是 offset，且不要求 ORDER BY** | 游标里编的就是行偏移，把 offset 的全部不稳定性继承了（并发写、优化器换计划都会让两次 LIMIT/OFFSET 的行序不同），只是套了层 base64。改成 keyset 分页要求游标编排序键值、且拒绝无全序 ORDER BY 的查询 —— 是设计变更，不该顺手做 |
 | **`bytesScanned` 恒为 0** | 「扫了 0 字节」与「不知道扫了多少」在结构上分不开，任何基于它的成本闸门都会一律放行。协议在别处的态度是三态而不是二态，这里也该是 null。但 `QueryStats` 用的是 `long` 不是 `Long`，改成可空是 SDK 的形状变更 |
@@ -666,11 +698,8 @@ MySQL 只能用 `SUBSTRING_INDEX` 凑，而越界时 `split_part` 给空串、�
 
 0. **[Phase 3：`DatePart` 抽取](#functions)** —— 唯一一件已经写好规格、直接能开工的。
    是协议变更（双语言校验器 + `conformance/cases.json` 逐字节一致 + 三个方言 + 执行用例）
-1. **规范形式 writer** —— 纯工程，且能顺带做 JSON → Query → JSON 的 round-trip 用例，
-   补上协议绑定目前只有单向的缺口。控制台的 explain 也就能返回真正的加固后查询
-2. **SDK 生成** —— schema 已就位，纯工程
-3. **Arrow 编码** —— 纯工程。现在有真数据了，这件事才有意义
-4. **异步生命周期** —— 需要决定用什么做任务存储。同样，有了真引擎才谈得上「长任务」
+1. **SDK 生成** —— schema 已就位，纯工程
+3. **异步生命周期** —— 需要决定用什么做任务存储。同样，有了真引擎才谈得上「长任务」
 5. **接生产引擎** —— 仍然卡在你的环境与授权上。但本地 MySQL 已经把
    「生成的 SQL 到底对不对」这个最大的未验证假设消掉了大半
 

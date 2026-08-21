@@ -276,6 +276,18 @@ AST 压根没建起来）。
 3. `valid:false` 时 `sql` 为 `null`——**校验不过就没有 SQL**，
    不存在「先生成再检查」的顺序。
 
+### explain 的两个规范形式
+
+`canonical` 是**调用方原样的查询标准化之后**的样子 —— 键序固定、可省的省掉。
+「把手敲的 JSON 或紧凑写法换成规范形式」这个需求由它回答，界面上适合放个「复制」。
+
+`hardenedCanonical` 是**加固之后**的：注入了行级安全谓词、补齐了约束。
+它与 `hardenedAst` 是同一份内容的两种呈现 —— 树给人看结构，规范形式给人复制走。
+
+> `hardenedCanonical` **包含行级安全谓词**。这是开发控制台的有意选择：
+> 使用者要拿它确认行级安全到底生效了没有。生产实现的 Explain 不该这么返回，
+> `GetModel` 那边也刻意只说 `hasRowFilter` 而不给谓词本身。
+
 ## 7. `POST /api/query`
 
 请求 `{ "query": {...}, "dialect": "mysql", "idempotencyKey": null }`，响应：

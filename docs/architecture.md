@@ -93,7 +93,8 @@ conformance/
   partition-cases.json        分区裁剪约束     12 条
   hint-cases.json             执行提示白名单    12 条
   lint-cases.json             模型定义 lint    30 条
-                                       合计  149 条
+  hash-cases.json             规范形式与指纹    7 条
+                                       合计  156 条
   execution-cases.json        执行           38 条 × 2 个引擎（仅 Java）
 ```
 

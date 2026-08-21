@@ -1,0 +1,202 @@
+{
+  "note": "规范形式 writer 与查询指纹的跨语言契约。canonical 是 writer 必须逐字节写出的串；semanticCanonical 是指纹算的那个串（context 与 options 不参与，它们不改变结果）；queryHash 是 sha256(semanticCanonical) 的前 8 字节。三者都可以用 sha256sum 手工复核。",
+  "whyItMatters": "queryHash 是拿来做结果缓存与幂等键的。此前 Java 侧算的是 record.toString() 拼接、Python 侧算的是 protobuf 字节，字段名都叫 queryHash 而值永远对不上；而且给 record 改个字段名，全世界的指纹就都变了——幂等键跟着变意味着重试会重新执行。",
+  "cases": [
+    {
+      "name": "hash/minimal",
+      "why": "最小查询。没有 where / orderBy / page / options —— 可省的段一个都不出现。",
+      "query": {
+        "model": "hotel_trade",
+        "select": [
+          {
+            "kind": "dimension",
+            "field": "city",
+            "as": "city"
+          }
+        ],
+        "context": {
+          "tenant": "fliggy",
+          "actor": "user:1",
+          "purpose": "demo"
+        }
+      },
+      "canonical": "{\"model\":\"hotel_trade\",\"select\":[{\"kind\":\"dimension\",\"field\":\"city\",\"as\":\"city\"}],\"context\":{\"tenant\":\"fliggy\",\"actor\":\"user:1\",\"purpose\":\"demo\"}}",
+      "semanticCanonical": "{\"model\":\"hotel_trade\",\"select\":[{\"kind\":\"dimension\",\"field\":\"city\",\"as\":\"city\"}]}",
+      "queryHash": "sha256:eb13780f269471dd"
+    },
+    {
+      "name": "hash/key-order-is-normalized",
+      "why": "调用方按任意键序写，规范形式必须相同。这条与上一条【查询语义完全一样】，只是键序被打乱 —— 所以两条的 canonical 与 queryHash 必须逐字节相同。",
+      "query": {
+        "context": {
+          "purpose": "demo",
+          "actor": "user:1",
+          "tenant": "fliggy"
+        },
+        "select": [
+          {
+            "as": "city",
+            "field": "city",
+            "kind": "dimension"
+          }
+        ],
+        "model": "hotel_trade"
+      },
+      "canonical": "{\"model\":\"hotel_trade\",\"select\":[{\"kind\":\"dimension\",\"field\":\"city\",\"as\":\"city\"}],\"context\":{\"tenant\":\"fliggy\",\"actor\":\"user:1\",\"purpose\":\"demo\"}}",
+      "semanticCanonical": "{\"model\":\"hotel_trade\",\"select\":[{\"kind\":\"dimension\",\"field\":\"city\",\"as\":\"city\"}]}",
+      "queryHash": "sha256:eb13780f269471dd"
+    },
+    {
+      "name": "hash/unicode-is-not-escaped",
+      "why": "非 ASCII 原样写出，不转成 \\uXXXX —— 两边的序列化形态必须一致，否则同一个查询算出的指纹不同。",
+      "query": {
+        "model": "hotel_trade",
+        "select": [
+          {
+            "kind": "dimension",
+            "field": "city",
+            "as": "city"
+          }
+        ],
+        "where": {
+          "type": "eq",
+          "field": "city",
+          "value": {
+            "t": "string",
+            "v": "北京"
+          }
+        },
+        "context": {
+          "tenant": "fliggy",
+          "actor": "user:1",
+          "purpose": "demo"
+        }
+      },
+      "canonical": "{\"model\":\"hotel_trade\",\"select\":[{\"kind\":\"dimension\",\"field\":\"city\",\"as\":\"city\"}],\"where\":{\"type\":\"eq\",\"field\":\"city\",\"value\":{\"t\":\"string\",\"v\":\"北京\"}},\"context\":{\"tenant\":\"fliggy\",\"actor\":\"user:1\",\"purpose\":\"demo\"}}",
+      "semanticCanonical": "{\"model\":\"hotel_trade\",\"select\":[{\"kind\":\"dimension\",\"field\":\"city\",\"as\":\"city\"}],\"where\":{\"type\":\"eq\",\"field\":\"city\",\"value\":{\"t\":\"string\",\"v\":\"北京\"}}}",
+      "queryHash": "sha256:4953bc0235facfe9"
+    },
+    {
+      "name": "hash/unbounded-between-keeps-both-keys",
+      "why": "「键缺失」与「显式无界」是两件事。upper 写成 null 而不是省略，包含性两个键都写 —— 没写和写 false 在协议里同义，指纹不能依赖调用方写没写。",
+      "query": {
+        "model": "hotel_trade",
+        "select": [
+          {
+            "kind": "measure",
+            "measure": "gmv",
+            "as": "g"
+          }
+        ],
+        "where": {
+          "type": "between",
+          "field": "gmv",
+          "lower": {
+            "t": "decimal",
+            "v": "100"
+          },
+          "upper": null,
+          "lowerInclusive": true,
+          "upperInclusive": false
+        },
+        "context": {
+          "tenant": "fliggy",
+          "actor": "user:1",
+          "purpose": "demo"
+        }
+      },
+      "canonical": "{\"model\":\"hotel_trade\",\"select\":[{\"kind\":\"measure\",\"measure\":\"gmv\",\"as\":\"g\"}],\"where\":{\"type\":\"between\",\"field\":\"gmv\",\"lower\":{\"t\":\"decimal\",\"v\":\"100\"},\"upper\":null,\"lowerInclusive\":true,\"upperInclusive\":false},\"context\":{\"tenant\":\"fliggy\",\"actor\":\"user:1\",\"purpose\":\"demo\"}}",
+      "semanticCanonical": "{\"model\":\"hotel_trade\",\"select\":[{\"kind\":\"measure\",\"measure\":\"gmv\",\"as\":\"g\"}],\"where\":{\"type\":\"between\",\"field\":\"gmv\",\"lower\":{\"t\":\"decimal\",\"v\":\"100\"},\"upper\":null,\"lowerInclusive\":true,\"upperInclusive\":false}}",
+      "queryHash": "sha256:ba67ea93474f0a49"
+    },
+    {
+      "name": "hash/context-and-options-do-not-change-the-fingerprint",
+      "why": "指纹只覆盖语义段。这条带了 options，canonical 里有它，但 queryHash 必须与 hash/minimal 相同 —— options 不改变结果。",
+      "query": {
+        "model": "hotel_trade",
+        "select": [
+          {
+            "kind": "dimension",
+            "field": "city",
+            "as": "city"
+          }
+        ],
+        "context": {
+          "tenant": "fliggy",
+          "actor": "user:1",
+          "purpose": "demo"
+        },
+        "options": {
+          "waitMs": 3000,
+          "timeoutMs": 60000
+        }
+      },
+      "canonical": "{\"model\":\"hotel_trade\",\"select\":[{\"kind\":\"dimension\",\"field\":\"city\",\"as\":\"city\"}],\"context\":{\"tenant\":\"fliggy\",\"actor\":\"user:1\",\"purpose\":\"demo\"},\"options\":{\"waitMs\":3000,\"timeoutMs\":60000}}",
+      "semanticCanonical": "{\"model\":\"hotel_trade\",\"select\":[{\"kind\":\"dimension\",\"field\":\"city\",\"as\":\"city\"}]}",
+      "queryHash": "sha256:eb13780f269471dd"
+    },
+    {
+      "name": "hash/hints-are-sorted-by-name",
+      "why": "hints 是映射，迭代顺序不该泄漏成指纹的一部分。写入顺序 splitSize 在前，规范形式里 priority 必须在前。",
+      "query": {
+        "model": "hotel_trade_mc",
+        "select": [
+          {
+            "kind": "measure",
+            "measure": "gmv",
+            "as": "g"
+          }
+        ],
+        "context": {
+          "tenant": "fliggy",
+          "actor": "user:1",
+          "purpose": "demo"
+        },
+        "options": {
+          "hints": {
+            "splitSize": 256,
+            "priority": 3
+          }
+        }
+      },
+      "canonical": "{\"model\":\"hotel_trade_mc\",\"select\":[{\"kind\":\"measure\",\"measure\":\"gmv\",\"as\":\"g\"}],\"context\":{\"tenant\":\"fliggy\",\"actor\":\"user:1\",\"purpose\":\"demo\"},\"options\":{\"hints\":{\"priority\":3,\"splitSize\":256}}}",
+      "semanticCanonical": "{\"model\":\"hotel_trade_mc\",\"select\":[{\"kind\":\"measure\",\"measure\":\"gmv\",\"as\":\"g\"}]}",
+      "queryHash": "sha256:4015393abd435a07"
+    },
+    {
+      "name": "hash/relative-literal-keeps-anchor-and-tz",
+      "why": "相对时间字面量的 anchor 与 tz 都参与规范形式 —— 它们改变求值结果。",
+      "query": {
+        "model": "hotel_trade",
+        "select": [
+          {
+            "kind": "measure",
+            "measure": "gmv",
+            "as": "g"
+          }
+        ],
+        "where": {
+          "type": "between",
+          "field": "order_time",
+          "lower": {
+            "t": "relative",
+            "v": "-P7D",
+            "anchor": "today",
+            "tz": "Asia/Shanghai"
+          },
+          "upper": null,
+          "lowerInclusive": true,
+          "upperInclusive": false
+        },
+        "context": {
+          "tenant": "fliggy",
+          "actor": "user:1",
+          "purpose": "demo"
+        }
+      },
+      "canonical": "{\"model\":\"hotel_trade\",\"select\":[{\"kind\":\"measure\",\"measure\":\"gmv\",\"as\":\"g\"}],\"where\":{\"type\":\"between\",\"field\":\"order_time\",\"lower\":{\"t\":\"relative\",\"v\":\"-P7D\",\"anchor\":\"today\",\"tz\":\"Asia/Shanghai\"},\"upper\":null,\"lowerInclusive\":true,\"upperInclusive\":false},\"context\":{\"tenant\":\"fliggy\",\"actor\":\"user:1\",\"purpose\":\"demo\"}}",
+      "semanticCanonical": "{\"model\":\"hotel_trade\",\"select\":[{\"kind\":\"measure\",\"measure\":\"gmv\",\"as\":\"g\"}],\"where\":{\"type\":\"between\",\"field\":\"order_time\",\"lower\":{\"t\":\"relative\",\"v\":\"-P7D\",\"anchor\":\"today\",\"tz\":\"Asia/Shanghai\"},\"upper\":null,\"lowerInclusive\":true,\"upperInclusive\":false}}",
+      "queryHash": "sha256:934482882f9c5ac6"
+    }
+  ]
+}

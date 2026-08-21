@@ -27,6 +27,7 @@ from .validator import ModelRegistry, QueryValidator, ValueType
 from .validator.ast import DimensionProjection, MeasureProjection
 from .validator.errors import ErrorCategory, Violations
 from .validator.proto_adapter import query_from_pb
+from .validator.writer import query_hash
 
 # 错误类别 -> gRPC status code。让哑客户端与中间代理也能正确处理。
 _GRPC_STATUS = {
@@ -306,13 +307,31 @@ def _query_hash(pbq) -> str:
     """规范形式的确定性指纹。
 
     只覆盖语义段：context 与 options 不参与，因为它们不改变结果。
+
+    这里曾经算的是 **protobuf 字节**（``SerializeToString(deterministic=True)``）。
+    那个值有两个问题，而它是拿来做结果缓存与幂等键的：
+
+    * **跨实现对不上。** Java 侧同名的 ``queryHash`` 算的是 record 的
+      ``toString()`` 拼接，两边永远不会相等 —— 而字段名、前缀都一样，
+      看上去像是同一个东西
+    * **它是 protobuf 绑定的指纹，不是规范形式的指纹。** 同一个查询走
+      规范形式 JSON 进来和走 gRPC 进来，指纹本该相同
+
+    现在两边都算 :func:`sqp.validator.writer.query_hash` —— 规范形式串的
+    SHA-256。契约钉在 ``conformance/hash-cases.json`` 里，两个语言各自跑。
     """
-    semantic = query_pb2.Query()
-    semantic.CopyFrom(pbq)
-    semantic.ClearField("context")
-    semantic.ClearField("options")
-    digest = hashlib.sha256(semantic.SerializeToString(deterministic=True)).hexdigest()
-    return f"sha256:{digest[:16]}"
+    v = Violations()
+    q = query_from_pb(pbq, v)
+    if v:
+        # 形状都读不出来就没有规范形式可言。让它落回 protobuf 字节，
+        # 至少是确定性的 —— 而这条路上的请求本来就会被校验拒掉
+        semantic = query_pb2.Query()
+        semantic.CopyFrom(pbq)
+        semantic.ClearField("context")
+        semantic.ClearField("options")
+        digest = hashlib.sha256(semantic.SerializeToString(deterministic=True)).hexdigest()
+        return f"sha256:{digest[:16]}"
+    return query_hash(q)
 
 
 def _new_id() -> str:

@@ -5,6 +5,7 @@ import com.fasterxml.jackson.databind.node.ArrayNode;
 import com.fasterxml.jackson.databind.node.ObjectNode;
 import com.sun.net.httpserver.HttpExchange;
 import dev.sqp.api.*;
+import dev.sqp.json.QueryWriter;
 import dev.sqp.compact.CompactParser;
 import dev.sqp.compact.CompactResult;
 import dev.sqp.jdbc.JdbcExecutor;
@@ -104,6 +105,11 @@ final class QueryHandlers {
         Query q = r.result.query();
         out.put("queryHash", ValidatingQueryService.queryHash(q));
 
+        // 规范形式：调用方原样的查询，标准化之后写回去。
+        // 「把紧凑写法或手敲的 JSON 换成规范形式」是个真实需求，
+        // 而协议此前只有读没有写，这个问题答不了
+        out.set("canonical", QueryWriter.write(q));
+
         Query hardened = services.get(r.dialect).harden(q);
         boolean injected = hardened != q;
         out.put("rowFilterApplied", injected);
@@ -111,6 +117,13 @@ final class QueryHandlers {
         // 预览如果展示请求原样，使用者恰恰会拿它来确认「行级安全生效了没有」，
         // 而得到一个错误的答案
         out.set("hardenedAst", AstJson.of(hardened, r.model));
+        // 加固后的规范形式。与 hardenedAst 同一份内容的两种呈现：
+        // 树给人看结构，规范形式给人复制走。
+        //
+        // 注意它【包含行级安全谓词】—— 与上面那条同一个理由：
+        // 这是开发控制台，使用者要拿它确认行级安全到底生效了没有。
+        // 生产实现的 Explain 不该这么返回，GetModel 那边也刻意只说 hasRowFilter
+        out.set("hardenedCanonical", QueryWriter.write(hardened));
 
         SqlStatement stmt = executors.get(r.dialect).toSql(hardened, r.model);
         out.set("sql", sql(stmt));
