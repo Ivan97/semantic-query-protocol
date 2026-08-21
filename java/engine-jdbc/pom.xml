@@ -1,0 +1,48 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<project xmlns="http://maven.apache.org/POM/4.0.0"
+         xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+         xsi:schemaLocation="http://maven.apache.org/POM/4.0.0 http://maven.apache.org/xsd/maven-4.0.0.xsd">
+  <modelVersion>4.0.0</modelVersion>
+
+  <parent>
+    <groupId>dev.sqp</groupId>
+    <artifactId>sqp-parent</artifactId>
+    <version>1.0.0-SNAPSHOT</version>
+  </parent>
+
+  <artifactId>sqp-engine-jdbc</artifactId>
+  <name>Semantic Query Protocol :: JDBC Engine</name>
+  <description>
+    引擎侧：SQL 方言层与 JDBC 执行器。
+
+    【这个模块不是协议的一部分】。它是 Executor 内部的一层。
+    唯一从这里冒泡到协议层的东西是引擎画像（EngineSpec）——
+    能力声明决定「这个查询能不能被表达」，而那是校验期的问题，不是运行期的。
+
+    这里的测试是整个仓库唯一会真的连数据库的一组：SQL 生成此前只被字符串
+    断言覆盖，而字符串对不等于 SQL 合法，SQL 合法也不等于算得对。
+  </description>
+
+  <dependencies>
+    <dependency>
+      <groupId>dev.sqp</groupId>
+      <artifactId>sqp-protocol</artifactId>
+    </dependency>
+    <dependency>
+      <groupId>dev.sqp</groupId>
+      <artifactId>sqp-sdk</artifactId>
+    </dependency>
+
+    <!--
+      optional + runtime：JdbcExecutor 只用 JDK 自带的 java.sql，
+      驱动是运行期才需要的东西。标 optional 是为了不把「用 SQP」
+      和「必须依赖 MySQL」绑死 —— 换引擎的人不该被迫拖进这个 jar。
+    -->
+    <dependency>
+      <groupId>com.mysql</groupId>
+      <artifactId>mysql-connector-j</artifactId>
+      <scope>runtime</scope>
+      <optional>true</optional>
+    </dependency>
+  </dependencies>
+</project>

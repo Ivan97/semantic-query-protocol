@@ -1,0 +1,420 @@
+package dev.sqp;
+
+import com.fasterxml.jackson.databind.JsonNode;
+import com.fasterxml.jackson.databind.ObjectMapper;
+import com.fasterxml.jackson.databind.node.ObjectNode;
+import dev.sqp.api.Column;
+import dev.sqp.api.ColumnSchema;
+import dev.sqp.api.QueryResponse;
+import dev.sqp.api.SubmitRequest;
+import dev.sqp.api.ValidatingQueryService;
+import dev.sqp.jdbc.JdbcExecutor;
+import dev.sqp.json.ModelSpecReader;
+import dev.sqp.meta.ModelRegistry;
+import dev.sqp.meta.ModelSpec;
+import dev.sqp.model.CompareOp;
+import dev.sqp.model.Literal;
+import dev.sqp.model.Predicate;
+import dev.sqp.model.Query;
+import dev.sqp.sql.Dialect;
+import dev.sqp.sql.MaxComputeDialect;
+import dev.sqp.sql.MySqlDialect;
+import dev.sqp.sql.SqlStatement;
+import dev.sqp.validate.QueryValidator;
+import dev.sqp.validate.ValidationResult;
+import org.junit.jupiter.api.DynamicTest;
+import org.junit.jupiter.api.TestFactory;
+
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.sql.Connection;
+import java.sql.DriverManager;
+import java.util.ArrayList;
+import java.util.List;
+
+import static org.junit.jupiter.api.Assertions.*;
+
+/**
+ * 执行一致性：Dialect 生成的 SQL 交给真实 MySQL 跑，断言<b>结果集</b>。
+ *
+ * <p>在这组测试之前，SQL 生成只被字符串断言覆盖过。字符串断言能证明
+ * 「生成的字符串长这样」，证明不了三件事：
+ * <ol>
+ *   <li>这串 SQL 引擎能不能解析</li>
+ *   <li>解析了算得对不对</li>
+ *   <li>那些声明为 {@code emulated} 的能力，模拟得是否语义等价</li>
+ * </ol>
+ *
+ * <p>期望值全部可手算复核，见 {@code docker/mysql/init/02-seed.sql} 顶部的对照表。
+ * 期望值<b>不是跑一遍实现拿到的</b> —— 那样测的只是「实现和自己一致」。
+ *
+ * <p>数据库不可用时整组跳过而不是失败：这组测试需要
+ * {@code docker compose -f docker/compose.yaml up -d}，
+ * 不该让没起容器的人以为代码坏了。
+ */
+class JdbcExecutionTest {
+
+    private static final ObjectMapper M = new ObjectMapper();
+
+    /**
+     * 连接串必须显式声明字符集。
+     *
+     * <p>不声明时中文过滤会<b>静默匹配不到</b>：谓词合法、SQL 合法、执行成功、
+     * 返回空集。这是连接配置层面的同一类失败 —— 与协议里反复强调的那类一样，
+     * 失败是无声的。
+     */
+    private static final String URL = env("SQP_MYSQL_URL",
+            "jdbc:mysql://127.0.0.1:13306/sqp"
+            + "?characterEncoding=UTF-8&connectionCollation=utf8mb4_0900_ai_ci");
+    private static final String USER = env("SQP_MYSQL_USER", "root");
+    private static final String PASSWORD = env("SQP_MYSQL_PASSWORD", "sqp");
+
+    private static String env(String k, String fallback) {
+        String v = System.getenv(k);
+        return v == null || v.isBlank() ? fallback : v;
+    }
+
+    private static Path conformanceDir() {
+        for (String c : new String[]{"../conformance", "conformance", "../../conformance"}) {
+            Path p = Path.of(c);
+            if (Files.isDirectory(p)) return p;
+        }
+        throw new IllegalStateException("conformance/ not found");
+    }
+
+    /** 探活。连不上就整组跳过，并把原因说清楚。 */
+    private static String unavailableReason() {
+        try (Connection c = DriverManager.getConnection(URL, USER, PASSWORD)) {
+            return c.isValid(3) ? null : "连接无效";
+        } catch (Exception e) {
+            return e.getClass().getSimpleName() + ": " + e.getMessage();
+        }
+    }
+
+    private static Dialect dialectOf(String family) {
+        return switch (family) {
+            case "mysql" -> new MySqlDialect();
+            case "maxcompute" -> new MaxComputeDialect();
+            default -> throw new IllegalArgumentException("未知方言: " + family);
+        };
+    }
+
+    /**
+     * 用方言自己给出的引擎画像装配模型。
+     *
+     * <p>画像不是手写 JSON，而是从 Dialect 冒泡上来的 ——
+     * 声明的能力与实际能生成的 SQL 由同一份代码负责，不会漂移。
+     */
+    private static ModelSpec modelFor(String name, Dialect d) throws Exception {
+        ModelSpec base = ModelSpecReader.fromPath(
+                conformanceDir().resolve("model." + name + ".json"));
+        return new ModelSpec(base.name(), base.displayName(), base.fields(), base.operators(),
+                base.limits(), null, d.engineSpec(), base.weekStart(), base.physical());
+    }
+
+    @TestFactory
+    List<DynamicTest> executionCases() throws Exception {
+        JsonNode root = M.readTree(conformanceDir().resolve("execution-cases.json").toFile());
+        JsonNode fileContext = root.get("context");
+
+        String skip = unavailableReason();
+        List<DynamicTest> tests = new ArrayList<>();
+
+        for (JsonNode c : root.get("cases")) {
+            String name = c.get("name").asText();
+            tests.add(DynamicTest.dynamicTest(name, () -> {
+                if (skip != null) {
+                    org.junit.jupiter.api.Assumptions.abort(
+                            "MySQL 不可用（" + skip + "）。先跑 "
+                            + "docker compose -f docker/compose.yaml up -d");
+                }
+                runCase(c, fileContext);
+            }));
+        }
+        return tests;
+    }
+
+    private void runCase(JsonNode c, JsonNode fileContext) throws Exception {
+        String name = c.get("name").asText();
+        Dialect dialect = dialectOf(c.get("dialect").asText());
+        ModelSpec model = modelFor(c.get("model").asText(), dialect);
+
+        // context 在文件级统一给出 —— 每条用例重复三行 tenant/actor/purpose 没有信息量
+        ObjectNode queryJson = (ObjectNode) c.get("query").deepCopy();
+        queryJson.set("context", fileContext.deepCopy());
+
+        ValidationResult vr = new QueryValidator(new ModelRegistry().register(model))
+                .validate(queryJson);
+        assertTrue(vr.valid(), () -> name + " 的查询没通过校验（用例本身写错了）: " + vr.violations());
+        Query query = vr.query();
+
+        JdbcExecutor executor = JdbcExecutor.forUrl(URL, USER, PASSWORD, dialect);
+        SqlStatement stmt = executor.toSql(query, model);
+
+        QueryResponse resp = executor.execute(query, model, "test_" + name);
+
+        // 逐条 dump —— 这个仓库历史上每一批都是把两边输出 diff 出来验的，
+        // 只看「绿了」不足以说明问题
+        System.out.println("========== " + name + " ==========");
+        System.out.println(stmt.display());
+        System.out.println("  params: " + stmt.parameters());
+
+        assertTrue(resp.succeeded(),
+                () -> name + " 执行失败: " + resp.errorOpt().map(Object::toString).orElse("?"));
+
+        JsonNode expect = c.get("expect");
+        assertSchema(name, expect.get("schema"), resp.result().schema());
+
+        List<List<String>> actual = transpose(resp.result().columns());
+        System.out.println("  rows: " + actual);
+        assertRows(name, expect.get("rows"), actual);
+    }
+
+    /**
+     * 没写 page 的查询不会变成无界扫描，而且截断这件事必须<b>说出来</b>。
+     *
+     * <p>`page` 在协议里可选，不写时生成的 SQL 里没有 LIMIT 子句。执行器用
+     * 模型声明的 {@code limits.maxSize} 兜底 —— 但兜底之后如果闷声返回，
+     * 调用方会以为拿到的是全部结果，那就成了本仓库最在意的那种静默失败。
+     *
+     * <p>截断原因是 {@code policyLimit} 而不是 {@code requestLimit}，
+     * 且<b>不给游标</b>：那不是分页走到了下一页，是策略把结果削掉了。
+     */
+    @org.junit.jupiter.api.Test
+    void missingPageIsCappedByModelMaxSizeAndSaysSo() throws Exception {
+        org.junit.jupiter.api.Assumptions.assumeTrue(unavailableReason() == null,
+                "MySQL 不可用，跳过");
+
+        Dialect dialect = new MySqlDialect();
+        ModelSpec base = modelFor("hotel_trade", dialect);
+        // 把上限压到 2，而 city 分组有 3 组 —— 这样才撞得上
+        ModelSpec capped = new ModelSpec(base.name(), base.displayName(), base.fields(),
+                base.operators(), new dev.sqp.meta.Limits(2, 100000, 120000, 500000000000L),
+                null, base.engine(), base.weekStart(), base.physical());
+
+        String json = """
+            { "model": "hotel_trade",
+              "select": [ { "kind": "dimension", "field": "city", "as": "city" },
+                          { "kind": "measure", "measure": "gmv", "as": "gmv" } ],
+              "context": { "tenant": "fliggy", "actor": "console", "purpose": "cap-test" } }
+            """;
+        ValidationResult vr = new QueryValidator(new ModelRegistry().register(capped))
+                .validate(M.readTree(json));
+        assertTrue(vr.valid(), () -> "用例本身没通过校验: " + vr.violations());
+
+        JdbcExecutor executor = JdbcExecutor.forUrl(URL, USER, PASSWORD, dialect);
+        SqlStatement stmt = executor.toSql(vr.query(), capped);
+        assertFalse(stmt.sql().contains("LIMIT"), "没写 page，SQL 里本就不该有 LIMIT:\n" + stmt.sql());
+
+        QueryResponse resp = executor.execute(vr.query(), capped, "test_cap");
+        assertTrue(resp.succeeded(), () -> String.valueOf(resp.errorOpt().orElse(null)));
+
+        assertEquals(2, resp.stats().rowCount(), "应当被 maxSize 截到 2 行");
+        assertTrue(resp.stats().truncated(), "截断了就必须说出来");
+        assertEquals(dev.sqp.api.TruncatedBy.POLICY_LIMIT, resp.stats().truncatedBy(),
+                "是策略上限削的，不是请求自己设的 limit");
+        assertNull(resp.stats().nextCursor(),
+                "策略截断不该给游标 —— 那会诱导调用方以为还能翻出剩下的");
+    }
+
+    /**
+     * 同一度量两种聚合、且没有同名输出列时，必须<b>报错而不是挑一个</b>。
+     *
+     * <p>「均值 ≥ 1500」和「总和 ≥ 1500」是两个不同的问题。挑一个是在替调用方
+     * 做决定，挑错的代价是一份看着完全正常的错结果 —— 没有异常、没有告警，
+     * 只是行数不对。
+     *
+     * <p>错误类别必须是 {@code INVALID_REQUEST} 而不是 {@code INTERNAL}：
+     * 是这个查询说不清楚，不是服务端坏了。报 INTERNAL 会让调用方去重试，
+     * 而重试一万次还是同样的输入。
+     */
+    @org.junit.jupiter.api.Test
+    void ambiguousMeasureReferenceIsRefusedLoudly() throws Exception {
+        Dialect dialect = new MySqlDialect();
+        ModelSpec model = modelFor("hotel_trade", dialect);
+
+        String json = """
+            { "model": "hotel_trade",
+              "select": [
+                { "kind": "dimension", "field": "city", "as": "city" },
+                { "kind": "measure", "measure": "gmv", "agg": "sum", "as": "gmv_sum" },
+                { "kind": "measure", "measure": "gmv", "agg": "avg", "as": "gmv_avg" } ],
+              "where": { "type": "gte", "field": "gmv", "value": { "t": "decimal", "v": "1500" } },
+              "page": { "limit": 10 },
+              "context": { "tenant": "t", "actor": "a", "purpose": "ambiguity" } }
+            """;
+        ValidationResult vr = new QueryValidator(new ModelRegistry().register(model))
+                .validate(M.readTree(json));
+        assertTrue(vr.valid(), () -> "用例本身没通过校验: " + vr.violations());
+
+        JdbcExecutor executor = JdbcExecutor.forUrl(URL, USER, PASSWORD, dialect);
+        QueryResponse resp = executor.execute(vr.query(), model, "test_ambiguous");
+
+        assertFalse(resp.succeeded(), "说不清的引用不该悄悄挑一个跑出结果");
+        dev.sqp.api.SqpError err = resp.errorOpt().orElseThrow();
+        assertEquals(dev.sqp.validate.ErrorCategory.INVALID_REQUEST, err.category(),
+                "是查询说不清楚，不是服务端坏了: " + err);
+        assertFalse(err.retryable(), "重试一万次还是同样的输入");
+    }
+
+    /**
+     * 模型声明的行级安全与主体级的<b>都要生效，不是二选一</b>。
+     *
+     * <p>早先写成三元表达式：模型上只要声明了任意 rowFilter，
+     * RowFilterProvider 就再也不会被调用。于是某天有人给模型加一条
+     * 「排除测试数据」的过滤，该模型的租户隔离就静默消失了。
+     *
+     * <p>这条用 3700 / 5800 两个数把它分开：只生效模型那条时是 5800
+     * （全部非 bronze 行），两条都生效才是 3700（亚朵的四行）。
+     */
+    @org.junit.jupiter.api.Test
+    void modelRowFilterAndActorRowFilterAreBothApplied() throws Exception {
+        org.junit.jupiter.api.Assumptions.assumeTrue(unavailableReason() == null,
+                "MySQL 不可用，跳过");
+
+        Dialect dialect = new MySqlDialect();
+        ModelSpec base = modelFor("hotel_trade", dialect);
+        ModelSpec guarded = new ModelSpec(base.name(), base.displayName(), base.fields(),
+                base.operators(), base.limits(),
+                new Predicate.Comparison("member_level", CompareOp.NE, new Literal.Str("bronze")),
+                base.engine(), base.weekStart(), base.physical());
+
+        ValidatingQueryService service = new ValidatingQueryService(
+                new ModelRegistry().register(guarded),
+                JdbcExecutor.forUrl(URL, USER, PASSWORD, dialect),
+                (m, actor) -> new Predicate.Comparison(
+                        "seller_nick", CompareOp.EQ, new Literal.Str("亚朵酒店")));
+
+        String json = """
+            { "model": "hotel_trade",
+              "select": [ { "kind": "measure", "measure": "gmv", "as": "gmv" } ],
+              "page": { "limit": 10 },
+              "context": { "tenant": "t", "actor": "seller:亚朵酒店", "purpose": "rls" } }
+            """;
+        ValidationResult vr = new QueryValidator(new ModelRegistry().register(guarded))
+                .validate(M.readTree(json));
+        assertTrue(vr.valid(), () -> "用例本身没通过校验: " + vr.violations());
+
+        QueryResponse resp = service.submit(SubmitRequest.of(vr.query()));
+        assertTrue(resp.succeeded(), () -> String.valueOf(resp.errorOpt().orElse(null)));
+
+        List<List<String>> rows = transpose(resp.result().columns());
+        assertEquals(List.of(List.of("3700.00")), rows,
+                "5800 说明只生效了模型那条过滤，主体级的被吞了");
+    }
+
+    /**
+     * 幂等键不能只按调用方给的字符串查。
+     *
+     * <p>那个字符串是调用方自己编的，两个前端实例都用 {@code "retry-1"}
+     * 是完全现实的情况。只按它查，后来者会拿到前者的响应本体 ——
+     * 另一个主体、另一组 select，而 status 是 SUCCEEDED。
+     * 校验与行级安全全在那个 return 之后，一次都不会跑。
+     */
+    @org.junit.jupiter.api.Test
+    void idempotencyKeyIsScopedToActorAndQuery() throws Exception {
+        org.junit.jupiter.api.Assumptions.assumeTrue(unavailableReason() == null,
+                "MySQL 不可用，跳过");
+
+        Dialect dialect = new MySqlDialect();
+        ModelSpec model = modelFor("hotel_trade", dialect);
+        ModelRegistry registry = new ModelRegistry().register(model);
+        ValidatingQueryService service = new ValidatingQueryService(
+                registry, JdbcExecutor.forUrl(URL, USER, PASSWORD, dialect), null);
+
+        String template = """
+            { "model": "hotel_trade",
+              "select": [ { "kind": "dimension", "field": "%s", "as": "v" },
+                          { "kind": "measure", "measure": "gmv", "as": "gmv" } ],
+              "page": { "limit": 10 },
+              "context": { "tenant": "%s", "actor": "%s", "purpose": "idem" } }
+            """;
+
+        QueryResponse a = service.submit(new SubmitRequest(
+                new QueryValidator(registry)
+                        .validate(M.readTree(template.formatted("city", "t1", "user:a")))
+                        .query(),
+                "retry-1"));
+        QueryResponse b = service.submit(new SubmitRequest(
+                new QueryValidator(registry)
+                        .validate(M.readTree(template.formatted("member_level", "t2", "user:b")))
+                        .query(),
+                "retry-1"));
+
+        assertTrue(a.succeeded() && b.succeeded());
+        assertNotSame(a, b, "不同主体、不同查询，用同一个 key 拿到了同一个响应对象");
+
+        // A 按 city 分组，B 按 member_level 分组 —— 返回的值必须各是各的
+        List<String> aValues = a.result().columns().get(0).values();
+        List<String> bValues = b.result().columns().get(0).values();
+        assertTrue(aValues.contains("北京"), "A 应当拿到 city 的取值，实际: " + aValues);
+        assertTrue(bValues.contains("gold"),
+                "B 拿到的不是自己请求的分组 —— 那是 A 的响应。实际: " + bValues);
+
+        // 同一主体、同一查询、同一 key：这时才该命中缓存
+        QueryResponse again = service.submit(new SubmitRequest(
+                new QueryValidator(registry)
+                        .validate(M.readTree(template.formatted("city", "t1", "user:a")))
+                        .query(),
+                "retry-1"));
+        assertSame(a, again, "同主体同查询同 key 应当命中幂等缓存，否则重试就白设了");
+    }
+
+    // ------------------------------------------------------------------ 断言
+
+    private static void assertSchema(String name, JsonNode expected, List<ColumnSchema> actual) {
+        assertEquals(expected.size(), actual.size(), name + " 结果列数不符");
+        for (int i = 0; i < expected.size(); i++) {
+            JsonNode e = expected.get(i);
+            ColumnSchema a = actual.get(i);
+            String at = name + " 第 " + i + " 列";
+            assertEquals(e.get("name").asText(), a.name(), at + " 别名不符");
+            assertEquals(e.get("kind").asText(), a.kind().name().toLowerCase(), at + " kind 不符");
+            assertEquals(e.get("type").asText(), a.type().name().toLowerCase(), at + " 语义类型不符");
+            // unit / displayName 只在用例显式声明时校验
+            if (e.has("unit")) assertEquals(e.get("unit").asText(), a.unit(), at + " unit 不符");
+            if (e.has("displayName")) {
+                assertEquals(e.get("displayName").asText(), a.displayName(), at + " displayName 不符");
+            }
+        }
+    }
+
+    /**
+     * 行比对。
+     *
+     * <p>期望里的 JSON {@code null} 表示<b>该单元格是 SQL NULL</b>，
+     * 与空字符串是两回事 —— 压成一件就再也分不开了。
+     */
+    private static void assertRows(String name, JsonNode expected, List<List<String>> actual) {
+        assertEquals(expected.size(), actual.size(),
+                name + " 行数不符\n  期望: " + expected + "\n  实际: " + actual);
+        for (int r = 0; r < expected.size(); r++) {
+            JsonNode er = expected.get(r);
+            List<String> ar = actual.get(r);
+            assertEquals(er.size(), ar.size(), name + " 第 " + r + " 行列数不符");
+            for (int cIdx = 0; cIdx < er.size(); cIdx++) {
+                JsonNode cell = er.get(cIdx);
+                String expectedCell = cell.isNull() ? null : cell.asText();
+                assertEquals(expectedCell, ar.get(cIdx),
+                        name + " 第 " + r + " 行第 " + cIdx + " 列不符"
+                        + "\n  期望行: " + er + "\n  实际行: " + ar);
+            }
+        }
+    }
+
+    /** 列式转行式。仅用于比对与打印 —— 协议对外始终是列式的。 */
+    private static List<List<String>> transpose(List<Column> columns) {
+        List<List<String>> rows = new ArrayList<>();
+        if (columns.isEmpty()) return rows;
+        int height = columns.get(0).size();
+        for (int r = 0; r < height; r++) {
+            List<String> row = new ArrayList<>(columns.size());
+            for (Column col : columns) {
+                boolean isNull = r < col.nulls().size() && col.nulls().get(r);
+                row.add(isNull ? null : col.values().get(r));
+            }
+            rows.add(row);
+        }
+        return rows;
+    }
+}

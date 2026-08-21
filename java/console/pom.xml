@@ -1,0 +1,61 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<project xmlns="http://maven.apache.org/POM/4.0.0"
+         xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+         xsi:schemaLocation="http://maven.apache.org/POM/4.0.0 http://maven.apache.org/xsd/maven-4.0.0.xsd">
+  <modelVersion>4.0.0</modelVersion>
+
+  <parent>
+    <groupId>dev.sqp</groupId>
+    <artifactId>sqp-parent</artifactId>
+    <version>1.0.0-SNAPSHOT</version>
+  </parent>
+
+  <artifactId>sqp-console</artifactId>
+  <name>Semantic Query Protocol :: Console Server</name>
+  <description>
+    测试用 HTTP 服务端，给 web/ 下的 React 控制台提供数据。
+
+    【不是生产组件】：没有鉴权、没有限流、没有 TLS，只监听回环地址。
+    它的用途是把协议层的校验、方言层的 SQL 生成、以及 JDBC 的真实执行
+    摆到浏览器里看得见的地方。
+
+    刻意只用 JDK 自带的 com.sun.net.httpserver —— 引一个 Web 框架进来，
+    就得连带解释框架的一堆约定，而这个仓库要展示的是协议，不是框架。
+  </description>
+
+  <dependencies>
+    <dependency>
+      <groupId>dev.sqp</groupId>
+      <artifactId>sqp-protocol</artifactId>
+    </dependency>
+    <dependency>
+      <groupId>dev.sqp</groupId>
+      <artifactId>sqp-sdk</artifactId>
+    </dependency>
+    <dependency>
+      <groupId>dev.sqp</groupId>
+      <artifactId>sqp-engine-jdbc</artifactId>
+    </dependency>
+
+    <!-- 控制台要真的执行查询，所以驱动在这里是必需的，不再是 optional -->
+    <dependency>
+      <groupId>com.mysql</groupId>
+      <artifactId>mysql-connector-j</artifactId>
+      <scope>runtime</scope>
+    </dependency>
+  </dependencies>
+
+  <build>
+    <plugins>
+      <!-- mvn -pl console exec:java 直接起服务 -->
+      <plugin>
+        <groupId>org.codehaus.mojo</groupId>
+        <artifactId>exec-maven-plugin</artifactId>
+        <version>3.5.0</version>
+        <configuration>
+          <mainClass>dev.sqp.console.ConsoleServer</mainClass>
+        </configuration>
+      </plugin>
+    </plugins>
+  </build>
+</project>

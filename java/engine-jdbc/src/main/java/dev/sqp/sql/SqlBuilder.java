@@ -1,0 +1,379 @@
+package dev.sqp.sql;
+
+import dev.sqp.meta.*;
+import dev.sqp.model.*;
+
+import java.math.BigDecimal;
+import java.util.*;
+
+/**
+ * 把校验通过的 {@link Query} 生成 SQL。
+ *
+ * <p>拿到的查询已经<b>校验通过且已加固</b> —— 字段存在、运算符被允许、
+ * 引擎能力足够、分区已裁剪。因此这里不做任何安全检查，只做翻译。
+ *
+ * <p>两条不变量：
+ * <ul>
+ *   <li><b>每一个字面量都变成 {@code ?} 并进入参数列表</b>，绝不拼进 SQL 文本</li>
+ *   <li>列名来自模型，不来自请求 —— 请求里的 field 是<b>语义名</b>，
+ *       经模型解析后才得到物理列名</li>
+ * </ul>
+ *
+ * <p>参考实现的边界：WHERE / HAVING 的拆分只处理顶层 AND；不生成 compare、
+ * fill、scope=all 对应的窗口函数（本仓库两个方言都把这三项声明为 unsupported，
+ * 校验期就已拒绝，因此这里永远见不到）。
+ */
+public final class SqlBuilder {
+
+    private final Dialect dialect;
+
+    public SqlBuilder(Dialect dialect) {
+        this.dialect = Objects.requireNonNull(dialect);
+    }
+
+    public SqlStatement build(Query q, ModelSpec model) {
+        List<Object> params = new ArrayList<>();
+        StringBuilder sql = new StringBuilder();
+
+        Map<String, List<Projection.Measure>> projected = projectedMeasures(q);
+
+        List<String> groupBy = new ArrayList<>();
+        // 提示紧跟 SELECT —— 有些引擎（MySQL）的提示是语句内部成分，
+        // 放到语句之前会被当成注释静默丢弃
+        sql.append("SELECT ").append(dialect.selectHints(q.options().hints()))
+           .append(selectList(q, model, groupBy, params));
+        sql.append("\n  FROM ").append(table(model));
+
+        // WHERE / HAVING 由字段性质推导，不由调用方标记
+        List<Predicate> wheres = new ArrayList<>();
+        List<Predicate> havings = new ArrayList<>();
+        split(q.where(), model, groupBy, wheres, havings);
+
+        if (!wheres.isEmpty()) {
+            // WHERE 作用在原始行上 —— 这里的度量字段（如果有）不该被聚合
+            sql.append("\n WHERE ").append(join(wheres, model, params, projected, false));
+        }
+        if (!groupBy.isEmpty()) {
+            sql.append("\n GROUP BY ").append(String.join(", ", groupBy));
+        }
+        if (!havings.isEmpty()) {
+            // HAVING 作用在聚合结果上 —— 度量要展开成【它在 select 里的那个表达式】
+            sql.append("\nHAVING ").append(join(havings, model, params, projected, true));
+        }
+        if (!q.orderBy().isEmpty()) {
+            List<String> terms = new ArrayList<>();
+            for (OrderBy o : q.orderBy()) {
+                terms.add(dialect.orderTerm(dialect.quote(o.ref()), o.direction(), o.nulls()));
+            }
+            sql.append("\n ORDER BY ").append(String.join(", ", terms));
+        }
+        String page = dialect.pagination(q.page(), params);
+        if (!page.isEmpty()) sql.append("\n ").append(page);
+
+        return new SqlStatement(dialect.preamble(q.options().hints()), sql.toString(), params);
+    }
+
+    // ---------------------------------------------------------------- select
+
+    private String selectList(Query q, ModelSpec model, List<String> groupBy, List<Object> params) {
+        List<String> cols = new ArrayList<>();
+        for (Projection p : q.select()) {
+            switch (p) {
+                case Projection.Dimension d -> {
+                    String expr = column(model, d.field());
+                    if (d.granularity() != null) {
+                        expr = dialect.truncate(expr, d.granularity(), model.weekStart());
+                    }
+                    groupBy.add(expr);
+                    cols.add(expr + " AS " + dialect.quote(d.as()));
+                }
+                case Projection.Measure m ->
+                        cols.add(measureExpr(m, model, params) + " AS " + dialect.quote(m.as()));
+            }
+        }
+        return String.join(", ", cols);
+    }
+
+    /**
+     * 一个度量投影的完整聚合表达式。
+     *
+     * <p><b>select 与 HAVING 共用这一份</b>。HAVING 引用某个度量时，指的就是
+     * 结果里的那一列，两处必须逐字相同 —— 包括 filtered measure 的 CASE。
+     *
+     * <p>曾经不是这样：HAVING 那侧按「同名字段的默认聚合」另拼了一个
+     * {@code SUM(col)}，于是带条件的度量在 select 里是
+     * {@code SUM(CASE WHEN channel='app' THEN gmv END)}、在 HAVING 里却是
+     * {@code SUM(gmv)}。过滤打在一个用户根本看不见的数上，
+     * 结果里的那一列明明小于阈值却被放行。
+     */
+    private String measureExpr(Projection.Measure m, ModelSpec model, List<Object> params) {
+        String inner = column(model, m.measure());
+        if (m.where() != null) {
+            // filtered measure —— SUM(CASE WHEN ... END)。
+            // 内层条件作用在【原始行】上，因此这里绝不能聚合：
+            // SUM(CASE WHEN SUM(x) ... ) 是嵌套聚合，直接语法错。
+            inner = "CASE WHEN " + predicate(m.where(), model, params, Map.of(), false)
+                    + " THEN " + inner + " END";
+        }
+        return dialect.aggregate(aggOf(m, model), inner);
+    }
+
+    private String table(ModelSpec model) {
+        String t = model.physical() != null && model.physical().table() != null
+                ? model.physical().table() : model.name();
+        return t.contains(".") ? t : dialect.quote(t);
+    }
+
+    /**
+     * 语义字段名 → 物理列名。
+     *
+     * <p>分区字段走 {@link PartitionKey#column()}，其余按同名映射。
+     * <b>列名永远来自模型，不来自请求</b>。
+     */
+    private String column(ModelSpec model, String field) {
+        PartitionKey pk = partitionKey(model, field);
+        return dialect.quote(pk != null && !pk.column().isEmpty() ? pk.column() : field);
+    }
+
+    private static PartitionKey partitionKey(ModelSpec model, String field) {
+        if (model.physical() == null) return null;
+        for (PartitionKey k : model.physical().partitionKeys()) {
+            if (k.field().equals(field)) return k;
+        }
+        return null;
+    }
+
+    // ------------------------------------------------------------- 聚合归属
+
+    /** 该投影实际使用的聚合：请求显式指定 > 模型声明的 defaultAgg > SUM。 */
+    private static Agg aggOf(Projection.Measure m, ModelSpec model) {
+        if (m.agg() != null) return m.agg();
+        return defaultAggOf(model.field(m.measure()).orElseThrow());
+    }
+
+    private static Agg defaultAggOf(FieldSpec spec) {
+        return spec.defaultAgg() != null ? spec.defaultAgg() : Agg.SUM;
+    }
+
+    /** 每个度量字段在 select 里出现过哪些投影。顺序即列序。 */
+    private static Map<String, List<Projection.Measure>> projectedMeasures(Query q) {
+        Map<String, List<Projection.Measure>> out = new LinkedHashMap<>();
+        for (Projection p : q.select()) {
+            if (p instanceof Projection.Measure m) {
+                out.computeIfAbsent(m.measure(), k -> new ArrayList<>()).add(m);
+            }
+        }
+        return out;
+    }
+
+    /** 两个投影在 SQL 上是否会渲染成同一个表达式（别名不算差异）。 */
+    private static String shapeOf(Projection.Measure m, ModelSpec model) {
+        return aggOf(m, model).name() + "|" + Objects.toString(m.where(), "");
+    }
+
+    /**
+     * 谓词里的字段表达式。
+     *
+     * <p>{@code aggregate} 为 true（即 HAVING 子句）时，度量要展开成
+     * <b>它在 select 里的那个表达式</b>，而不是照着字段名另拼一个。
+     *
+     * <p>这里曾经一律用裸列名 —— 在别名恰好等于字段名时 MySQL 会把它解析成
+     * SELECT 别名从而蒙混过关；别名一旦不同就是
+     * {@code Unknown column 'gmv' in 'having clause'}。修那一版时把依赖从
+     * 「别名」换成了「同名字段的默认聚合」，只走了一半：正确的依赖对象是
+     * <b>投影本身</b>。
+     *
+     * <p><b>关于别名，准确的说法是</b>：别名不再决定<b>结果</b>，但仍然参与
+     * <b>消歧</b>。同一份 select 里 {@code gmv@avg as "gmv"} 与
+     * {@code gmv@sum as "gmv_sum"}，谓词写 {@code gmv} 落规则 ① 取 AVG 那列；
+     * 把第一个别名改成 {@code "gmv_avg"}，同一份语义就落规则 ③ 报错 ——
+     * 改的只是列名，裁决变了。
+     *
+     * <p>这是可以接受的，因为<b>方向是安全的</b>：说不清时的结局是报错，
+     * 不是猜一个。真正要避免的是「别名不同 → 悄悄换一个语义」，
+     * 而不是「别名不同 → 拒绝」。
+     */
+    private String fieldExpr(ModelSpec model, String field,
+                             Map<String, List<Projection.Measure>> projected,
+                             boolean aggregate, List<Object> params) {
+        if (!aggregate) return column(model, field);
+        FieldSpec f = model.field(field).orElse(null);
+        if (f == null || f.kind() != FieldKind.MEASURE) return column(model, field);
+
+        List<Projection.Measure> ms = projected.getOrDefault(field, List.of());
+
+        // ① 没被投影：回落到模型声明的 defaultAgg。
+        //    依据来自模型而不是请求，因此不是「替调用方猜」
+        if (ms.isEmpty()) return dialect.aggregate(defaultAggOf(f), column(model, field));
+
+        // ② 有一列的别名就叫这个字段名 —— 那就是这个引用最自然的指向。
+        //    与旧写法的区别在于解析到的是【一个真实存在的输出列及其完整表达式】
+        //    （含 filtered measure 的 CASE），而不是照着字段名另拼一个聚合。
+        //    别名在这里确实参与了消歧 —— 见类注释里对这一点的说明
+        for (Projection.Measure m : ms) {
+            if (field.equals(m.as())) return measureExpr(m, model, params);
+        }
+
+        // ③ 只有一种聚合形态：无歧义
+        LinkedHashMap<String, Projection.Measure> byShape = new LinkedHashMap<>();
+        for (Projection.Measure m : ms) byShape.putIfAbsent(shapeOf(m, model), m);
+        if (byShape.size() == 1) {
+            return measureExpr(byShape.values().iterator().next(), model, params);
+        }
+
+        // ④ 多种形态且没有同名列 —— 说不清。
+        //    「均值 ≥ 1500」和「总和 ≥ 1500」是两个不同的问题，挑一个是在替
+        //    调用方做决定，挑错的代价是一份看着完全正常的错结果。
+        //    这个仓库对同类问题的一贯裁决是：说不清就报错，别猜。
+        throw new AmbiguousMeasureException(field, new ArrayList<>(byShape.keySet()));
+    }
+
+    // ------------------------------------------------------- where / having
+
+    /** 由字段是否为聚合结果推导，不由调用方标记 —— 标记就必然出现冲突。 */
+    private void split(Predicate p, ModelSpec model, List<String> groupBy,
+                       List<Predicate> wheres, List<Predicate> havings) {
+        if (p == null) return;
+        if (p instanceof Predicate.And a) {
+            for (Predicate c : a.operands()) split(c, model, groupBy, wheres, havings);
+            return;
+        }
+        (landsInHaving(p, model) ? havings : wheres).add(p);
+    }
+
+    /**
+     * 这个谓词落 WHERE 还是 HAVING。
+     *
+     * <p>公开出来是因为控制台的 AST 视图要展示同一个判定 ——
+     * 在那里重写一遍规则，就等于给自己埋了一个「视图说 WHERE、实际生成 HAVING」
+     * 的漂移。判定只有一份实现，视图和生成器都读它。
+     */
+    public static boolean landsInHaving(Predicate p, ModelSpec model) {
+        return switch (p) {
+            case Predicate.And a -> a.operands().stream().anyMatch(c -> landsInHaving(c, model));
+            case Predicate.Or o -> o.operands().stream().anyMatch(c -> landsInHaving(c, model));
+            case Predicate.Not n -> landsInHaving(n.operand(), model);
+            case Predicate.Leaf l -> model.field(l.field())
+                    .map(f -> f.kind() == FieldKind.MEASURE).orElse(false);
+        };
+    }
+
+    private String join(List<Predicate> ps, ModelSpec model, List<Object> params,
+                        Map<String, List<Projection.Measure>> projected, boolean aggregate) {
+        List<String> parts = new ArrayList<>();
+        for (Predicate p : ps) parts.add(predicate(p, model, params, projected, aggregate));
+        return String.join(" AND ", parts);
+    }
+
+    // ------------------------------------------------------------ predicate
+
+    private String predicate(Predicate p, ModelSpec model, List<Object> params,
+                             Map<String, List<Projection.Measure>> projected, boolean aggregate) {
+        return switch (p) {
+            case Predicate.And a -> a.operands().isEmpty() ? "1 = 1"
+                    : "(" + joinWith(a.operands(), " AND ", model, params, projected, aggregate) + ")";
+            case Predicate.Or o -> o.operands().isEmpty() ? "1 = 0"
+                    : "(" + joinWith(o.operands(), " OR ", model, params, projected, aggregate) + ")";
+            case Predicate.Not n -> "NOT ("
+                    + predicate(n.operand(), model, params, projected, aggregate) + ")";
+
+            case Predicate.Comparison c -> fieldExpr(model, c.field(), projected, aggregate, params)
+                    + " " + sqlOp(c.op()) + " " + bind(c.value(), model, c.field(), params);
+
+            case Predicate.InList in -> {
+                String col = fieldExpr(model, in.field(), projected, aggregate, params);
+                List<String> qs = new ArrayList<>();
+                for (Literal l : in.values()) qs.add(bind(l, model, in.field(), params));
+                yield col + (in.negated() ? " NOT IN (" : " IN (")
+                        + String.join(", ", qs) + ")";
+            }
+
+            case Predicate.Between b -> {
+                String col = fieldExpr(model, b.field(), projected, aggregate, params);
+                List<String> parts = new ArrayList<>();
+                if (b.lower() instanceof Bound.Value lv) {
+                    parts.add(col + (b.lowerInclusive() ? " >= " : " > ")
+                            + bind(lv.literal(), model, b.field(), params));
+                }
+                if (b.upper() instanceof Bound.Value uv) {
+                    parts.add(col + (b.upperInclusive() ? " <= " : " < ")
+                            + bind(uv.literal(), model, b.field(), params));
+                }
+                yield parts.size() == 1 ? parts.get(0) : "(" + String.join(" AND ", parts) + ")";
+            }
+
+            case Predicate.NullCheck nc -> fieldExpr(model, nc.field(), projected, aggregate, params)
+                    + (nc.negated() ? " IS NOT NULL" : " IS NULL");
+
+            case Predicate.TextMatch t -> {
+                String col = fieldExpr(model, t.field(), projected, aggregate, params);
+                params.add(pattern(t));
+                yield col + " LIKE ?" + (t.escape() == null ? ""
+                        : " ESCAPE " + literalEscape(t.escape()));
+            }
+
+            case Predicate.Extension e -> throw new UnsupportedOperationException(
+                    "扩展运算符 " + e.op() + " 需要方言自行实现");
+        };
+    }
+
+    private String joinWith(List<Predicate> ps, String sep, ModelSpec model, List<Object> params,
+                            Map<String, List<Projection.Measure>> projected, boolean aggregate) {
+        List<String> parts = new ArrayList<>();
+        for (Predicate p : ps) parts.add(predicate(p, model, params, projected, aggregate));
+        return String.join(sep, parts);
+    }
+
+    private static String pattern(Predicate.TextMatch t) {
+        return switch (t.op()) {
+            case LIKE -> t.pattern();
+            case STARTS_WITH -> t.pattern() + "%";
+            case ENDS_WITH -> "%" + t.pattern();
+        };
+    }
+
+    /** 转义字符是单字符常量，且来自请求 —— 这里做白名单，绝不直接拼。 */
+    private static String literalEscape(String e) {
+        if (e.length() != 1 || "'\"".indexOf(e.charAt(0)) >= 0) {
+            throw new IllegalArgumentException("invalid escape character");
+        }
+        return "'" + (e.equals("\\") ? "\\\\" : e) + "'";
+    }
+
+    private static String sqlOp(CompareOp op) {
+        return switch (op) {
+            case EQ -> "="; case NE -> "<>"; case GT -> ">";
+            case GTE -> ">="; case LT -> "<"; case LTE -> "<=";
+        };
+    }
+
+    /**
+     * 绑定一个字面量。
+     *
+     * <p><b>永远返回 {@code ?}</b>，值进参数列表。这是注入免疫在这一层的落点：
+     * 协议层保证「没有字段能承载 SQL 片段」，这里保证「没有值能进入 SQL 文本」。
+     */
+    private String bind(Literal l, ModelSpec model, String field, List<Object> params) {
+        PartitionKey pk = partitionKey(model, field);
+        if (pk != null) {
+            params.add(dialect.formatPartitionValue(pk, l));
+            return "?";
+        }
+        params.add(value(l, model));
+        return "?";
+    }
+
+    private Object value(Literal l, ModelSpec model) {
+        return switch (l) {
+            case Literal.Str s -> s.v();
+            case Literal.Int64 i -> i.v();
+            case Literal.Decimal d -> new BigDecimal(d.v());
+            case Literal.Bool b -> b.v();
+            case Literal.Date d -> d.v();
+            case Literal.Timestamp t -> t.v();
+            case Literal.Null n -> null;
+            // 相对时间在这里求值 —— 按 docs/semantics.md 的算法，在本地日历上加减
+            case Literal.Relative r -> RelativeTimeEvaluator.toDate(r, model.weekStart()).toString();
+        };
+    }
+}

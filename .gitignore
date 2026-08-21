@@ -1,6 +1,12 @@
-# Java
+# Java —— 多模块，每个模块各有 target/
 java/target/
+java/*/target/
 *.class
+
+# 前端
+web/node_modules/
+web/dist/
+web/.vite/
 
 # Python
 python/.venv/

@@ -5,47 +5,104 @@
   <modelVersion>4.0.0</modelVersion>
 
   <groupId>dev.sqp</groupId>
-  <artifactId>sqp-java</artifactId>
+  <artifactId>sqp-parent</artifactId>
   <version>1.0.0-SNAPSHOT</version>
-  <packaging>jar</packaging>
-  <name>Semantic Query Protocol :: Java DTOs and Validator</name>
+  <packaging>pom</packaging>
+  <name>Semantic Query Protocol :: Parent</name>
+
+  <!--
+    模块划分不是为了好看，是为了让几条设计决定【在结构上无法被违背】：
+
+      sqp-protocol     协议层。一致性套件测的就是它。除 Jackson 外零依赖。
+      sqp-sdk          接口与信封 DTO。调用方与实现方共用的那一层。
+      sqp-engine-jdbc  方言 + JDBC 执行。**不是协议的一部分**（见 HANDOFF §5）——
+                       靠模块边界钉死这一点：protocol 不依赖它，因此协议层
+                       永远不可能引用到某个具体方言。写成注释会漂移，写成
+                       依赖方向不会。
+      sqp-console      测试用 HTTP 服务端。给前端控制台用，不是生产组件。
+
+    依赖方向单向：console -> engine-jdbc -> sdk -> protocol。
+    反向引用会直接编译失败，这正是想要的效果。
+  -->
+  <modules>
+    <module>protocol</module>
+    <module>sdk</module>
+    <module>engine-jdbc</module>
+    <module>console</module>
+  </modules>
 
   <properties>
     <maven.compiler.release>21</maven.compiler.release>
     <project.build.sourceEncoding>UTF-8</project.build.sourceEncoding>
     <jackson.version>2.22.1</jackson.version>
     <junit.version>5.9.3</junit.version>
+    <mysql.version>9.1.0</mysql.version>
+    <json-schema-validator.version>1.5.7</json-schema-validator.version>
   </properties>
+
+  <dependencyManagement>
+    <dependencies>
+      <dependency>
+        <groupId>dev.sqp</groupId>
+        <artifactId>sqp-protocol</artifactId>
+        <version>${project.version}</version>
+      </dependency>
+      <dependency>
+        <groupId>dev.sqp</groupId>
+        <artifactId>sqp-sdk</artifactId>
+        <version>${project.version}</version>
+      </dependency>
+      <dependency>
+        <groupId>dev.sqp</groupId>
+        <artifactId>sqp-engine-jdbc</artifactId>
+        <version>${project.version}</version>
+      </dependency>
+
+      <dependency>
+        <groupId>com.fasterxml.jackson.core</groupId>
+        <artifactId>jackson-databind</artifactId>
+        <version>${jackson.version}</version>
+      </dependency>
+      <dependency>
+        <groupId>com.mysql</groupId>
+        <artifactId>mysql-connector-j</artifactId>
+        <version>${mysql.version}</version>
+      </dependency>
+      <dependency>
+        <groupId>com.networknt</groupId>
+        <artifactId>json-schema-validator</artifactId>
+        <version>${json-schema-validator.version}</version>
+      </dependency>
+      <dependency>
+        <groupId>org.junit.jupiter</groupId>
+        <artifactId>junit-jupiter</artifactId>
+        <version>${junit.version}</version>
+      </dependency>
+    </dependencies>
+  </dependencyManagement>
 
   <dependencies>
     <dependency>
-      <groupId>com.fasterxml.jackson.core</groupId>
-      <artifactId>jackson-databind</artifactId>
-      <version>${jackson.version}</version>
-    </dependency>
-
-    <!-- JSON Schema 校验器。让 schema/ 下的 schema 成为可执行契约，而不是文档摆设。 -->
-    <dependency>
-      <groupId>com.networknt</groupId>
-      <artifactId>json-schema-validator</artifactId>
-      <version>1.5.7</version>
-      <scope>test</scope>
-    </dependency>
-
-    <dependency>
       <groupId>org.junit.jupiter</groupId>
       <artifactId>junit-jupiter</artifactId>
-      <version>${junit.version}</version>
       <scope>test</scope>
     </dependency>
   </dependencies>
 
   <build>
+    <pluginManagement>
+      <plugins>
+        <plugin>
+          <groupId>org.apache.maven.plugins</groupId>
+          <artifactId>maven-surefire-plugin</artifactId>
+          <version>3.2.5</version>
+        </plugin>
+      </plugins>
+    </pluginManagement>
     <plugins>
       <plugin>
         <groupId>org.apache.maven.plugins</groupId>
         <artifactId>maven-surefire-plugin</artifactId>
-        <version>3.2.5</version>
       </plugin>
     </plugins>
   </build>

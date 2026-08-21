@@ -1,0 +1,225 @@
+package dev.sqp.console;
+
+import com.fasterxml.jackson.databind.node.ArrayNode;
+import com.fasterxml.jackson.databind.node.ObjectNode;
+import com.sun.net.httpserver.HttpExchange;
+import com.sun.net.httpserver.HttpServer;
+import dev.sqp.api.ValidatingQueryService;
+import dev.sqp.jdbc.JdbcExecutor;
+import dev.sqp.meta.ModelSpec;
+import dev.sqp.model.CompareOp;
+import dev.sqp.model.Literal;
+import dev.sqp.model.Predicate;
+import dev.sqp.sql.Dialect;
+
+import java.io.IOException;
+import java.net.InetAddress;
+import java.net.InetSocketAddress;
+import java.net.URLDecoder;
+import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.util.LinkedHashMap;
+import java.util.Map;
+import java.util.concurrent.Executors;
+
+/**
+ * 控制台开发服务端。
+ *
+ * <p><b>不是生产组件</b>：没有鉴权、没有限流、没有 TLS，只绑回环地址。
+ * 它存在的目的是把协议层的校验、方言层的 SQL 生成、以及 JDBC 的真实执行
+ * 摆到浏览器里看得见的地方。
+ *
+ * <p>刻意只用 JDK 自带的 {@code com.sun.net.httpserver} —— 引一个 Web 框架进来，
+ * 就得连带解释框架的一堆约定，而这个仓库要展示的是协议，不是框架。
+ *
+ * <p>启动：{@code mvn -f java/pom.xml -pl console -am exec:java}
+ */
+public final class ConsoleServer {
+
+    private final Catalog catalog;
+    private final Map<String, ValidatingQueryService> services = new LinkedHashMap<>();
+    private final Map<String, JdbcExecutor> executors = new LinkedHashMap<>();
+    private final QueryHandlers queries;
+    private final FieldValues fieldValues;
+
+    ConsoleServer(Catalog catalog) {
+        this.catalog = catalog;
+        for (String family : Catalog.dialectNames()) {
+            Dialect d = Catalog.dialect(family);
+            JdbcExecutor exec = JdbcExecutor.forUrl(
+                    catalog.jdbcUrl(), catalog.jdbcUser(), catalog.jdbcPassword(), d);
+            executors.put(family, exec);
+            services.put(family, new ValidatingQueryService(
+                    catalog.registry(family), exec, ConsoleServer::demoRowFilter));
+        }
+        this.queries = new QueryHandlers(catalog, services, executors);
+        this.fieldValues = new FieldValues(catalog, services);
+    }
+
+    /**
+     * 演示用的行级安全策略：{@code actor} 形如 {@code seller:亚朵酒店} 时，
+     * 该主体只能看到自己的行。
+     *
+     * <p>放在这里是为了让控制台的 SQL 预览里<b>看得见那个凭空多出来的条件</b> ——
+     * 「漏配的是模型，不是调用点」这句话，看到注入后的 SQL 才有说服力。
+     *
+     * <p>真实系统里这应当来自权限服务，而不是一个 startsWith。
+     */
+    static Predicate demoRowFilter(ModelSpec model, String actor) {
+        if (actor == null || !actor.startsWith("seller:")) return null;
+        if (model.field("seller_nick").isEmpty()) return null;
+        String nick = actor.substring("seller:".length());
+        if (nick.isBlank()) return null;
+        return new Predicate.Comparison("seller_nick", CompareOp.EQ, new Literal.Str(nick));
+    }
+
+    // ------------------------------------------------------------------ 路由
+
+    private void handle(HttpExchange ex) throws IOException {
+        Json.cors(ex);
+        if ("OPTIONS".equals(ex.getRequestMethod())) {
+            ex.sendResponseHeaders(204, -1);
+            ex.close();
+            return;
+        }
+
+        String path = ex.getRequestURI().getPath();
+        String method = ex.getRequestMethod();
+        try {
+            if (path.equals("/api/health") && method.equals("GET")) { health(ex); return; }
+            if (path.equals("/api/engines") && method.equals("GET")) { engines(ex); return; }
+            if (path.equals("/api/models") && method.equals("GET")) { models(ex); return; }
+
+            if (path.startsWith("/api/models/") && method.equals("GET")) {
+                String rest = path.substring("/api/models/".length());
+                String[] parts = rest.split("/");
+                if (parts.length == 1) { modelDetail(ex, dec(parts[0])); return; }
+                // /api/models/{name}/fields/{field}/values
+                if (parts.length == 4 && parts[1].equals("fields") && parts[3].equals("values")) {
+                    fieldValues.handle(ex, dec(parts[0]), dec(parts[2]));
+                    return;
+                }
+            }
+
+            if (method.equals("POST")) {
+                switch (path) {
+                    case "/api/validate" -> { queries.validate(ex); return; }
+                    case "/api/ast" -> { queries.ast(ex); return; }
+                    case "/api/explain" -> { queries.explain(ex); return; }
+                    case "/api/query" -> { queries.query(ex); return; }
+                    case "/api/compact" -> { queries.compact(ex); return; }
+                    default -> { }
+                }
+            }
+
+            Json.sendError(ex, 404, "NOT_FOUND", "没有这个端点: " + method + " " + path);
+        } catch (IllegalArgumentException e) {
+            Json.sendError(ex, 400, "BAD_REQUEST", String.valueOf(e.getMessage()));
+        } catch (Exception e) {
+            // 开发服务端，把真实原因说出来比藏起来有用
+            Json.sendError(ex, 500, "INTERNAL", e.getClass().getSimpleName() + ": " + e.getMessage());
+        } finally {
+            ex.close();
+        }
+    }
+
+    private static String dec(String s) {
+        return URLDecoder.decode(s, StandardCharsets.UTF_8);
+    }
+
+    // ------------------------------------------------------------- 元数据端点
+
+    /**
+     * 只回连通性。
+     *
+     * <p>方言清单刻意<b>不</b>放在这里 —— 它由 {@code /api/engines} 唯一提供。
+     * 同一份清单出现在两个端点，迟早会漂移成两份。
+     */
+    private void health(HttpExchange ex) throws IOException {
+        ObjectNode out = Json.obj();
+        out.put("status", "ok");
+        out.put("mysql", catalog.databaseAvailable());
+        Json.send(ex, 200, out);
+    }
+
+    private void engines(HttpExchange ex) throws IOException {
+        ObjectNode out = Json.obj();
+        ArrayNode arr = out.putArray("engines");
+        for (String family : Catalog.dialectNames()) {
+            arr.add(ModelJson.engine(Catalog.dialect(family).engineSpec()));
+        }
+        Json.send(ex, 200, out);
+    }
+
+    private void models(HttpExchange ex) throws IOException {
+        ObjectNode out = Json.obj();
+        ArrayNode arr = out.putArray("models");
+        for (ModelSpec m : catalog.models("mysql")) {
+            String family = catalog.defaultDialect(m.name());
+            ModelSpec resolved = catalog.model(family, m.name()).orElse(m);
+            ObjectNode n = arr.addObject();
+            n.put("name", resolved.name());
+            Json.putOrNull(n, "displayName", resolved.displayName());
+            // 模型没声明引擎时，engineFamily 是【控制台按方言注入的】而不是模型的。
+            // 用 engineDeclared 把这件事说出来，否则界面会把注入的画像当成声明
+            n.put("engineFamily", family);
+            n.put("engineDeclared", catalog.engineDeclared(resolved.name()));
+            n.put("fieldCount", resolved.fields().size());
+            n.put("executable", catalog.isExecutable(resolved.name()));
+        }
+        Json.send(ex, 200, out);
+    }
+
+    private void modelDetail(HttpExchange ex, String name) throws IOException {
+        String family = Params.dialect(ex, catalog.defaultDialect(name));
+        ModelSpec m = catalog.model(family, name).orElse(null);
+        if (m == null) {
+            Json.sendError(ex, 404, "MODEL_NOT_FOUND", "没有这个模型: " + name);
+            return;
+        }
+        Json.send(ex, 200, ModelJson.of(m, catalog.isExecutable(name),
+                catalog.engineDeclared(name)));
+    }
+
+    // ------------------------------------------------------------------ 启动
+
+    public static void main(String[] args) throws Exception {
+        int port = Integer.parseInt(env("SQP_CONSOLE_PORT", "8090"));
+        String url = env("SQP_MYSQL_URL", "jdbc:mysql://127.0.0.1:13306/sqp"
+                + "?characterEncoding=UTF-8&connectionCollation=utf8mb4_0900_ai_ci");
+        String user = env("SQP_MYSQL_USER", "root");
+        String password = env("SQP_MYSQL_PASSWORD", "sqp");
+
+        Path conformance = conformanceDir();
+        Catalog catalog = new Catalog(conformance, url, user, password);
+        ConsoleServer server = new ConsoleServer(catalog);
+
+        // 只绑回环。开发工具不该顺手在局域网里暴露一个能执行 SQL 的端点。
+        HttpServer http = HttpServer.create(
+                new InetSocketAddress(InetAddress.getLoopbackAddress(), port), 0);
+        http.createContext("/api", server::handle);
+        http.setExecutor(Executors.newFixedThreadPool(8));
+        http.start();
+
+        System.out.println("控制台服务端: http://127.0.0.1:" + port + "/api");
+        System.out.println("  模型目录: " + conformance.toAbsolutePath());
+        System.out.println("  数据库: " + (catalog.databaseAvailable()
+                ? "已连接 " + url
+                : "不可用 —— 校验与 SQL 预览仍可用，执行已禁用。"
+                  + "先跑 docker compose -f docker/compose.yaml up -d"));
+    }
+
+    private static String env(String k, String fallback) {
+        String v = System.getenv(k);
+        return v == null || v.isBlank() ? fallback : v;
+    }
+
+    private static Path conformanceDir() {
+        for (String c : new String[]{"conformance", "../conformance", "../../conformance"}) {
+            Path p = Path.of(c);
+            if (Files.isDirectory(p)) return p;
+        }
+        throw new IllegalStateException("找不到 conformance/ 目录");
+    }
+}
