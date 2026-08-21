@@ -231,7 +231,7 @@ sqp-grpc-equivalent  INVALID_ARGUMENT
 
 ## 错误码表
 
-42 个稳定错误码，41 个由校验器产生并被一致性套件覆盖。
+56 个稳定错误码（含 14 个模型 lint 码），55 个被一致性套件覆盖。
 
 ### 请求级
 
@@ -328,6 +328,30 @@ sqp-grpc-equivalent  INVALID_ARGUMENT
 | `EXTENSION_OP_UNDECLARED` | `/where/type` | `x:` 运算符未在模型中声明 |
 | `EXTENSION_ARITY_MISMATCH` | `/where/args` | 参数个数与声明的 arity 不符 |
 | `RESERVED_OP_NAME` | `/where/type` | 中和性运算符名，扩展命名空间也禁止 |
+
+### 模型定义 lint
+
+这一组**不是查询错误** —— 它们在模型加载期产生，target 是模型内路径而非
+查询的 JSON Pointer。详见 [数据模型](data-model.md) 与 `conformance/lint-cases.json`。
+
+| code | 触发条件 |
+|---|---|
+| `MODEL_PARTITION_FIELD_UNUSABLE` | **必需分区键指向不可过滤、或无可裁剪运算符的字段** —— 该模型每次查询都会被拒 |
+| `MODEL_PARTITION_FIELD_UNKNOWN` | 分区键引用了不存在的字段 |
+| `MODEL_DUPLICATE_FIELD` | 字段名重复 |
+| `MODEL_AGG_ON_DIMENSION` | 维度声明了 allowedAggs / defaultAgg |
+| `MODEL_GROUPABLE_MEASURE` | 指标被标为 groupable |
+| `MODEL_MEASURE_NOT_AGGREGATABLE` | 指标可选但没声明任何聚合，永远投影不出来 |
+| `MODEL_DEFAULT_AGG_NOT_ALLOWED` | defaultAgg 不在 allowedAggs 内 |
+| `MODEL_TEMPORAL_TYPE_MISMATCH` | 非日期类型被标为 temporal |
+| `MODEL_UNDECLARED_EXTENSION_OP` | 字段允许 `x:` 运算符，但模型没声明它 |
+| `MODEL_OPERATOR_ARITY_MISMATCH` | 扩展运算符的 arity 与 valueTypes 数量不符 |
+| `MODEL_HINT_NAME_RESERVED` | hint 名与保留参数名冲突 |
+| `MODEL_HINT_RANGE_ON_NON_INT` | 非 int 类型的 hint 声明了 min/max |
+| `MODEL_HINT_VALUES_ON_NON_STRING` | 非 string 类型的 hint 声明了 values |
+| `MODEL_HINT_RANGE_INVERTED` | hint 的 min 大于 max |
+
+配套告警 `MODEL_CAPABILITY_INCOMPLETE`：引擎画像未覆盖全部能力，未声明的默认视为不支持。
 
 ### 关于 OFFSET_EXCEEDS_MAX
 

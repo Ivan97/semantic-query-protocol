@@ -15,6 +15,9 @@
 
 ## 文档
 
+**接手这个仓库，先读 [交接文档](HANDOFF.md)** —— 现状、不要重新讨论的决定、
+已知的坑、以及下一步候选，都在那一篇。
+
 | 文档 | 内容 |
 |---|---|
 | [设计架构](docs/architecture.md) | 分层、两趟校验、JSON Pointer 推导、跨语言一致性机制、包职责 |
@@ -43,7 +46,7 @@ scripts/test.sh      # 跑 Java 与 Python 两套测试
 
 ```bash
 cd java   && mvn test                                  # 248 项
-cd python && ./.venv/bin/python -m pytest -q           # 260 项
+cd python && ./.venv/bin/python -m pytest -q           # 263 项
 cd python && ./.venv/bin/python -m sqp.server          # gRPC 服务，默认 :50051
 cd python && ./.venv/bin/python -m sqp.gateway         # 紧凑绑定 HTTP 网关，默认 :8080
 ```
@@ -121,7 +124,7 @@ python/             Python 3.12 —— 校验器、protobuf 适配器、gRPC 服
 conformance/        跨语言一致性套件
   model.hotel_trade.json      13 个字段 / 1 个扩展运算符 / 4 项资源上限
   model.hotel_trade_mc.json   同上 + MaxCompute 引擎画像
-  cases.json                  规范形式 51 条用例 / 33 种错误码
+  cases.json                  规范形式 51 条用例
   compact-cases.json          紧凑形式 28 条用例
   capability-cases.json       引擎能力三态 9 条用例
   partition-cases.json        分区裁剪约束 12 条用例

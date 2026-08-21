@@ -84,9 +84,24 @@ flowchart TB
 
 ```
 conformance/
-  model.hotel_trade.json    13 个字段 / 1 个扩展运算符 / 4 项资源上限
-  cases.json                规范形式 39 条用例 / 29 种错误码
-  compact-cases.json        紧凑形式 28 条用例
+  model.hotel_trade.json      13 个字段 / 1 个扩展运算符 / 4 项资源上限
+  model.hotel_trade_mc.json   同上 + MaxCompute 引擎画像（内联）
+  model.hotel_trade_part.json 同上 + 分区键声明
+  cases.json                  规范形式        51 条
+  compact-cases.json          紧凑形式        28 条
+  capability-cases.json       引擎能力三态      9 条
+  partition-cases.json        分区裁剪约束     12 条
+  hint-cases.json             执行提示白名单    12 条
+  lint-cases.json             模型定义 lint    17 条
+                                       合计  129 条
+```
+
+另有两处**不进用例但同样承重**的契约：
+
+```
+schema/     JSON Schema。两侧各自的校验器对全部 84 条查询的结构裁决，
+            必须与各自读取器完全一致 —— 一边接受另一边拒绝就是漂移
+engines/    引擎画像。由 Java 侧 Dialect 导出，有测试盯着别漂移
 ```
 
 Java 与 Python 各自的测试都读这些文件，断言 `(code, target)` 集合完全相同；
@@ -111,6 +126,7 @@ Java 与 Python 各自的测试都读这些文件，断言 `(code, target)` 集�
 | `json` | 3 | 规范形式读取、模型读取、JSON Pointer | `model`、`meta` |
 | `validate` | 6 | 校验器、违规、错误码、错误类别 | `model`、`meta`、`json` |
 | `compact` | 2 | 紧凑绑定解析：脱糖 + 溯源表 | `meta`、`validate` |
+| `sql` | 5 | Dialect + SqlBuilder + MySQL/MaxCompute 参考实现 | `meta`、`model` |
 | `api` | 15 | 服务接口、结果类型、参考实现 | 全部 |
 
 `model` 不依赖任何其他包，也不依赖 Jackson——领域模型对序列化框架无感知。
@@ -126,7 +142,11 @@ Java 与 Python 各自的测试都读这些文件，断言 `(code, target)` 集�
 | `validator/proto_adapter.py` | protobuf → AST，Java 侧无对应物（Java 走 JSON 绑定） |
 | `validator/compact.py` | query string → 规范形式 + 溯源表，对应 Java `compact` |
 | `server.py` | gRPC 参考服务端 |
+| `validator/lint.py` | 模型定义 lint，对应 Java `meta/ModelLinter` |
 | `gateway.py` | 紧凑绑定 HTTP 网关，仅标准库 |
+
+Python 侧**没有** `sql` 的对应物：Dialect 是 Executor 内部的一层，不是协议的
+一部分，因此不需要跨语言一致。
 
 两个实现刻意保持结构同构：函数名、检查顺序、错误消息措辞都对齐。
 这样任何一方的规则变更都能被逐行对照，而不是靠「应该差不多」来维系一致性。
