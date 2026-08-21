@@ -19,7 +19,8 @@
 |---|---|
 | [设计架构](docs/architecture.md) | 分层、两趟校验、JSON Pointer 推导、跨语言一致性机制、包职责 |
 | [数据模型](docs/data-model.md) | Query / Predicate / Literal / Projection / ModelSpec 逐个说明为什么长这样 |
-| [接口定义](docs/api.md) | gRPC 九方法、Java 接口、统一信封、错误模型、**30 个错误码全表** |
+| [接口定义](docs/api.md) | gRPC 九方法、Java 接口、统一信封、错误模型、**33 个错误码全表** |
+| [紧凑绑定](docs/compact-binding.md) | query string 语法全参考、运算符推导、溯源式报错、HTTP 网关 |
 | [取舍记录](docs/tradeoffs.md) | 每个设计决定的候选方案、选择、代价；含实现期才发现的两个问题 |
 | [适用场景](docs/use-cases.md) | 适合/不适合什么、与其他方案的选型对照、部署形态、引入路径 |
 | [具体示例](docs/examples.md) | 可运行的端到端示例，含 SQL 等价形式；**所有输出均为实跑结果** |
@@ -39,10 +40,23 @@ scripts/test.sh      # 跑 Java 与 Python 两套测试
 单独运行：
 
 ```bash
-cd java   && mvn test                                  # 41 项
-cd python && ./.venv/bin/python -m pytest -q           # 52 项
+cd java   && mvn test                                  # 73 项
+cd python && ./.venv/bin/python -m pytest -q           # 92 项
 cd python && ./.venv/bin/python -m sqp.server          # gRPC 服务，默认 :50051
+cd python && ./.venv/bin/python -m sqp.gateway         # 紧凑绑定 HTTP 网关，默认 :8080
 ```
+
+紧凑绑定让同一个查询变成一条可分享的 URL：
+
+```bash
+curl "localhost:8080/v1/models/hotel_trade/rows\
+?select=seller_nick,order_time:day,gmv@avg\
+&city=北京,上海&gmv=1000..\
+&orderBy=gmv_avg:desc:last&limit=10\
+&tenant=t&actor=a&purpose=demo&echo=canonical"
+```
+
+`echo=canonical` 会返回脱糖后的规范形式 —— 需要更强表达力时把它复制走即可。
 
 三十秒感受一下协议在挡什么：
 
@@ -85,15 +99,18 @@ java/               Java 21 —— DTO、服务接口、校验器
   dev/sqp/api/        服务接口与结果类型（15）
   dev/sqp/json/       规范形式读取：严格模式 + JSON Pointer 追踪（3）
   dev/sqp/validate/   校验器（6）
+  dev/sqp/compact/    紧凑绑定解析器（2）
 
 python/             Python 3.12 —— 校验器、protobuf 适配器、gRPC 服务端
-  sqp/validator/      与 Java 结构同构的校验器
+  sqp/validator/      与 Java 结构同构的校验器（含紧凑绑定解析器 compact.py）
   sqp/server.py       gRPC 参考服务端
+  sqp/gateway.py      紧凑绑定 HTTP 网关（仅标准库）
   sqp/v1/             protoc 生成（由 scripts/gen-proto.sh 重建）
 
 conformance/        跨语言一致性套件
   model.hotel_trade.json   13 个字段 / 1 个扩展运算符 / 4 项资源上限
-  cases.json               39 条用例 / 29 种错误码
+  cases.json               规范形式 39 条用例 / 29 种错误码
+  compact-cases.json       紧凑形式 28 条用例
 
 docs/               见上表
 ```
@@ -110,7 +127,7 @@ docs/               见上表
 
 验证时不满足于「两边各自跑绿」—— 把两个实现的逐条输出 dump 出来直接 `diff`，
 确认逐字节一致。新增一条规则的流程是：**先加用例（两边跑红），再各自修绿。**
-详见 [示例 · 新增一条校验规则](docs/examples.md#10-新增一条校验规则)。
+详见 [示例 · 新增一条校验规则](docs/examples.md#11-新增一条校验规则)。
 
 ---
 
@@ -127,7 +144,8 @@ docs/               见上表
 | 严格模式 | `QueryReader.strict()` —— 未知字段一律报错 |
 | 一次报全部问题 | `Violations` 收集器，而非首个即抛 |
 | JSON Pointer 定位 | 由遍历路径推导，DTO 不携带源位置 |
-| 两种绑定，一个语义 | `proto_adapter.py` —— pb 与 JSON 转成同一棵 AST，共用一个校验器 |
+| 两种绑定，一个语义 | `proto_adapter.py` / `compact.py` —— pb、JSON、query string 转成同一棵 AST，共用一个校验器 |
+| 紧凑形式报错指向参数名 | `compact.py` 的溯源表：`/where/type` → `mobile.op` |
 | 行级安全声明式 | `ValidatingQueryService`、`server.py` —— 始终 AND，不可跳过 |
 | 资源上限只能收窄 | `min(request, model.limits)` |
 | 每端点一方法，零重载 | `api/QueryService.java` 六方法；元数据发现拆为 `ModelCatalog` |
@@ -162,11 +180,12 @@ gRPC 在 status 非 OK 时会丢弃响应体，而错误信封（含 JSON Pointe
 ## 测试
 
 ```
-Java   41 项   （39 条一致性用例 + 2 项专项）
-Python 52 项   （39 条一致性用例 + 3 项专项 + 10 项 gRPC 端到端）
+Java   73 项   （规范 39 + 紧凑 28 条一致性用例 + 6 项专项）
+Python 92 项   （同样 67 条用例 + 8 项专项 + 10 项 gRPC + 7 项 HTTP 网关）
 ```
 
-两个实现在全部 39 条用例上输出逐字节一致。
+两个实现在全部 67 条用例上逐字节一致 —— 紧凑绑定不仅违规集合一致，
+**脱糖产出的规范形式也完全相同**。
 
 ---
 
@@ -176,11 +195,11 @@ Python 52 项   （39 条一致性用例 + 3 项专项 + 10 项 gRPC 端到端�
 
 | 项 | 状态 |
 |---|---|
-| 紧凑绑定（query string）解析器 | 仅设计，未实现 |
 | 真实执行引擎 | `EchoExecutor` 按 select 形状造结构正确的假数据 |
 | 异步任务生命周期 | `Get` / `Watch` 走内存字典，无真正调度 |
 | `Explain` 成本预估 | 返回固定值 |
 | Arrow 结果编码 | 协议已定义，未实现 |
+| 紧凑绑定的执行 | 解析与校验已实现；网关未接执行引擎 |
 | `maxOffset` 执行 | 校验器不产生该错误，留给引擎（[原因](docs/api.md#关于-offset_exceeds_max)） |
 | 时间粒度与缺口补齐 | 数据模型已定义，校验器只做 `temporal` 检查 |
 

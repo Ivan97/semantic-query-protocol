@@ -1,0 +1,678 @@
+{
+  "model": "hotel_trade",
+  "note": "紧凑绑定（query string）脱糖用例。Java 与 Python 必须产出完全相同的规范形式，或完全相同的 (code, target) 集合。",
+  "grammar": {
+    "reserved": [
+      "select",
+      "orderBy",
+      "limit",
+      "cursor",
+      "tenant",
+      "actor",
+      "purpose",
+      "waitMs",
+      "timeoutMs",
+      "maxBytesScanned",
+      "echo"
+    ],
+    "separators": {
+      ".": "修饰符，如 city.op",
+      ",": "列表",
+      ":": "限定符，如 order_time:day / gmv:desc",
+      "..": "区间",
+      "@": "聚合覆盖，如 gmv@avg"
+    },
+    "operand_order": "where.operands 按字段在 query string 中首次出现的顺序排列",
+    "alias_rule": "field -> field；field:gran -> field；field@agg -> field_agg"
+  },
+  "cases": [
+    {
+      "name": "compact/minimal",
+      "queryString": "select=seller_nick&tenant=fliggy&actor=user:1&purpose=demo",
+      "expect": {
+        "valid": true,
+        "canonical": {
+          "model": "hotel_trade",
+          "select": [
+            {
+              "kind": "dimension",
+              "field": "seller_nick",
+              "as": "seller_nick"
+            }
+          ],
+          "context": {
+            "tenant": "fliggy",
+            "actor": "user:1",
+            "purpose": "demo"
+          }
+        }
+      }
+    },
+    {
+      "name": "compact/full",
+      "queryString": "select=seller_nick,order_time:day,gmv,gmv@avg&seller_id=2986476987&city.op=in&city=北京,上海&order_time=2026-08-01..2026-08-21&orderBy=gmv:desc:last&limit=10&tenant=fliggy&actor=user:1&purpose=demo",
+      "expect": {
+        "valid": true,
+        "canonical": {
+          "model": "hotel_trade",
+          "select": [
+            {
+              "kind": "dimension",
+              "field": "seller_nick",
+              "as": "seller_nick"
+            },
+            {
+              "kind": "dimension",
+              "field": "order_time",
+              "granularity": "day",
+              "as": "order_time"
+            },
+            {
+              "kind": "measure",
+              "measure": "gmv",
+              "as": "gmv"
+            },
+            {
+              "kind": "measure",
+              "measure": "gmv",
+              "agg": "avg",
+              "as": "gmv_avg"
+            }
+          ],
+          "where": {
+            "type": "and",
+            "operands": [
+              {
+                "type": "eq",
+                "field": "seller_id",
+                "value": {
+                  "t": "int",
+                  "v": 2986476987
+                }
+              },
+              {
+                "type": "in",
+                "field": "city",
+                "values": [
+                  {
+                    "t": "string",
+                    "v": "北京"
+                  },
+                  {
+                    "t": "string",
+                    "v": "上海"
+                  }
+                ]
+              },
+              {
+                "type": "between",
+                "field": "order_time",
+                "lower": {
+                  "t": "date",
+                  "v": "2026-08-01"
+                },
+                "upper": {
+                  "t": "date",
+                  "v": "2026-08-21"
+                },
+                "lowerInclusive": true,
+                "upperInclusive": false
+              }
+            ]
+          },
+          "orderBy": [
+            {
+              "ref": "gmv",
+              "direction": "desc",
+              "nulls": "last"
+            }
+          ],
+          "page": {
+            "limit": 10
+          },
+          "context": {
+            "tenant": "fliggy",
+            "actor": "user:1",
+            "purpose": "demo"
+          }
+        }
+      }
+    },
+    {
+      "name": "compact/multi-value-implies-in",
+      "queryString": "select=city&city=北京,上海,广州&tenant=t&actor=a&purpose=p",
+      "expect": {
+        "valid": true,
+        "canonical": {
+          "model": "hotel_trade",
+          "select": [
+            {
+              "kind": "dimension",
+              "field": "city",
+              "as": "city"
+            }
+          ],
+          "where": {
+            "type": "in",
+            "field": "city",
+            "values": [
+              {
+                "t": "string",
+                "v": "北京"
+              },
+              {
+                "t": "string",
+                "v": "上海"
+              },
+              {
+                "t": "string",
+                "v": "广州"
+              }
+            ]
+          },
+          "context": {
+            "tenant": "t",
+            "actor": "a",
+            "purpose": "p"
+          }
+        }
+      }
+    },
+    {
+      "name": "compact/type-comes-from-schema-not-literal",
+      "queryString": "select=seller_nick&seller_nick=0001&tenant=t&actor=a&purpose=p",
+      "expect": {
+        "valid": true,
+        "canonical": {
+          "model": "hotel_trade",
+          "select": [
+            {
+              "kind": "dimension",
+              "field": "seller_nick",
+              "as": "seller_nick"
+            }
+          ],
+          "where": {
+            "type": "eq",
+            "field": "seller_nick",
+            "value": {
+              "t": "string",
+              "v": "0001"
+            }
+          },
+          "context": {
+            "tenant": "t",
+            "actor": "a",
+            "purpose": "p"
+          }
+        }
+      }
+    },
+    {
+      "name": "compact/open-range-upper-unbounded",
+      "queryString": "select=gmv&gmv=1000..&tenant=t&actor=a&purpose=p",
+      "expect": {
+        "valid": true,
+        "canonical": {
+          "model": "hotel_trade",
+          "select": [
+            {
+              "kind": "measure",
+              "measure": "gmv",
+              "as": "gmv"
+            }
+          ],
+          "where": {
+            "type": "between",
+            "field": "gmv",
+            "lower": {
+              "t": "decimal",
+              "v": "1000"
+            },
+            "upper": null,
+            "lowerInclusive": true,
+            "upperInclusive": false
+          },
+          "context": {
+            "tenant": "t",
+            "actor": "a",
+            "purpose": "p"
+          }
+        }
+      }
+    },
+    {
+      "name": "compact/open-range-lower-unbounded",
+      "queryString": "select=gmv&gmv=..5000&tenant=t&actor=a&purpose=p",
+      "expect": {
+        "valid": true,
+        "canonical": {
+          "model": "hotel_trade",
+          "select": [
+            {
+              "kind": "measure",
+              "measure": "gmv",
+              "as": "gmv"
+            }
+          ],
+          "where": {
+            "type": "between",
+            "field": "gmv",
+            "lower": null,
+            "upper": {
+              "t": "decimal",
+              "v": "5000"
+            },
+            "lowerInclusive": true,
+            "upperInclusive": false
+          },
+          "context": {
+            "tenant": "t",
+            "actor": "a",
+            "purpose": "p"
+          }
+        }
+      }
+    },
+    {
+      "name": "compact/explicit-op",
+      "queryString": "select=gmv&gmv.op=gte&gmv=1000&tenant=t&actor=a&purpose=p",
+      "expect": {
+        "valid": true,
+        "canonical": {
+          "model": "hotel_trade",
+          "select": [
+            {
+              "kind": "measure",
+              "measure": "gmv",
+              "as": "gmv"
+            }
+          ],
+          "where": {
+            "type": "gte",
+            "field": "gmv",
+            "value": {
+              "t": "decimal",
+              "v": "1000"
+            }
+          },
+          "context": {
+            "tenant": "t",
+            "actor": "a",
+            "purpose": "p"
+          }
+        }
+      }
+    },
+    {
+      "name": "compact/valueless-op-isnull",
+      "queryString": "select=channel&channel.op=isNull&tenant=t&actor=a&purpose=p",
+      "expect": {
+        "valid": true,
+        "canonical": {
+          "model": "hotel_trade",
+          "select": [
+            {
+              "kind": "dimension",
+              "field": "channel",
+              "as": "channel"
+            }
+          ],
+          "where": {
+            "type": "isNull",
+            "field": "channel"
+          },
+          "context": {
+            "tenant": "t",
+            "actor": "a",
+            "purpose": "p"
+          }
+        }
+      }
+    },
+    {
+      "name": "compact/like-with-escape",
+      "queryString": "select=note&note.op=like&note.escape=\\&note=%25abc%25&tenant=t&actor=a&purpose=p",
+      "expect": {
+        "valid": true,
+        "canonical": {
+          "model": "hotel_trade",
+          "select": [
+            {
+              "kind": "dimension",
+              "field": "note",
+              "as": "note"
+            }
+          ],
+          "where": {
+            "type": "like",
+            "field": "note",
+            "pattern": "%abc%",
+            "escape": "\\",
+            "ignoreCase": false
+          },
+          "context": {
+            "tenant": "t",
+            "actor": "a",
+            "purpose": "p"
+          }
+        }
+      }
+    },
+    {
+      "name": "compact/escaped-comma-in-value",
+      "queryString": "select=city&city=a\\,b&tenant=t&actor=a&purpose=p",
+      "expect": {
+        "valid": true,
+        "canonical": {
+          "model": "hotel_trade",
+          "select": [
+            {
+              "kind": "dimension",
+              "field": "city",
+              "as": "city"
+            }
+          ],
+          "where": {
+            "type": "eq",
+            "field": "city",
+            "value": {
+              "t": "string",
+              "v": "a,b"
+            }
+          },
+          "context": {
+            "tenant": "t",
+            "actor": "a",
+            "purpose": "p"
+          }
+        }
+      }
+    },
+    {
+      "name": "compact/operand-order-follows-query-string",
+      "queryString": "select=city&city=北京&seller_id=1&channel.op=isNotNull&tenant=t&actor=a&purpose=p",
+      "expect": {
+        "valid": true,
+        "canonical": {
+          "model": "hotel_trade",
+          "select": [
+            {
+              "kind": "dimension",
+              "field": "city",
+              "as": "city"
+            }
+          ],
+          "where": {
+            "type": "and",
+            "operands": [
+              {
+                "type": "eq",
+                "field": "city",
+                "value": {
+                  "t": "string",
+                  "v": "北京"
+                }
+              },
+              {
+                "type": "eq",
+                "field": "seller_id",
+                "value": {
+                  "t": "int",
+                  "v": 1
+                }
+              },
+              {
+                "type": "isNotNull",
+                "field": "channel"
+              }
+            ]
+          },
+          "context": {
+            "tenant": "t",
+            "actor": "a",
+            "purpose": "p"
+          }
+        }
+      }
+    },
+    {
+      "name": "compact/options-and-cursor",
+      "queryString": "select=city&limit=50&cursor=eyJvIjoxfQ&waitMs=3000&timeoutMs=60000&tenant=t&actor=a&purpose=p",
+      "expect": {
+        "valid": true,
+        "canonical": {
+          "model": "hotel_trade",
+          "select": [
+            {
+              "kind": "dimension",
+              "field": "city",
+              "as": "city"
+            }
+          ],
+          "page": {
+            "limit": 50,
+            "cursor": "eyJvIjoxfQ"
+          },
+          "context": {
+            "tenant": "t",
+            "actor": "a",
+            "purpose": "p"
+          },
+          "options": {
+            "waitMs": 3000,
+            "timeoutMs": 60000
+          }
+        }
+      }
+    },
+    {
+      "name": "compact/err-select-missing",
+      "queryString": "city=北京&tenant=t&actor=a&purpose=p",
+      "expect": {
+        "valid": false,
+        "violations": [
+          {
+            "code": "SELECT_EMPTY",
+            "target": "select"
+          }
+        ]
+      }
+    },
+    {
+      "name": "compact/err-unknown-modifier",
+      "queryString": "select=city&city.xyz=1&city=北京&tenant=t&actor=a&purpose=p",
+      "expect": {
+        "valid": false,
+        "violations": [
+          {
+            "code": "COMPACT_UNKNOWN_MODIFIER",
+            "target": "city.xyz"
+          }
+        ]
+      }
+    },
+    {
+      "name": "compact/err-op-not-allowed-target-is-param-name",
+      "queryString": "select=city&mobile.op=like&mobile=138%25&mobile.escape=\\&tenant=t&actor=a&purpose=p",
+      "expect": {
+        "valid": false,
+        "violations": [
+          {
+            "code": "OP_NOT_ALLOWED_ON_FIELD",
+            "target": "mobile.op"
+          }
+        ]
+      }
+    },
+    {
+      "name": "compact/err-field-not-found",
+      "queryString": "select=city&nope=1&tenant=t&actor=a&purpose=p",
+      "expect": {
+        "valid": false,
+        "violations": [
+          {
+            "code": "FIELD_NOT_FOUND",
+            "target": "nope"
+          }
+        ]
+      }
+    },
+    {
+      "name": "compact/err-alias-unsupported",
+      "queryString": "select=gmv=total&tenant=t&actor=a&purpose=p",
+      "expect": {
+        "valid": false,
+        "violations": [
+          {
+            "code": "COMPACT_SYNTAX_ERROR",
+            "target": "select"
+          }
+        ]
+      }
+    },
+    {
+      "name": "compact/err-granularity-on-measure",
+      "queryString": "select=gmv:day&tenant=t&actor=a&purpose=p",
+      "expect": {
+        "valid": false,
+        "violations": [
+          {
+            "code": "COMPACT_UNSUPPORTED",
+            "target": "select"
+          }
+        ]
+      }
+    },
+    {
+      "name": "compact/err-agg-on-dimension",
+      "queryString": "select=city@sum&tenant=t&actor=a&purpose=p",
+      "expect": {
+        "valid": false,
+        "violations": [
+          {
+            "code": "COMPACT_UNSUPPORTED",
+            "target": "select"
+          }
+        ]
+      }
+    },
+    {
+      "name": "compact/err-unknown-granularity",
+      "queryString": "select=order_time:fortnight&tenant=t&actor=a&purpose=p",
+      "expect": {
+        "valid": false,
+        "violations": [
+          {
+            "code": "COMPACT_SYNTAX_ERROR",
+            "target": "select"
+          }
+        ]
+      }
+    },
+    {
+      "name": "compact/err-context-required-target-is-param",
+      "queryString": "select=city&tenant=t&purpose=p",
+      "expect": {
+        "valid": false,
+        "violations": [
+          {
+            "code": "CONTEXT_REQUIRED",
+            "target": "actor"
+          }
+        ]
+      }
+    },
+    {
+      "name": "compact/err-limit-exceeds-max",
+      "queryString": "select=city&limit=5000&tenant=t&actor=a&purpose=p",
+      "expect": {
+        "valid": false,
+        "violations": [
+          {
+            "code": "LIMIT_EXCEEDS_MAX",
+            "target": "limit"
+          }
+        ]
+      }
+    },
+    {
+      "name": "compact/err-limit-not-a-number",
+      "queryString": "select=city&limit=abc&tenant=t&actor=a&purpose=p",
+      "expect": {
+        "valid": false,
+        "violations": [
+          {
+            "code": "COMPACT_SYNTAX_ERROR",
+            "target": "limit"
+          }
+        ]
+      }
+    },
+    {
+      "name": "compact/err-valueless-op-needs-no-value",
+      "queryString": "select=channel&channel.op=isNull&channel=x&tenant=t&actor=a&purpose=p",
+      "expect": {
+        "valid": false,
+        "violations": [
+          {
+            "code": "COMPACT_SYNTAX_ERROR",
+            "target": "channel"
+          }
+        ]
+      }
+    },
+    {
+      "name": "compact/err-value-required",
+      "queryString": "select=city&city.op=eq&tenant=t&actor=a&purpose=p",
+      "expect": {
+        "valid": false,
+        "violations": [
+          {
+            "code": "COMPACT_SYNTAX_ERROR",
+            "target": "city"
+          }
+        ]
+      }
+    },
+    {
+      "name": "compact/err-range-both-unbounded",
+      "queryString": "select=gmv&gmv=..&tenant=t&actor=a&purpose=p",
+      "expect": {
+        "valid": false,
+        "violations": [
+          {
+            "code": "BETWEEN_BOTH_UNBOUNDED",
+            "target": "gmv"
+          }
+        ]
+      }
+    },
+    {
+      "name": "compact/err-int-field-non-numeric-value",
+      "queryString": "select=city&seller_id=abc&tenant=t&actor=a&purpose=p",
+      "expect": {
+        "valid": false,
+        "violations": [
+          {
+            "code": "COMPACT_SYNTAX_ERROR",
+            "target": "seller_id"
+          }
+        ]
+      }
+    },
+    {
+      "name": "compact/err-extension-op-needs-canonical",
+      "queryString": "select=city&geo_point.op=x:geo:within&geo_point=121.47,5.0&tenant=t&actor=a&purpose=p",
+      "expect": {
+        "valid": false,
+        "violations": [
+          {
+            "code": "COMPACT_UNSUPPORTED",
+            "target": "geo_point.op"
+          }
+        ]
+      }
+    }
+  ]
+}

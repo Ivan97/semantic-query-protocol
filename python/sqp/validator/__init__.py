@@ -17,6 +17,7 @@ from .ast import (
     Or, OrderBy, Page, Query, QueryOptions, RequestContext, Scope, TextMatch,
     Unbounded, ValueType,
 )
+from .compact import CompactParser, CompactResult
 from .core import QueryValidator, ValidationResult, compatible
 from .errors import ErrorCategory, ErrorCode, Violation, Violations
 from .reader import QueryReader
@@ -27,6 +28,7 @@ from .spec import (
 
 __all__ = [
     "QueryValidator", "ValidationResult", "QueryReader", "compatible",
+    "CompactParser", "CompactResult",
     "ErrorCode", "ErrorCategory", "Violation", "Violations",
     "ModelRegistry", "ModelSpec", "FieldSpec", "OperatorSpec", "Limits",
     "load_model", "model_from_dict",

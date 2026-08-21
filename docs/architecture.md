@@ -15,7 +15,7 @@ flowchart TB
     subgraph W["线上表示（binding）"]
         J["Canonical JSON<br/>{&quot;t&quot;,&quot;v&quot;} 显式标签"]
         P["protobuf<br/>oneof case 作判别式"]
-        C["Query String<br/>（设计已定，未实现）"]
+        C["Query String<br/>schema 定型 + 溯源表"]
     end
 
     subgraph S["语义模型（AST）"]
@@ -36,7 +36,7 @@ flowchart TB
 
     J --> A
     P --> A
-    C -.未实现.-> A
+    C --> A
     A --> V1 --> V2 --> G1 --> G2 --> E
 ```
 
@@ -85,10 +85,12 @@ flowchart TB
 ```
 conformance/
   model.hotel_trade.json    13 个字段 / 1 个扩展运算符 / 4 项资源上限
-  cases.json                39 条用例 / 29 种错误码
+  cases.json                规范形式 39 条用例 / 29 种错误码
+  compact-cases.json        紧凑形式 28 条用例
 ```
 
-Java 与 Python 各自的测试都读这两个文件，断言 `(code, target)` 集合完全相同。
+Java 与 Python 各自的测试都读这些文件，断言 `(code, target)` 集合完全相同；
+紧凑绑定还额外断言**脱糖产出的规范形式逐字段相同**。
 `scripts/test.sh` 依次跑两边。
 
 验证时不满足于「两边各自跑绿」——把两个实现的逐条输出 dump 出来直接 diff，
@@ -108,6 +110,7 @@ Java 与 Python 各自的测试都读这两个文件，断言 `(code, target)` �
 | `meta` | 5 | 模型元数据：`ModelSpec`、`FieldSpec`、`Limits` | `model` |
 | `json` | 3 | 规范形式读取、模型读取、JSON Pointer | `model`、`meta` |
 | `validate` | 6 | 校验器、违规、错误码、错误类别 | `model`、`meta`、`json` |
+| `compact` | 2 | 紧凑绑定解析：脱糖 + 溯源表 | `meta`、`validate` |
 | `api` | 15 | 服务接口、结果类型、参考实现 | 全部 |
 
 `model` 不依赖任何其他包，也不依赖 Jackson——领域模型对序列化框架无感知。
@@ -121,7 +124,9 @@ Java 与 Python 各自的测试都读这两个文件，断言 `(code, target)` �
 | `validator/reader.py` | 规范形式 JSON 读取，对应 Java `json` |
 | `validator/core.py` | 校验器，对应 Java `validate` |
 | `validator/proto_adapter.py` | protobuf → AST，Java 侧无对应物（Java 走 JSON 绑定） |
+| `validator/compact.py` | query string → 规范形式 + 溯源表，对应 Java `compact` |
 | `server.py` | gRPC 参考服务端 |
+| `gateway.py` | 紧凑绑定 HTTP 网关，仅标准库 |
 
 两个实现刻意保持结构同构：函数名、检查顺序、错误消息措辞都对齐。
 这样任何一方的规则变更都能被逐行对照，而不是靠「应该差不多」来维系一致性。

@@ -4,6 +4,9 @@
 
 ## gRPC 服务
 
+本文覆盖 gRPC 绑定与 Java 接口。紧凑绑定（query string）的语法与 HTTP 网关
+见 [紧凑绑定](compact-binding.md)。
+
 定义在 `proto/sqp/v1/service.proto`。九个方法，每个只有一种形状。
 
 ```protobuf
@@ -227,7 +230,7 @@ sqp-grpc-equivalent  INVALID_ARGUMENT
 
 ## 错误码表
 
-30 个稳定错误码，29 个由校验器产生并被一致性套件覆盖。
+33 个稳定错误码，32 个由校验器产生并被一致性套件覆盖。
 
 ### 请求级
 
@@ -270,6 +273,17 @@ sqp-grpc-equivalent  INVALID_ARGUMENT
 | `LIKE_ESCAPE_REQUIRED` | `/where/escape` | like 未显式提供转义字符 |
 | `RELATIVE_TZ_REQUIRED` | `/where/value/tz` | 相对时间字面量缺时区 |
 | `LITERAL_MALFORMED` | `/where/value/t` | 字面量缺类型标签或缺值 |
+
+### 紧凑绑定
+
+仅在 query string 绑定下产生。target 是**紧凑参数名**而非 JSON Pointer，
+详见 [紧凑绑定](compact-binding.md#报错指向用户实际写的东西)。
+
+| code | target 示例 | 触发条件 |
+|---|---|---|
+| `COMPACT_SYNTAX_ERROR` | `seller_id` | 词法或格式错误 |
+| `COMPACT_UNSUPPORTED` | `geo_point.op` | 语法正确，但该能力只能用规范形式表达 |
+| `COMPACT_UNKNOWN_MODIFIER` | `city.xyz` | 严格模式：未知修饰符 |
 
 ### 扩展运算符
 

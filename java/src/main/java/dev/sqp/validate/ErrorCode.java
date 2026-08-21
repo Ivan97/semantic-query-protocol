@@ -43,6 +43,11 @@ public final class ErrorCode {
     public static final String RELATIVE_TZ_REQUIRED     = "RELATIVE_TZ_REQUIRED";
     public static final String LITERAL_MALFORMED        = "LITERAL_MALFORMED";
 
+    // —— 紧凑绑定（query string）——
+    public static final String COMPACT_SYNTAX_ERROR     = "COMPACT_SYNTAX_ERROR";
+    public static final String COMPACT_UNSUPPORTED      = "COMPACT_UNSUPPORTED";
+    public static final String COMPACT_UNKNOWN_MODIFIER = "COMPACT_UNKNOWN_MODIFIER";
+
     // —— 扩展运算符 ——
     public static final String EXTENSION_OP_UNDECLARED   = "EXTENSION_OP_UNDECLARED";
     public static final String EXTENSION_ARITY_MISMATCH  = "EXTENSION_ARITY_MISMATCH";

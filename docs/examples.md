@@ -15,7 +15,8 @@
 - [7. Java 用法](#7-java-用法)
 - [8. Python 用法](#8-python-用法)
 - [9. gRPC 客户端](#9-grpc-客户端)
-- [10. 新增一条校验规则](#10-新增一条校验规则)
+- [10. 紧凑绑定：一条 URL 就是一个查询](#10-紧凑绑定一条-url-就是一个查询)
+- [11. 新增一条校验规则](#11-新增一条校验规则)
 
 ---
 
@@ -460,13 +461,135 @@ print(ex.query_hash)                # sha256:...
 
 ---
 
-## 10. 新增一条校验规则
+## 10. 紧凑绑定：一条 URL 就是一个查询
+
+完整语法参考见 [紧凑绑定](compact-binding.md)。
+
+### 起网关
+
+```bash
+cd python && ./.venv/bin/python -m sqp.gateway
+# SQP compact gateway on http://localhost:8080  (model: model.hotel_trade.json)
+```
+
+### 查询 + 脱糖
+
+```bash
+curl "localhost:8080/v1/models/hotel_trade/rows\
+?select=seller_nick,order_time:day,gmv@avg\
+&city=北京,上海\
+&gmv=1000..\
+&orderBy=gmv_avg:desc:last\
+&limit=10&tenant=fliggy&actor=user:1&purpose=demo\
+&echo=canonical"
+```
+
+实际返回（节选）：
+
+```json
+{
+  "canonical": {
+    "model": "hotel_trade",
+    "select": [
+      { "kind": "dimension", "field": "seller_nick", "as": "seller_nick" },
+      { "kind": "dimension", "field": "order_time", "granularity": "day", "as": "order_time" },
+      { "kind": "measure", "measure": "gmv", "agg": "avg", "as": "gmv_avg" }
+    ],
+    "where": {
+      "type": "and",
+      "operands": [
+        { "type": "in", "field": "city",
+          "values": [ { "t": "string", "v": "北京" }, { "t": "string", "v": "上海" } ] },
+        { "type": "between", "field": "gmv",
+          "lower": { "t": "decimal", "v": "1000" }, "upper": null,
+          "lowerInclusive": true, "upperInclusive": false }
+      ]
+    },
+    "orderBy": [ { "ref": "gmv_avg", "direction": "desc", "nulls": "last" } ],
+    "page": { "limit": 10 }
+  }
+}
+```
+
+四处推导值得留意 —— 都是**规则**，不是猜测：
+
+| 紧凑写法 | 脱糖结果 | 依据 |
+|---|---|---|
+| `city=北京,上海` | `in` | 多值推导 |
+| `gmv=1000..` | `between` + `upper: null` | 未转义的 `..`，上界显式无界 |
+| `gmv@avg` | `agg: "avg"`，别名 `gmv_avg` | 确定性别名规则 |
+| `"1000"` 是字符串 | `{"t":"decimal"}` | **类型来自 schema，不猜字面量** |
+
+`echo=canonical` 的用途：需要 filtered measure 或 OR 组合时，把这段 JSON
+复制走改一改，POST 到规范形式端点 —— 平滑升级，不用从零重写。
+
+### 报错指向你实际写的东西
+
+```bash
+curl -i "localhost:8080/v1/models/hotel_trade/rows\
+?select=city&mobile.op=like&mobile=138%25&mobile.escape=\\\
+&tenant=t&actor=a&purpose=p"
+```
+
+```
+HTTP/1.0 400 Bad Request
+```
+```json
+{
+  "error": {
+    "code": "OP_NOT_ALLOWED_ON_FIELD",
+    "category": "INVALID_REQUEST",
+    "message": "Operator \"like\" is not allowed on field \"mobile\". Allowed: ['eq', 'in'].",
+    "target": "mobile.op",
+    "retryable": false
+  }
+}
+```
+
+`target` 是 **`mobile.op`**，不是脱糖后的 `/where/type`。校验发生在规范形式上，
+但解析器在脱糖时建了一张溯源表，把 JSON Pointer 翻译回用户实际写的参数名。
+
+HTTP 状态码由 `category` 决定（`INVALID_REQUEST` → 400）。注意这里错误信封
+是随 400 一起返回的 —— HTTP 允许 4xx 带 body，gRPC 不允许，那边只好把关键
+字段挪进 trailing metadata。
+
+### 表达不了就报错，绝不猜测
+
+```
+?geo_point.op=x:geo:within&geo_point=121.47,5.0
+```
+```
+COMPACT_UNSUPPORTED @ geo_point.op
+Extension operator "x:geo:within" is only expressible in the canonical form.
+```
+
+紧凑形式是规范形式的**真子集**。碰到边界不做任何近似处理，直接说清楚
+「这个能力得用规范形式」。
+
+### Java 侧同样可用
+
+```java
+CompactParser parser = new CompactParser(registry);
+CompactResult r = parser.parse("hotel_trade",
+        "select=seller_nick,gmv@avg&city=北京,上海&limit=10&tenant=t&actor=a&purpose=p");
+
+if (r.valid()) {
+    JsonNode canonical = r.canonical();   // 与 Python 逐字节相同
+} else {
+    for (Violation v : r.violations()) {
+        System.out.println(v.code() + " @ " + v.target());   // target 是参数名
+    }
+}
+```
+
+## 11. 新增一条校验规则
 
 流程是**先加用例，两边跑红，再各自修绿**。
 
 ### ① 加用例
 
-`conformance/cases.json`：
+规范形式的规则加到 `conformance/cases.json`，紧凑形式的加到
+`conformance/compact-cases.json`：
 
 ```json
 {
