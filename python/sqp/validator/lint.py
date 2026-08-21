@@ -14,8 +14,8 @@ import re
 from .ast import ArgRule, FieldKind, Fn, Ret, ValueType
 from .errors import ErrorCode, ValidationWarning, Violation, Violations, WarningCode
 from .spec import (
-    Capability, CapabilitySupport, ExprCall, ExprConst, ExprFieldRef, ExprNative,
-    FieldSpec, ModelSpec,
+    Capability, CapabilitySupport, ExprCall, ExprColumn, ExprConst, ExprFieldRef,
+    ExprNative, FieldSpec, ModelSpec,
 )
 
 #: 能裁剪分区的运算符。与 core.PRUNING_OPS 保持一致。
@@ -130,7 +130,9 @@ def _expressions(model: ModelSpec, v: Violations) -> None:
         p = f"/fields/{i}/expr"
         e = f.expr
 
-        if isinstance(e, ExprNative):
+        if isinstance(e, ExprColumn):
+            _column(model, f, e, p, v)
+        elif isinstance(e, ExprNative):
             _native(model, f, e, p, v)
         else:
             _call(model, by_name, e, p, v)
@@ -139,6 +141,32 @@ def _expressions(model: ModelSpec, v: Violations) -> None:
                 v.add(ErrorCode.MODEL_EXPR_TYPE_MISMATCH, p,
                       f'"{f.name}" is declared {f.type.value} but its expression '
                       f"yields {got.value}.")
+
+
+def _column(model: ModelSpec, f: FieldSpec, c: ExprColumn, p: str, v: Violations) -> None:
+    """列别名：加载期唯一能查的是**它有没有绕过分区键**。
+
+    物理列的类型协议这边不知道，所以 ``type`` 对不对验不了 —— 与 ``ExprNative``
+    同样的固有代价。但有一条必须拦：**别名指向分区列**。分区列要按
+    ``PartitionKey.format`` 做值格式化，别名过去就跳过了那一步 ——
+    SQL 完全合法、执行完全成功、**一行都查不到**。
+    """
+    if not c.column.strip():
+        v.add(ErrorCode.MODEL_EXPR_COLUMN_INVALID, f"{p}/column",
+              f'"{f.name}" aliases a blank column name.')
+        return
+    if model.physical is None:
+        return
+    for pk in model.physical.partition_keys:
+        physical = pk.column or pk.field
+        if physical == c.column:
+            v.add(ErrorCode.MODEL_EXPR_COLUMN_INVALID, f"{p}/column",
+                  f'"{f.name}" aliases partition column "{c.column}" directly. Partition '
+                  "columns need the value formatting declared on the partition key "
+                  f"(semantic date -> physical {pk.format}); aliasing skips it, and the "
+                  "query then returns no rows at all while looking completely healthy. "
+                  f'Filter through "{pk.field}" instead.')
+            return
 
 
 def _native(model: ModelSpec, f: FieldSpec, n: ExprNative, p: str, v: Violations) -> None:

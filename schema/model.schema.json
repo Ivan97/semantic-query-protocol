@@ -347,12 +347,29 @@
       "type": "object",
       "oneOf": [
         {
+          "$ref": "#/$defs/columnExpr"
+        },
+        {
           "$ref": "#/$defs/fnCall"
         },
         {
           "$ref": "#/$defs/nativeExpr"
         }
       ]
+    },
+    "columnExpr": {
+      "description": "直接指向一个物理列 —— 给同一列换一个语义身份。补的是一个真实缺口：gmv 声明为度量，于是 gmv >= 500 永远意味着 HAVING SUM(gmv) >= 500，协议说不出「只统计单笔 >= 500 的订单」。补法不是给谓词加「按行还是按组」的查询期开关（那会让同一个字段有两种含义，而 allowedOps 只能对着字段名说话），而是让模型把同一列再暴露一次：gmv 是度量，order_amount 是维度。不许指向分区列 —— 那会跳过分区值格式化，SQL 合法、执行成功、一行都查不到。",
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "column"
+      ],
+      "properties": {
+        "column": {
+          "type": "string",
+          "minLength": 1
+        }
+      }
     },
     "fnCall": {
       "type": "object",

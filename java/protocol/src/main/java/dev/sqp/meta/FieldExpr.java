@@ -14,8 +14,10 @@ import java.util.Objects;
  * <b>不出现在 GetModel 的响应里</b>。调用方看到的仍然是一个普通字段，
  * {@code allowedOps} 与类型标签照常生效，函数文本一个字都没进请求。
  *
- * <p>两种形态，互斥：
+ * <p>三种形态，互斥：
  * <ul>
+ *   <li>{@link Column} —— 直接指向一个<b>物理列</b>。最朴素的一种，
+ *       用来给同一列换一个语义身份</li>
  *   <li>{@link Call} —— 中性函数闭集（{@link Fn}）。可移植：同一份模型定义
  *       在多个引擎上都成立，翻译交给各方言</li>
  *   <li>{@link Native} —— 逐方言原生 SQL。<b>显式的逃生口</b>：有些东西确实
@@ -31,6 +33,34 @@ import java.util.Objects;
  * ——被治理、被评审、被版本化——而不在请求里。
  */
 public sealed interface FieldExpr {
+
+    /**
+     * 直接指向一个物理列。
+     *
+     * <p>存在的理由是一个真实的表达力缺口：{@code gmv} 声明为度量，于是
+     * {@code gmv >= 500} 永远意味着 {@code HAVING SUM(gmv) >= 500} ——
+     * <b>协议说不出「只统计单笔 ≥ 500 的订单」</b>。
+     *
+     * <p>补法不是给谓词加一个「按行还是按组」的查询期开关。那会让同一个字段
+     * 有两种含义，而 {@code allowedOps} 只能对着字段名说话 ——
+     * 你没法「允许按组过滤但禁止按单笔过滤」。更要紧的是 UI：一个字段配一个
+     * 用户多半会看错的开关，远不如两个名字清楚的字段。
+     *
+     * <p>正确的补法是让<b>模型</b>把同一列再暴露一次，换一个语义身份：
+     * {@code gmv} 是度量（可聚合），{@code order_amount} 是维度
+     * （行级、可过滤、不可分组）。两者各有各的 {@code allowedOps}，
+     * 各有各的显示名，落 WHERE 还是 HAVING 仍然由字段性质推导 ——
+     * 那条规矩一个字都不用改。
+     *
+     * <p>用逐方言绑定其实也能做到（{@code {"bindings":{"mysql":"gmv",...}}}），
+     * 但那样要为每个引擎重复一遍，还会让模型被 linter 判定为引擎绑定的。
+     * 列名是<b>引擎中立</b>的，值得有个一等形态。
+     */
+    record Column(String column) implements FieldExpr {
+        public Column {
+            Objects.requireNonNull(column, "FieldExpr.Column.column");
+        }
+    }
 
     /** 中性函数调用。既可以是整个表达式，也可以作为另一个调用的实参（嵌套）。 */
     record Call(Fn fn, List<Arg> args) implements FieldExpr, Arg {

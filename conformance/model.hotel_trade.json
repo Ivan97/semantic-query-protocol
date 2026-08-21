@@ -347,6 +347,26 @@
       }
     },
     {
+      "name": "order_amount",
+      "kind": "dimension",
+      "type": "decimal",
+      "displayName": "单笔金额",
+      "unit": "CNY",
+      "selectable": true,
+      "filterable": true,
+      "groupable": false,
+      "allowedOps": [
+        "gt",
+        "gte",
+        "lt",
+        "lte",
+        "between"
+      ],
+      "expr": {
+        "column": "gmv"
+      }
+    },
+    {
       "name": "gmv",
       "kind": "measure",
       "type": "decimal",

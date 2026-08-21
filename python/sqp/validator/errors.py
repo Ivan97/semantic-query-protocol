@@ -111,6 +111,10 @@ class ErrorCode:
     MODEL_FUNCTION_ARG_INVALID = "MODEL_FUNCTION_ARG_INVALID"
     #: expr 算出来的类型与字段声明的 type 不符 —— 结果集里那一列会是另一种东西。
     MODEL_EXPR_TYPE_MISMATCH = "MODEL_EXPR_TYPE_MISMATCH"
+    #: ``expr.column`` 指向的物理列有问题。最要紧的一条是**不许指向分区列**：
+    #: 分区列需要按 PartitionKey.format 做值格式化，绕过去就跳过了那一步 ——
+    #: SQL 合法、执行成功、一行都查不到。
+    MODEL_EXPR_COLUMN_INVALID = "MODEL_EXPR_COLUMN_INVALID"
     #: 逐方言绑定里没有当前引擎的那一份 —— 这个模型装不到这个引擎上。
     MODEL_EXPR_BINDING_MISSING = "MODEL_EXPR_BINDING_MISSING"
 

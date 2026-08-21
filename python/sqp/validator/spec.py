@@ -130,6 +130,22 @@ class ExprConst:
 
 
 @dataclass(frozen=True, slots=True)
+class ExprColumn:
+    """直接指向一个物理列 —— 给同一列换一个语义身份。
+
+    存在的理由是一个真实的表达力缺口：``gmv`` 声明为度量，于是 ``gmv >= 500``
+    永远意味着 ``HAVING SUM(gmv) >= 500``，**协议说不出「只统计单笔 >= 500 的订单」**。
+
+    补法不是给谓词加「按行还是按组」的查询期开关 —— 那会让同一个字段有两种含义，
+    而 ``allowed_ops`` 只能对着字段名说话，没法「允许按组过滤但禁止按单笔过滤」。
+    正确的补法是让**模型**把同一列再暴露一次：``gmv`` 是度量，``order_amount``
+    是维度（行级、可过滤、不可分组）。落 WHERE 还是 HAVING 仍由字段性质推导。
+    """
+
+    column: str
+
+
+@dataclass(frozen=True, slots=True)
 class ExprCall:
     """中性函数调用。既可以是整个表达式，也可以作为另一个调用的实参（嵌套）。"""
 
@@ -380,12 +396,18 @@ def _expr(d, field_name: str):
     if not isinstance(d, dict):
         raise ValueError(f"{where} must be an object.")
 
-    has_fn = "fn" in d
-    has_bindings = "bindings" in d
-    if has_fn == has_bindings:
+    forms = sum(k in d for k in ("fn", "bindings", "column"))
+    if forms != 1:
         raise ValueError(
-            f'{where} must declare exactly one of "fn" (portable) or "bindings" '
-            f'(engine-bound); got {"both" if has_fn else "neither"}.')
+            f'{where} must declare exactly one of "column" (a physical column), '
+            f'"fn" (portable function) or "bindings" (engine-bound SQL); got {forms}.')
+    has_bindings = "bindings" in d
+
+    if "column" in d:
+        col = str(d["column"])
+        if not col.strip():
+            raise ValueError(f"{where} column must not be blank.")
+        return ExprColumn(column=col)
 
     if has_bindings:
         b = d["bindings"]

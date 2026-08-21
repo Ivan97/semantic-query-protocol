@@ -356,6 +356,7 @@ sqp-grpc-equivalent  INVALID_ARGUMENT
 | `MODEL_FUNCTION_ARG_INVALID` | 实参形态不对：未知字段、引用了另一个计算字段、该给常量却给了字段、JSON 路径超出中性子集、`coalesce` 各分支类型不一、字符常量含引号或反斜杠 |
 | `MODEL_EXPR_TYPE_MISMATCH` | `expr` 算出来的类型与字段声明的 `type` 不符 |
 | `MODEL_EXPR_BINDING_MISSING` | 逐方言原生绑定里没有当前引擎那一份 —— 这个模型装不到该引擎上 |
+| `MODEL_EXPR_COLUMN_INVALID` | `expr.column` 指向的物理列有问题。最要紧的一条是**不许指向分区列** —— 那会跳过分区值格式化，SQL 合法、执行成功、**一行都查不到** |
 | `MODEL_HINT_RANGE_INVERTED` | hint 的 min 大于 max |
 
 配套告警 `MODEL_CAPABILITY_INCOMPLETE`：引擎画像未覆盖全部能力，未声明的默认视为不支持。

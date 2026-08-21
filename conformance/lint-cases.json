@@ -1364,6 +1364,102 @@
         ],
         "warnings": []
       }
+    },
+    {
+      "name": "lint/column-alias-is-clean",
+      "why": "同一列换一个语义身份：gmv 是度量（可聚合），order_amount 是维度（行级、可过滤、不可分组）。这是协议表达「单笔 vs 组内总额」的方式 ——不是给谓词加查询期开关，而是让模型多声明一个字段。",
+      "model": {
+        "name": "m",
+        "fields": [
+          {
+            "name": "gmv",
+            "kind": "measure",
+            "type": "decimal",
+            "selectable": true,
+            "filterable": true,
+            "allowedAggs": [
+              "sum"
+            ],
+            "defaultAgg": "sum",
+            "allowedOps": [
+              "gte"
+            ]
+          },
+          {
+            "name": "order_amount",
+            "kind": "dimension",
+            "type": "decimal",
+            "selectable": true,
+            "filterable": true,
+            "groupable": false,
+            "allowedOps": [
+              "gte"
+            ],
+            "expr": {
+              "column": "gmv"
+            }
+          }
+        ]
+      },
+      "expect": {
+        "violations": [],
+        "warnings": []
+      }
+    },
+    {
+      "name": "lint/column-alias-must-not-bypass-a-partition-key",
+      "why": "别名指向分区列会跳过分区值格式化（语义层 date → 物理层 yyyyMMdd）。后果是生成的 SQL 完全合法、执行完全成功、一行都查不到 —— 本仓库最在意的那种静默失败，而且它以另一种形态出现过一次（方言忘了转格式）。必须在装载期拦住。",
+      "model": {
+        "name": "m",
+        "fields": [
+          {
+            "name": "order_time",
+            "kind": "dimension",
+            "type": "date",
+            "selectable": true,
+            "filterable": true,
+            "groupable": true,
+            "temporal": true,
+            "allowedOps": [
+              "eq",
+              "between"
+            ]
+          },
+          {
+            "name": "ds_raw",
+            "kind": "dimension",
+            "type": "string",
+            "selectable": true,
+            "filterable": true,
+            "groupable": false,
+            "allowedOps": [
+              "eq"
+            ],
+            "expr": {
+              "column": "ds"
+            }
+          }
+        ],
+        "physical": {
+          "partitionKeys": [
+            {
+              "field": "order_time",
+              "column": "ds",
+              "format": "yyyyMMdd",
+              "required": true
+            }
+          ]
+        }
+      },
+      "expect": {
+        "violations": [
+          {
+            "code": "MODEL_EXPR_COLUMN_INVALID",
+            "target": "/fields/1/expr/column"
+          }
+        ],
+        "warnings": []
+      }
     }
   ]
 }

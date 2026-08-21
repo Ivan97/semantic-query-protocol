@@ -24,8 +24,8 @@ from .errors import (ErrorCategory, ErrorCode, ValidationWarning, Violation,
                      Violations, WarningCode)
 from .reader import QueryReader
 from .spec import (
-    Capability, CapabilitySupport, EngineSpec, ExprCall, ExprConst, ExprFieldRef,
-    ExprNative, FieldSpec, Limits, ModelRegistry,
+    Capability, CapabilitySupport, EngineSpec, ExprCall, ExprColumn, ExprConst,
+    ExprFieldRef, ExprNative, FieldSpec, Limits, ModelRegistry,
     HintSpec, ModelSpec, OperatorSpec, PartitionKey, PhysicalBinding, WeekStart,
     load_engines, load_model, model_from_dict,
 )
@@ -46,5 +46,5 @@ __all__ = [
     "TextMatch", "Extension", "Literal", "BoundValue", "Unbounded",
     "ValueType", "FieldKind", "Agg", "Scope",
     "Fn", "Ret", "ArgRule",
-    "ExprCall", "ExprConst", "ExprFieldRef", "ExprNative",
+    "ExprCall", "ExprColumn", "ExprConst", "ExprFieldRef", "ExprNative",
 ]

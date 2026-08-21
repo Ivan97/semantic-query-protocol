@@ -147,6 +147,8 @@ public final class SqlBuilder {
     /** 计算字段的表达式。外层一律加括号 —— 它可能被塞进 {@code SUM(...)} 或比较式里。 */
     private String computed(ModelSpec model, FieldSpec f) {
         return switch (f.expr()) {
+            // 列别名：同一列换一个语义身份。列名来自模型，照常引用
+            case FieldExpr.Column c -> dialect.quote(c.column());
             case FieldExpr.Native n -> {
                 String sql = n.forEngine(dialect.family());
                 if (sql == null) {

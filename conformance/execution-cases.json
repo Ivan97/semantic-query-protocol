@@ -911,6 +911,34 @@
           ["bronze", "1700.00"]
         ]
       }
+    },
+    {
+      "name": "row-level/filter-by-single-order-amount",
+      "why": "「只统计单笔 >= 500 的订单，按城市看 GMV」——这句话此前协议说不出来：gmv 声明为度量，gmv >= 500 一定生成 HAVING SUM(gmv) >= 500。补法不是给谓词加「按行还是按组」的查询期开关，而是让模型把同一列再暴露一次：gmv 是度量，order_amount 是维度（行级、可过滤、不可分组）。落 WHERE 还是 HAVING 仍然由字段性质推导，那条规矩一个字没改。对照 having/measure-predicate 那条（组级过滤）：同一列、两种身份、两种子句。数字上也能看出差别——种子里只有一单 400（北京 如家），所以北京从 3000 掉到 2600，其余两市不变。",
+      "model": "hotel_trade",
+      "dialects": ["mysql", "postgres"],
+      "query": {
+        "model": "hotel_trade",
+        "select": [
+          { "kind": "dimension", "field": "city", "as": "city" },
+          { "kind": "measure", "measure": "gmv", "as": "gmv" }
+        ],
+        "where": { "type": "gte", "field": "order_amount", "value": { "t": "decimal", "v": "500" } },
+        "orderBy": [{ "ref": "gmv", "direction": "desc" }],
+        "page": { "limit": 10 }
+      },
+      "expect": {
+        "schema": [
+          { "name": "city", "kind": "dimension", "type": "string" },
+          { "name": "gmv", "kind": "measure", "type": "decimal", "unit": "CNY", "displayName": "成交金额",
+            "scale": 2, "roundingMode": "HALF_UP" }
+        ],
+        "rows": [
+          ["北京", "2600.00"],
+          ["上海", "2500.00"],
+          ["杭州", "2000.00"]
+        ]
+      }
     }
   ]
 }

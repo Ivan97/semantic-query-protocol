@@ -198,13 +198,21 @@ public final class ModelSpecReader {
         String where = "Field \"" + fieldName + "\" expr";
         if (!n.isObject()) throw new IllegalArgumentException(where + " must be an object.");
 
-        boolean hasFn = n.has("fn");
-        boolean hasBindings = n.has("bindings");
-        if (hasFn == hasBindings) {
+        int forms = (n.has("fn") ? 1 : 0) + (n.has("bindings") ? 1 : 0)
+                  + (n.has("column") ? 1 : 0);
+        if (forms != 1) {
             throw new IllegalArgumentException(where + " must declare exactly one of "
-                    + "\"fn\" (portable) or \"bindings\" (engine-bound); got "
-                    + (hasFn ? "both" : "neither") + ".");
+                    + "\"column\" (a physical column), \"fn\" (portable function) or "
+                    + "\"bindings\" (engine-bound SQL); got " + forms + ".");
         }
+        if (n.has("column")) {
+            String col = text(n, "column", "");
+            if (col.isBlank()) {
+                throw new IllegalArgumentException(where + " column must not be blank.");
+            }
+            return new FieldExpr.Column(col);
+        }
+        boolean hasBindings = n.has("bindings");
         if (hasBindings) {
             JsonNode b = n.get("bindings");
             if (!b.isObject() || b.isEmpty()) {

@@ -145,6 +145,7 @@ public final class ModelLinter {
             String p = "/fields/" + i + "/expr";
 
             switch (f.expr()) {
+                case FieldExpr.Column c -> lintColumn(model, f, c, p, v);
                 case FieldExpr.Native n -> lintNative(model, f, n, p, v);
                 case FieldExpr.Call c -> {
                     lintCall(model, byName, c, p, v);
@@ -155,6 +156,41 @@ public final class ModelLinter {
                               + " but its expression yields " + got.wire() + ".");
                     }
                 }
+            }
+        }
+    }
+
+    /**
+     * 列别名：加载期唯一能查的是<b>它有没有绕过分区键</b>。
+     *
+     * <p>物理列的类型协议这边不知道，所以 {@code type} 对不对验不了 ——
+     * 与 {@link FieldExpr.Native} 同样的固有代价。
+     *
+     * <p>但有一条必须拦：<b>别名指向分区列</b>。分区列要按
+     * {@code PartitionKey.format} 做值格式化（语义层的 date → 物理层的
+     * yyyyMMdd 字符串），而别名过去就跳过了那一步 —— 生成的 SQL 完全合法、
+     * 执行完全成功、<b>一行都查不到</b>。这正是本仓库最在意的那种静默失败，
+     * 而且它此前已经以另一种形态出现过一次（方言忘了转格式）。
+     */
+    private static void lintColumn(ModelSpec model, FieldSpec f, FieldExpr.Column c,
+                                   String p, Violations v) {
+        if (c.column().isBlank()) {
+            v.add(ErrorCode.MODEL_EXPR_COLUMN_INVALID, p + "/column",
+                  "\"" + f.name() + "\" aliases a blank column name.");
+            return;
+        }
+        if (model.physical() == null) return;
+        for (PartitionKey pk : model.physical().partitionKeys()) {
+            String physical = pk.column().isEmpty() ? pk.field() : pk.column();
+            if (physical.equals(c.column())) {
+                v.add(ErrorCode.MODEL_EXPR_COLUMN_INVALID, p + "/column",
+                      "\"" + f.name() + "\" aliases partition column \"" + c.column()
+                      + "\" directly. Partition columns need the value formatting declared on "
+                      + "the partition key (semantic date -> physical " + pk.format()
+                      + "); aliasing skips it, and the query then returns no rows at all "
+                      + "while looking completely healthy. Filter through \"" + pk.field()
+                      + "\" instead.");
+                return;
             }
         }
     }

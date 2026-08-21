@@ -100,6 +100,15 @@ public final class ErrorCode {
     public static final String MODEL_FUNCTION_ARG_INVALID      = "MODEL_FUNCTION_ARG_INVALID";
     /** expr 算出来的类型与字段声明的 type 不符 —— 结果集里那一列会是另一种东西。 */
     public static final String MODEL_EXPR_TYPE_MISMATCH        = "MODEL_EXPR_TYPE_MISMATCH";
+    /**
+     * {@code expr.column} 指向的物理列有问题。
+     *
+     * <p>最要紧的一条是<b>不许指向分区列</b>：分区列需要按
+     * {@link PartitionKey#format()} 做值格式化（语义层的 date → 物理层的
+     * yyyyMMdd 字符串），而绕过 {@code PartitionKey} 直接别名过去就跳过了那一步 ——
+     * 生成的 SQL 完全合法、执行完全成功、<b>一行都查不到</b>。
+     */
+    public static final String MODEL_EXPR_COLUMN_INVALID       = "MODEL_EXPR_COLUMN_INVALID";
     /** 逐方言绑定里没有当前引擎的那一份 —— 这个模型装不到这个引擎上。 */
     public static final String MODEL_EXPR_BINDING_MISSING      = "MODEL_EXPR_BINDING_MISSING";
 

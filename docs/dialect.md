@@ -381,6 +381,7 @@ MySQL、Postgres、MaxCompute 各有几百个内建函数。协议里的**中性
 
 | 层 | 规模 | 谁能改 | 代价 |
 |---|---|---|---|
+| 列别名（`expr.column`） | — | 模型作者自己写 | 无。列名引擎中立 |
 | 中性闭集（`Fn`） | 7 个 | 往 Dialect 提 PR | 每个引擎画像多一行 |
 | 逐方言绑定（`expr.bindings`） | **无限** | 模型作者自己写 | 模型被显式标成引擎绑定，linter 拒绝把它装到别的引擎上 |
 | 引擎不支持 | — | — | **加载期**报错，不是运行期 |
@@ -417,6 +418,52 @@ MySQL 那侧自己补 `JSON_UNQUOTE`。两条都有跨引擎执行用例盯着
 能力那侧「等价」有明确标准（`ISNULL` 前导键模拟 NULLS LAST，结果逐字节相同）；
 用字符串操作近似一个 JSON 抽取<b>不是</b>等价，那正是「引擎自作主张换近似实现」
 这种最难查的 bug。所以函数画像实际上大多是 `native` / `unsupported` 两态。
+
+#### 最朴素的一种：给同一列换个语义身份
+
+<a id="column-alias"></a>
+
+`expr` 最简单的形态里没有函数：
+
+```jsonc
+{ "name": "order_amount", "kind": "dimension", "type": "decimal",
+  "displayName": "单笔金额",
+  "selectable": true, "filterable": true, "groupable": false,
+  "allowedOps": ["gte", "lt", "between"],
+  "expr": { "column": "gmv" } }
+```
+
+它补的是一个真实的表达力缺口。`gmv` 声明为**度量**，于是 `gmv >= 500`
+永远意味着 `HAVING SUM(gmv) >= 500` —— **协议说不出「只统计单笔 ≥ 500 的订单」**。
+
+补法**不是**给谓词加一个「按行还是按组」的查询期开关。两个理由：
+
+1. **`allowedOps` 只能对着字段名说话。** 加开关就等于同一个字段有两种含义，
+   而你没法「允许按组过滤、禁止按单笔过滤」—— 治理粒度当场丢一半
+2. **UI 契约会变糟。** 一个字段配一个用户多半会看错的开关，
+   远不如两个名字清楚的字段：「成交金额」和「单笔金额」
+
+于是：同一列两个身份，`gmv` 是度量（可聚合），`order_amount` 是维度
+（行级、可过滤、不可分组）。**「落 WHERE 还是 HAVING 由字段性质推导」
+那条规矩一个字都不用改** —— 变的只是模型多声明了一个字段。
+
+```sql
+-- order_amount >= 500 —— 行级，进 WHERE
+SELECT `city`, SUM(`gmv`) FROM `hotel_trade` WHERE `gmv` >= ? GROUP BY `city`
+-- gmv >= 500 —— 组级，进 HAVING
+SELECT `city`, SUM(`gmv`) FROM `hotel_trade` GROUP BY `city` HAVING SUM(`gmv`) >= ?
+```
+
+> 用逐方言绑定其实也做得到（`{"bindings":{"mysql":"gmv","postgres":"gmv"}}`），
+> 但那要为每个引擎重复一遍，还会让模型被 linter 判成引擎绑定的。
+> **列名是引擎中立的**，值得有个一等形态。
+
+**加载期唯一能查的是它有没有绕过分区键。** 物理列的类型协议这边不知道，
+所以 `type` 对不对验不了 —— 与逐方言绑定同样的固有代价。但有一条必须拦：
+别名指向**分区列**会跳过 `PartitionKey.format` 的值格式化（语义层 date →
+物理层 yyyyMMdd），后果是 SQL 完全合法、执行完全成功、**一行都查不到**
+（`MODEL_EXPR_COLUMN_INVALID`）。这正是本仓库最在意的那种静默失败，
+而且它以另一种形态出现过一次 —— 方言忘了转格式，见 §6。
 
 #### 逃生口的代价是真的，而且看得见
 

@@ -22,7 +22,7 @@
 |---|---|
 | [设计架构](docs/architecture.md) | 分层、两趟校验、JSON Pointer 推导、跨语言一致性机制、包职责 |
 | [数据模型](docs/data-model.md) | Query / Predicate / Literal / Projection / ModelSpec 逐个说明为什么长这样 |
-| [接口定义](docs/api.md) | gRPC 九方法、Java 接口、统一信封、错误模型、**63 个错误码全表** |
+| [接口定义](docs/api.md) | gRPC 九方法、Java 接口、统一信封、错误模型、**64 个错误码全表** |
 | [紧凑绑定](docs/compact-binding.md) | query string 语法全参考、运算符推导、溯源式报错、HTTP 网关 |
 | [方言适配](docs/dialect.md) | 方言差异的四分法、能力声明三态、hint 白名单、物理绑定 |
 | [语义细则](docs/semantics.md) | 时间求值算法、月运算钳位、周起始、同环比口径、decimal 精度、NULL 语义 |
@@ -53,8 +53,8 @@ cd web && npm install && npm run dev                  # 控制台前端 :5173
 单独运行：
 
 ```bash
-cd java   && mvn test                                  # 376 项
-cd python && ./.venv/bin/python -m pytest -q           # 291 项
+cd java   && mvn test                                  # 380 项
+cd python && ./.venv/bin/python -m pytest -q           # 293 项
 cd python && ./.venv/bin/python -m sqp.server          # gRPC 服务，默认 :50051
 cd python && ./.venv/bin/python -m sqp.gateway         # 紧凑绑定 HTTP 网关，默认 :8080
 ```
@@ -143,15 +143,15 @@ python/             Python 3.12 —— 校验器、protobuf 适配器、gRPC 服
   sqp/v1/             protoc 生成（由 scripts/gen-proto.sh 重建）
 
 conformance/        跨语言一致性套件
-  model.hotel_trade.json      20 个字段（含 6 个计算字段）/ 1 个扩展运算符 / 4 项资源上限
+  model.hotel_trade.json      21 个字段（含 7 个计算字段）/ 1 个扩展运算符 / 4 项资源上限
   model.hotel_trade_mc.json   13 个字段 + MaxCompute 引擎画像
   cases.json                  规范形式 58 条用例
   compact-cases.json          紧凑形式 28 条用例
   capability-cases.json       引擎能力三态 9 条用例
   partition-cases.json        分区裁剪约束 12 条用例
   hint-cases.json             执行提示白名单 12 条用例
-  lint-cases.json             模型定义 lint 28 条用例
-  execution-cases.json        执行 37 条用例 × 2 个引擎 —— 断言【结果集】
+  lint-cases.json             模型定义 lint 30 条用例
+  execution-cases.json        执行 38 条用例 × 2 个引擎 —— 断言【结果集】
 
 docker/             MySQL + Postgres：compose + 建表 + 种子数据
                     期望值可手算复核，见 docker/README.md
@@ -235,17 +235,17 @@ gRPC 在 status 非 OK 时会丢弃响应体，而错误信封（含 JSON Pointe
 ## 测试
 
 ```
-Java   376 项  （protocol 263 + engine-jdbc 104 + console 9）
-Python 291 项  （147 条用例 + 91 条 schema 对账 + 36 项专项 + 17 项 gRPC/网关）
+Java   380 项  （protocol 265 + engine-jdbc 106 + console 9）
+Python 293 项  （149 条用例 + 91 条 schema 对账 + 36 项专项 + 17 项 gRPC/网关）
 ```
 
-两个实现在全部 147 条用例上逐字节一致：紧凑绑定连**脱糖产出的规范形式**
+两个实现在全部 149 条用例上逐字节一致：紧凑绑定连**脱糖产出的规范形式**
 都完全相同，能力校验连 **warnings** 都完全相同。
 
 **schema 是可执行契约**：两个语言各自的 JSON Schema 校验器，对全部 91 条查询的
 结构性裁决必须与各自读取器**完全一致** —— 一边接受另一边拒绝就是漂移，测试会红。
 
-**执行用例断言结果集，不断言 SQL 文本**。`execution-cases.json` 的 37 条 × 2 个引擎会把
+**执行用例断言结果集，不断言 SQL 文本**。`execution-cases.json` 的 38 条 × 2 个引擎会把
 Dialect 生成的 SQL 交给真实 MySQL 与 PostgreSQL 执行，逐行比对结果 ——
 字符串断言能证明「生成的字符串长这样」，证明不了这串 SQL 引擎能解析、
 更证明不了它算得对。这组在没起 Docker 时**跳过而不是失败**，
@@ -268,7 +268,7 @@ MySQL 的 `CONCAT` 传染 NULL —— 照函数名翻译会得到一个合法、
 
 | 项 | 状态 |
 |---|---|
-| 真实执行引擎 | **MySQL 与 PostgreSQL 已接通**（`JdbcExecutor` + Docker 容器），37 条执行用例 × 2 个引擎逐行比对结果。生产级引擎（MaxCompute 等）仍需集群与授权；Python 侧的 `EchoExecutor` 仍是造假数据 |
+| 真实执行引擎 | **MySQL 与 PostgreSQL 已接通**（`JdbcExecutor` + Docker 容器），38 条执行用例 × 2 个引擎逐行比对结果。生产级引擎（MaxCompute 等）仍需集群与授权；Python 侧的 `EchoExecutor` 仍是造假数据 |
 | 规范形式 writer | Java 只有 `QueryReader`（JSON → Query），没有反向的 writer，因此 Query 无法回写成规范形式 JSON |
 | 异步任务生命周期 | `Get` / `Watch` 走内存字典，无真正调度 |
 | `Explain` 成本预估 | 返回固定值 |
