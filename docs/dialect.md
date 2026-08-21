@@ -8,7 +8,7 @@
 
 | 类别 | 例子 | 归属 | 本仓库状态 |
 |---|---|---|---|
-| ① **纯语法差异** | `LIMIT/OFFSET` vs `OFFSET..FETCH` vs `ROWNUM`；`DATE_TRUNC` vs `TRUNC`；标识符引号 | 引擎层 Dialect，协议完全不感知 | 未实现（无 Dialect 层） |
+| ① **纯语法差异** | `LIMIT/OFFSET` vs `OFFSET..FETCH` vs `ROWNUM`；`DATE_TRUNC` vs `TRUNC`；标识符引号 | 引擎层 Dialect，协议完全不感知 | ✅ 已实现（Java 侧） |
 | ② **能力差异** | 不支持 `NULLS LAST`、无真正的 OFFSET、没有 `ILIKE` | **必须上升到协议** | ✅ 已实现 |
 | ③ **执行提示** | `set odps.sql.mapper.split.size=256`、优先级、队列 | `options.hints`，白名单 + 中立命名 | ✅ 已实现 |
 | ④ **物理绑定** | 分区列 `ds`、表名、存储格式 | 模型定义里，客户端看不到 | ✅ 分区约束已实现 |
@@ -17,6 +17,93 @@
 执行提示被当成「透传就行」→ 变成自由 KV 后门。
 
 ---
+
+## Dialect 层（Java 侧）
+
+`java/dev/sqp/sql/` —— `Dialect` 接口 + `SqlBuilder` + MySQL / MaxCompute 两个参考实现。
+
+**只在 Java 侧做**：Dialect 是 Executor 内部的一层，不是协议的一部分，
+因此不需要跨语言一致。Python 侧继续只做校验器与网关。
+
+### 引擎画像来自 Dialect，不是手写 JSON
+
+```java
+public interface Dialect {
+    EngineSpec engineSpec();   // 能力声明从这里冒泡到协议层
+    ...
+}
+```
+
+这是刻意的：**声明的能力与实际能生成的 SQL 由同一份代码负责，不会漂移**。
+手写一份 JSON 画像，迟早会和实现对不上。
+
+有测试盯着这个闭环：两个方言都声明 `comparePeriod: unsupported`，
+于是带 `compare` 的查询在校验期就被拒，`SqlBuilder` 永远见不到它 ——
+因此也不必为它写生成逻辑。
+
+### 同一个查询，两份 SQL
+
+```sql
+-- MySQL
+/*+ MAX_EXECUTION_TIME(30000) */
+SELECT `seller_nick` AS `seller`, DATE(`order_time`) AS `ds`,
+       SUM(`gmv`) AS `gmv`, SUM(CASE WHEN `member_level` = ? THEN `gmv` END) AS `gmv_vip`
+  FROM `hotel_trade`
+ WHERE `seller_id` = ? AND `city` IN (?, ?) AND (`order_time` >= ? AND `order_time` < ?)
+ GROUP BY `seller_nick`, DATE(`order_time`)
+HAVING `gmv` >= ?
+ ORDER BY ISNULL(`gmv`) ASC, `gmv` DESC
+ LIMIT ?
+-- params: [vip, 2986476987, 北京, 上海, 2026-08-01, 2026-08-21, 1000, 100]
+```
+
+```sql
+-- MaxCompute
+set odps.instance.priority=3;
+set odps.sql.mapper.split.size=256;
+SELECT `seller_nick` AS `seller`, DATETRUNC(`ds`, 'dd') AS `ds`,
+       SUM(`gmv`) AS `gmv`, SUM(CASE WHEN `member_level` = ? THEN `gmv` END) AS `gmv_vip`
+  FROM fliggy_dw.dwd_htl_trade_di
+ WHERE `seller_id` = ? AND `city` IN (?, ?) AND (`ds` >= ? AND `ds` < ?)
+ GROUP BY `seller_nick`, DATETRUNC(`ds`, 'dd')
+HAVING `gmv` >= ?
+ ORDER BY IF(`gmv` IS NULL, 1, 0) ASC, `gmv` DESC
+ LIMIT ?
+-- params: [vip, 2986476987, 北京, 上海, 20260801, 20260821, 1000, 100]
+```
+
+五处差异，恰好对应前面四类的每一条：
+
+| 差异 | 属于 | 说明 |
+|---|---|---|
+| `DATE()` vs `DATETRUNC()` | ① 纯语法 | 协议完全不感知 |
+| `ISNULL()` vs `IF(... IS NULL)` | ② 能力（emulated） | 两种模拟写法，语义等价，都发了 warning |
+| `MAX_EXECUTION_TIME` vs `set odps.*` | ③ 执行提示 | 中立名在这里映射成原生名 |
+| `order_time` vs `ds` | ④ 物理绑定 | 语义名 → 物理列名 |
+| `2026-08-01` vs `20260801` | ④ 物理绑定 | 语义 date → 分区格式 |
+
+### 注入免疫在这一层的落点
+
+协议层保证「没有字段能承载 SQL 片段」，`SqlBuilder` 保证「**没有值能进入 SQL 文本**」——
+每个字面量都变成 `?` 进参数列表。测试断言占位符数量与参数数量严格相等，
+且请求里的值一个都不出现在 SQL 文本中。
+
+注意断言要写严谨：别名 `gmv_vip` 里也含 `vip`，按子串查会误报；
+`DATETRUNC(x,'dd')` 里的 `'dd'` 是方言生成的常量，与请求无关。
+
+### 相对时间求值验证了语义细则
+
+`RelativeTimeEvaluator` 按 [语义细则](semantics.md#13-相对时间的求值算法) 实现，
+并有测试逐条验证文档里的规则：
+
+| 规则 | 测试 |
+|---|---|
+| 月运算钳位 | `2026-03-31 − P1M = 2026-02-28`；闰年 `2024-03-31 − P1M = 2024-02-29` |
+| `P1Y == P12M != P365D` | `2024-02-29 − P1Y = 2023-02-28`，而 `− P365D = 2023-03-01` |
+| 混合 duration 先大后小 | `2026-01-31 + P1M15D = 2026-03-15`（不是 03-17） |
+| 在本地日历上求值 | 相对时间按 `tz` 求出日期后再按分区格式落库 |
+
+**文档里那套钳位规则因此不再是纸面约定，而是有可执行验证的。**
 
 ## ① 分页：游标已经把问题挡在协议外
 

@@ -1,0 +1,285 @@
+package dev.sqp;
+
+import com.fasterxml.jackson.databind.JsonNode;
+import com.fasterxml.jackson.databind.ObjectMapper;
+import dev.sqp.json.ModelSpecReader;
+import dev.sqp.meta.*;
+import dev.sqp.model.Literal;
+import dev.sqp.model.Query;
+import dev.sqp.sql.*;
+import dev.sqp.validate.QueryValidator;
+import dev.sqp.validate.ValidationResult;
+import org.junit.jupiter.api.Test;
+
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.time.LocalDate;
+import java.time.ZoneId;
+import java.time.ZonedDateTime;
+import java.util.*;
+
+import static org.junit.jupiter.api.Assertions.*;
+
+/**
+ * SQL 生成与方言差异。
+ *
+ * <p>这组测试的目的是验证前面几轮做出的声明真的说得通，而不只是文档里的说法。
+ */
+class SqlGenerationTest {
+
+    private static final ObjectMapper M = new ObjectMapper();
+
+    private static Path conformanceDir() {
+        for (String c : new String[]{"../conformance", "conformance", "../../conformance"}) {
+            Path p = Path.of(c);
+            if (Files.isDirectory(p)) return p;
+        }
+        throw new IllegalStateException("conformance/ not found");
+    }
+
+    /** 用方言自己给出的引擎画像装配模型 —— 画像不是手写 JSON，而是从 Dialect 冒泡上来的。 */
+    private static ModelSpec modelFor(Dialect d, boolean partitioned) throws Exception {
+        String file = partitioned ? "model.hotel_trade_part.json" : "model.hotel_trade.json";
+        ModelSpec base = ModelSpecReader.fromPath(conformanceDir().resolve(file));
+        return new ModelSpec(base.name(), base.displayName(), base.fields(), base.operators(),
+                base.limits(), null, d.engineSpec(), base.weekStart(), base.physical());
+    }
+
+    private static Query parse(ModelSpec model, String json) throws Exception {
+        ModelRegistry reg = new ModelRegistry().register(model);
+        ValidationResult r = new QueryValidator(reg).validate(M.readTree(json));
+        assertTrue(r.valid(), () -> "查询未通过校验: " + r.violations());
+        return r.query();
+    }
+
+    private static final String DEMO = """
+        { "model": "%s",
+          "select": [
+            { "kind": "dimension", "field": "seller_nick", "as": "seller" },
+            { "kind": "dimension", "field": "order_time", "granularity": "day", "as": "ds" },
+            { "kind": "measure", "measure": "gmv", "as": "gmv" },
+            { "kind": "measure", "measure": "gmv",
+              "where": { "type": "eq", "field": "member_level",
+                         "value": { "t": "string", "v": "vip" } }, "as": "gmv_vip" } ],
+          "where": { "type": "and", "operands": [
+            { "type": "eq", "field": "seller_id", "value": { "t": "int", "v": 2986476987 } },
+            { "type": "in", "field": "city",
+              "values": [ { "t": "string", "v": "北京" }, { "t": "string", "v": "上海" } ] },
+            { "type": "between", "field": "order_time",
+              "lower": { "t": "date", "v": "2026-08-01" },
+              "upper": { "t": "date", "v": "2026-08-21" },
+              "lowerInclusive": true, "upperInclusive": false },
+            { "type": "gte", "field": "gmv", "value": { "t": "decimal", "v": "1000" } } ] },
+          "orderBy": [ { "ref": "gmv", "direction": "desc", "nulls": "last" } ],
+          "page": { "limit": 100 },
+          "context": { "tenant": "t", "actor": "a", "purpose": "demo" },
+          "options": { "hints": { %s } } }
+        """;
+
+    // ------------------------------------------------------------------ 差异
+
+    @Test
+    void sameQueryTwoDialectsTwoSqls() throws Exception {
+        Dialect mysql = new MySqlDialect();
+        Dialect mc = new MaxComputeDialect();
+
+        ModelSpec mysqlModel = modelFor(mysql, false);
+        ModelSpec mcModel = modelFor(mc, true);
+
+        SqlStatement a = new SqlBuilder(mysql).build(
+                parse(mysqlModel, DEMO.formatted("hotel_trade", "\"maxExecutionMs\": 30000")),
+                mysqlModel);
+        SqlStatement b = new SqlBuilder(mc).build(
+                parse(mcModel, DEMO.formatted("hotel_trade_part", "\"splitSize\": 256, \"priority\": 3")),
+                mcModel);
+
+        System.out.println("========== MySQL ==========\n" + a.display()
+                + "\n  params: " + a.parameters()
+                + "\n\n========== MaxCompute ==========\n" + b.display()
+                + "\n  params: " + b.parameters() + "\n");
+
+        // ① 时间截断的语法差异
+        assertTrue(a.sql().contains("DATE(`order_time`)"), a.sql());
+        assertTrue(b.sql().contains("DATETRUNC(`ds`, 'dd')"), b.sql());
+
+        // ② NULLS LAST 的模拟方式不同，但都语义等价
+        assertTrue(a.sql().contains("ISNULL(`gmv`) ASC, `gmv` DESC"), a.sql());
+        assertTrue(b.sql().contains("IF(`gmv` IS NULL, 1, 0) ASC, `gmv` DESC"), b.sql());
+
+        // ③ 分区列名替换：语义名 order_time -> 物理列 ds
+        assertTrue(b.sql().contains("`ds` >="), b.sql());
+        assertFalse(b.sql().contains("`order_time`"), "分区字段应已换成物理列名");
+
+        // ④ filtered measure 都生成 CASE WHEN
+        assertTrue(a.sql().contains("CASE WHEN") && b.sql().contains("CASE WHEN"));
+
+        // ⑤ WHERE / HAVING 由字段性质推导：gmv 是指标，落 HAVING
+        assertTrue(a.sql().contains("HAVING"), a.sql());
+        assertFalse(a.sql().substring(0, a.sql().indexOf("HAVING")).contains("HAVING"));
+    }
+
+    // -------------------------------------------------------------- 注入免疫
+
+    @Test
+    void everyLiteralBecomesABoundParameterNeverText() throws Exception {
+        Dialect mc = new MaxComputeDialect();
+        ModelSpec model = modelFor(mc, true);
+        SqlStatement s = new SqlBuilder(mc).build(
+                parse(model, DEMO.formatted("hotel_trade_part", "")), model);
+
+        // 协议层保证「没有字段能承载 SQL 片段」，这一层保证「没有值能进入 SQL 文本」。
+        //
+        // 注意断言要写严谨：别名 gmv_vip 里也含 "vip"，按子串查会误报。
+        // 真正该断言的是「SQL 文本里没有任何字符串字面量、没有任何请求来的数值」。
+        // 断言的是「请求来的值」不出现，而不是「没有任何字符串字面量」——
+        // DATETRUNC(x,'dd') 里的 'dd' 是方言自己生成的常量，与请求无关。
+        for (String requestValue : new String[]{
+                "2986476987", "20260801", "20260821", "北京", "上海", "'vip'", "1000"}) {
+            assertFalse(s.sql().contains(requestValue),
+                    "请求值不应出现在 SQL 文本里: " + requestValue + "\n" + s.sql());
+        }
+        assertTrue(s.sql().contains("`member_level` = ?"), s.sql());
+
+        // 每个 ? 都对应参数列表里的一项，不多不少
+        long placeholders = s.sql().chars().filter(c -> c == '?').count();
+        assertEquals(placeholders, s.parameters().size(),
+                "占位符与参数数量必须一致: " + s.sql() + " / " + s.parameters());
+        assertTrue(s.parameters().containsAll(List.of(2986476987L, "北京", "上海", "vip")),
+                s.parameters().toString());
+    }
+
+    // ---------------------------------------------------------- hint 名映射
+
+    @Test
+    void neutralHintNamesAreMappedToEngineNativeNames() throws Exception {
+        Dialect mc = new MaxComputeDialect();
+        ModelSpec model = modelFor(mc, true);
+        SqlStatement s = new SqlBuilder(mc).build(
+                parse(model, DEMO.formatted("hotel_trade_part",
+                        "\"splitSize\": 256, \"priority\": 3, \"engineMode\": \"batch\"")),
+                model);
+
+        // 调用方写的是中立名，落到 SQL 里才变成引擎原生名
+        assertEquals("""
+                set odps.sql.session.mode=batch;
+                set odps.instance.priority=3;
+                set odps.sql.mapper.split.size=256;""", s.preamble());
+        assertFalse(s.sql().contains("odps."), "原生名不该出现在 SQL 主体里");
+    }
+
+    // ------------------------------------------------------ 分区值格式化
+
+    @Test
+    void semanticDateBecomesPhysicalPartitionFormat() throws Exception {
+        Dialect mc = new MaxComputeDialect();
+        ModelSpec model = modelFor(mc, true);
+        SqlStatement s = new SqlBuilder(mc).build(
+                parse(model, DEMO.formatted("hotel_trade_part", "")), model);
+
+        // 调用方传的是 {"t":"date","v":"2026-08-01"}，物理层拿到的是 "20260801"
+        assertTrue(s.parameters().contains("20260801"), s.parameters().toString());
+        assertTrue(s.parameters().contains("20260821"), s.parameters().toString());
+        assertFalse(s.parameters().contains("2026-08-01"), "语义层日期不该直接下推");
+    }
+
+    // ------------------------------------------------ 画像与实现不漂移
+
+    @Test
+    void declaredCapabilitiesGateWhatTheBuilderEverSees() throws Exception {
+        // comparePeriod 两个方言都声明 unsupported —— 校验期就拒绝，
+        // SqlBuilder 因此永远见不到 compare，不必为它写生成逻辑。
+        for (Dialect d : List.of(new MySqlDialect(), new MaxComputeDialect())) {
+            assertEquals(CapabilitySupport.UNSUPPORTED,
+                    d.engineSpec().support(Capability.COMPARE_PERIOD), d.family());
+
+            ModelSpec model = modelFor(d, false);
+            ValidationResult r = new QueryValidator(new ModelRegistry().register(model))
+                    .validate(M.readTree("""
+                        { "model": "hotel_trade",
+                          "select": [ { "kind": "measure", "measure": "gmv",
+                                        "compare": { "offset": "P1Y" }, "as": "yoy" } ],
+                          "context": { "tenant": "t", "actor": "a", "purpose": "p" } }
+                        """));
+            assertFalse(r.valid(), d.family());
+            assertEquals("CAPABILITY_NOT_SUPPORTED", r.violations().get(0).code());
+        }
+    }
+
+    @Test
+    void emulatedCapabilityProducesAWarningAndStillBuilds() throws Exception {
+        Dialect mysql = new MySqlDialect();
+        ModelSpec model = modelFor(mysql, false);
+        ValidationResult r = new QueryValidator(new ModelRegistry().register(model))
+                .validate(M.readTree("""
+                    { "model": "hotel_trade",
+                      "select": [ { "kind": "measure", "measure": "gmv", "as": "g" } ],
+                      "orderBy": [ { "ref": "g", "direction": "desc", "nulls": "last" } ],
+                      "context": { "tenant": "t", "actor": "a", "purpose": "p" } }
+                    """));
+        assertTrue(r.valid());
+        assertEquals(1, r.warnings().size());
+        assertEquals("CAPABILITY_EMULATED", r.warnings().get(0).code());
+
+        // 告警之后照样能生成 —— emulated 的含义是「能跑，但换了实现方式」
+        SqlStatement s = new SqlBuilder(mysql).build(r.query(), model);
+        assertTrue(s.sql().contains("ISNULL(`g`) ASC"), s.sql());
+    }
+
+    // ------------------------------------------------- 相对时间求值语义
+
+    @Test
+    void monthArithmeticClampsPerSpec() {
+        // docs/semantics.md §1.4：先按年月进位，再把日钳位到目标月最后一天
+        ZonedDateTime base = ZonedDateTime.of(2026, 3, 31, 0, 0, 0, 0, ZoneId.of("Asia/Shanghai"));
+        assertEquals(LocalDate.of(2026, 2, 28),
+                RelativeTimeEvaluator.applyDuration(base, "-P1M").toLocalDate());
+
+        ZonedDateTime leap = ZonedDateTime.of(2024, 3, 31, 0, 0, 0, 0, ZoneId.of("Asia/Shanghai"));
+        assertEquals(LocalDate.of(2024, 2, 29),
+                RelativeTimeEvaluator.applyDuration(leap, "-P1M").toLocalDate());
+    }
+
+    @Test
+    void p1yEqualsP12mButNotP365d() {
+        ZonedDateTime feb29 = ZonedDateTime.of(2024, 2, 29, 0, 0, 0, 0, ZoneId.of("UTC"));
+        LocalDate y = RelativeTimeEvaluator.applyDuration(feb29, "-P1Y").toLocalDate();
+        LocalDate m = RelativeTimeEvaluator.applyDuration(feb29, "-P12M").toLocalDate();
+        LocalDate d = RelativeTimeEvaluator.applyDuration(feb29, "-P365D").toLocalDate();
+
+        assertEquals(y, m, "P1Y 与 P12M 必须等价");
+        assertEquals(LocalDate.of(2023, 2, 28), y);
+        assertNotEquals(y, d, "P365D 是绝对天数，不做钳位");
+        assertEquals(LocalDate.of(2023, 3, 1), d);
+    }
+
+    @Test
+    void mixedDurationAppliesLargestUnitFirst() {
+        // docs/semantics.md §1.5：2026-01-31 + P1M15D = (钳到 02-28) + 15D = 03-15
+        ZonedDateTime jan31 = ZonedDateTime.of(2026, 1, 31, 0, 0, 0, 0, ZoneId.of("UTC"));
+        assertEquals(LocalDate.of(2026, 3, 15),
+                RelativeTimeEvaluator.applyDuration(jan31, "P1M15D").toLocalDate());
+        // 顺序反过来会得到 03-17 —— 所以顺序必须写死
+        assertNotEquals(LocalDate.of(2026, 3, 17),
+                RelativeTimeEvaluator.applyDuration(jan31, "P1M15D").toLocalDate());
+    }
+
+    @Test
+    void relativeLiteralIsEvaluatedInLocalCalendar() throws Exception {
+        Dialect mc = new MaxComputeDialect();
+        ModelSpec model = modelFor(mc, true);
+        Query q = parse(model, """
+            { "model": "hotel_trade_part",
+              "select": [ { "kind": "dimension", "field": "city", "as": "c" } ],
+              "where": { "type": "gte", "field": "order_time",
+                         "value": { "t": "relative", "v": "-P7D", "anchor": "today",
+                                    "tz": "Asia/Shanghai" } },
+              "context": { "tenant": "t", "actor": "a", "purpose": "p" } }
+            """);
+        SqlStatement s = new SqlBuilder(mc).build(q, model);
+
+        String expected = LocalDate.now(ZoneId.of("Asia/Shanghai")).minusDays(7)
+                .format(java.time.format.DateTimeFormatter.ofPattern("yyyyMMdd"));
+        assertEquals(List.of(expected), s.parameters(),
+                "相对时间应在 tz 的本地日历上求值，并按分区格式落库");
+    }
+}

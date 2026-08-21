@@ -352,8 +352,7 @@ RESERVED_OP_SUFFIXES = frozenset({"alwaystrue", "alwaysfalse", "true", "false", 
 | `Explain` 成本预估 | 返回固定值 |
 | Arrow 结果编码 | 协议已定义，未实现 |
 | SDK 代码生成 | schema 已就位，未接生成器 |
-| Dialect 层（语法生成） | 未实现，见 [方言适配](dialect.md) |
-| 时间求值 / 钳位 / 除零的实际计算 | 语义已规范（[语义细则](semantics.md)），无引擎实现 |
+| 除零与 decimal 舍入的实际计算 | 语义已规范（[语义细则](semantics.md)），无引擎实现；时间求值已在 `RelativeTimeEvaluator` 落地 |
 | 紧凑绑定的执行 | 解析与校验已实现；网关未接执行引擎 |
 | `maxOffset` 执行 | 校验器不产生，留给引擎 |
 | 时间粒度与缺口补齐 | 数据模型已定义，校验器只做 `temporal` 检查，无实际计算 |

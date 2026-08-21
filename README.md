@@ -42,7 +42,7 @@ scripts/test.sh      # 跑 Java 与 Python 两套测试
 单独运行：
 
 ```bash
-cd java   && mvn test                                  # 235 项
+cd java   && mvn test                                  # 245 项
 cd python && ./.venv/bin/python -m pytest -q           # 260 项
 cd python && ./.venv/bin/python -m sqp.server          # gRPC 服务，默认 :50051
 cd python && ./.venv/bin/python -m sqp.gateway         # 紧凑绑定 HTTP 网关，默认 :8080
@@ -106,6 +106,7 @@ java/               Java 21 —— DTO、服务接口、校验器
   dev/sqp/json/       规范形式读取：严格模式 + JSON Pointer 追踪（3）
   dev/sqp/validate/   校验器（6）
   dev/sqp/compact/    紧凑绑定解析器（2）
+  dev/sqp/sql/        Dialect + SqlBuilder + MySQL/MaxCompute 参考实现（5）
 
 python/             Python 3.12 —— 校验器、protobuf 适配器、gRPC 服务端
   sqp/validator/      与 Java 结构同构的校验器（含紧凑绑定解析器 compact.py）
@@ -164,6 +165,8 @@ docs/               见上表
 | 分区必须可裁剪 | `QueryValidator.covers()` —— OR 需全部分支覆盖，NOT 一律不覆盖 |
 | 执行提示白名单 | `EngineSpec.hint()` —— 未声明即拒绝；引擎原生名一律不接受 |
 | 模型配错要在加载期发现 | `ModelLinter` —— 例如必需分区键指向不可过滤的字段，该模型每次查询都会被拒 |
+| 能力声明来自 Dialect | `Dialect.engineSpec()` —— 声明与实现同一份代码负责，不会漂移 |
+| 值永不进入 SQL 文本 | `SqlBuilder` —— 每个字面量变 `?` 进参数列表，占位符数与参数数严格相等 |
 | 每端点一方法，零重载 | `api/QueryService.java` 六方法；元数据发现拆为 `ModelCatalog` |
 
 ---
@@ -196,7 +199,7 @@ gRPC 在 status 非 OK 时会丢弃响应体，而错误信封（含 JSON Pointe
 ## 测试
 
 ```
-Java   236 项  （129 条一致性用例 + 84 条 schema 对账 + 23 项专项）
+Java   245 项  （129 条一致性用例 + 84 条 schema 对账 + 32 项专项，含 SQL 生成）
 Python 260 项  （同样 129 条用例 + 84 条 schema 对账 + 30 项专项 + 17 项 gRPC/网关）
 ```
 
