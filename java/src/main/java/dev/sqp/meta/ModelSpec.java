@@ -18,13 +18,15 @@ public record ModelSpec(
         List<OperatorSpec> operators,
         Limits limits,
         Predicate rowFilter,
-        EngineSpec engine) {
+        EngineSpec engine,
+        WeekStart weekStart) {
 
     public ModelSpec {
         Objects.requireNonNull(name, "ModelSpec.name");
         fields    = List.copyOf(Objects.requireNonNull(fields, "ModelSpec.fields"));
         operators = List.copyOf(operators == null ? List.of() : operators);
         if (limits == null) limits = Limits.NONE;
+        if (weekStart == null) weekStart = WeekStart.MONDAY;
     }
 
     /** 是否开启能力检查。缺省 engine 时整体关闭，存量模型不受影响。 */

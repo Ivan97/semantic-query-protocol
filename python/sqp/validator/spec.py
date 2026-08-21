@@ -126,6 +126,17 @@ class Limits:
     max_bytes_scanned: int = 0
 
 
+class WeekStart(str, Enum):
+    """周起始日。影响 ``granularity = week`` 的截断。
+
+    模型级声明，不是请求级 —— 同一张报表的「周」定义不能随请求变，
+    否则同一个看板里两个组件会给出不同的周聚合，而且没人会发现。
+    """
+
+    MONDAY = "monday"   #: ISO-8601 默认
+    SUNDAY = "sunday"
+
+
 @dataclass(frozen=True, slots=True)
 class ModelSpec:
     name: str
@@ -136,6 +147,8 @@ class ModelSpec:
     # 引擎画像。缺省时不做能力检查（存量模型不受影响）；
     # 一旦声明，未列出的能力即视为不支持。
     engine: EngineSpec | None = None
+    #: 周起始日，影响 granularity = week 的截断。见 docs/semantics.md §1.6。
+    week_start: WeekStart = WeekStart.MONDAY
     # 行级安全谓词。服务端始终把它与用户谓词树做 AND。
     # 仅存在于服务端配置，不出现在对外的模型元数据响应中。
     row_filter: object | None = None
@@ -240,4 +253,7 @@ def model_from_dict(d: dict) -> ModelSpec:
         operators=operators,
         limits=limits,
         engine=engine,
+        week_start=(WeekStart(d["weekStart"])
+                    if d.get("weekStart") in WeekStart._value2member_map_
+                    else WeekStart.MONDAY),
     )

@@ -60,6 +60,14 @@ message ColumnSchema {
   ValueType type         = 3;
   string    unit         = 4;
   string    display_name = 5;
+
+  // decimal 列的精度自述。
+  //
+  // 协议不强制一个全局舍入模式 —— 那会与各引擎的原生行为打架。取而代之的
+  // 要求是**结果必须自述**：调用方据此决定怎么展示、要不要再舍入。
+  // 声明而非规定，与能力三态是同一个思路。见 docs/semantics.md §3。
+  int32  scale         = 6;
+  string rounding_mode = 7;   // "HALF_UP" | "HALF_EVEN" | "DOWN" | ...
 }
 
 // 列式编码：宽结果集下体积远小于「每个单元格自带列名」的行式结构。

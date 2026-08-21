@@ -10,6 +10,9 @@
 
 from __future__ import annotations
 
+import re
+import zoneinfo
+
 from .ast import (
     Agg, And, Between, BoundValue, Comparison, DimensionProjection, Extension,
     InList, Literal, MeasureProjection, Not, NullCheck, Or, OrderBy, Page,
@@ -35,6 +38,24 @@ K_BETWEEN = {"type", "field", "lower", "upper", "lowerInclusive", "upperInclusiv
 K_NULLCK = {"type", "field"}
 K_TEXT = {"type", "field", "pattern", "escape", "ignoreCase"}
 K_EXT = {"type", "field", "args"}
+
+#: ISO-8601 duration，允许前导负号（例如 -P7D）。
+_DURATION = re.compile(
+    r"^-?P(?!$)(\d+Y)?(\d+M)?(\d+W)?(\d+D)?(T(?!$)(\d+H)?(\d+M)?(\d+(\.\d+)?S)?)?$")
+
+#: 相对时间锚点。封闭集合 —— 锚点决定了「相对于什么」，含糊不得。
+_ANCHORS = frozenset({"now", "today", "weekStart", "monthStart", "quarterStart", "yearStart"})
+
+#: 枚举字段的封闭取值。键存在但取值未定义时报 ENUM_VALUE_UNKNOWN，绝不静默丢弃。
+_ENUMS = {
+    "granularity":  frozenset({"hour", "day", "week", "month", "quarter", "year"}),
+    "agg":          frozenset({"sum", "avg", "min", "max", "count", "countDistinct"}),
+    "scope":        frozenset({"page", "all"}),
+    "direction":    frozenset({"asc", "desc"}),
+    "nulls":        frozenset({"first", "last"}),
+    "mode":         frozenset({"zero", "null", "previous"}),
+    "output":       frozenset({"value", "delta", "ratio"}),
+}
 
 _COMPARE_OPS = {"eq", "ne", "gt", "gte", "lt", "lte"}
 _TEXT_OPS = {"like", "startsWith", "endsWith"}
@@ -109,12 +130,14 @@ class QueryReader:
         if kind == "dimension":
             self._strict(n, p, K_DIM)
             fld = _s(n, "field", "")
+            gran = self._enum(n, "granularity", p)
             fill = n.get("fill")
             fm = fr = None
             if isinstance(fill, dict):
                 self._strict(fill, ptr(p, "fill"), K_FILL)
-                fm, fr = _s(fill, "mode", None), _s(fill, "range", "queryBounds")
-            return DimensionProjection(fld, _s(n, "as", fld), _s(n, "granularity", None), fm, fr)
+                fm = self._enum(fill, "mode", ptr(p, "fill"))
+                fr = _s(fill, "range", "queryBounds")
+            return DimensionProjection(fld, _s(n, "as", fld), gran, fm, fr)
 
         if kind == "measure":
             self._strict(n, p, K_MEA)
@@ -125,18 +148,25 @@ class QueryReader:
             offset = output = None
             cmp_node = n.get("compare")
             if isinstance(cmp_node, dict):
-                self._strict(cmp_node, ptr(p, "compare"), K_CMP)
-                offset, output = _s(cmp_node, "offset", None), _s(cmp_node, "output", None)
-            agg_raw = _s(n, "agg", None)
-            scope_raw = _s(n, "scope", None)
+                cp = ptr(p, "compare")
+                self._strict(cmp_node, cp, K_CMP)
+                output = self._enum(cmp_node, "output", cp)
+                offset = _s(cmp_node, "offset", None)
+                if offset is not None and not _DURATION.match(offset):
+                    self.v.add(ErrorCode.DURATION_MALFORMED, ptr(cp, "offset"),
+                               'compare.offset must be an ISO-8601 duration (e.g. "P1Y"), '
+                               f'got "{offset}".')
+                    offset = None
+            agg_raw = self._enum(n, "agg", p)
+            scope_raw = self._enum(n, "scope", p)
             return MeasureProjection(
                 measure=measure,
                 alias=_s(n, "as", measure),
-                agg=Agg(agg_raw) if agg_raw in Agg._value2member_map_ else None,
+                agg=Agg(agg_raw) if agg_raw else None,
                 where=where,
                 compare_offset=offset,
                 compare_output=output,
-                scope=Scope(scope_raw) if scope_raw in Scope._value2member_map_ else Scope.PAGE,
+                scope=Scope(scope_raw) if scope_raw else Scope.PAGE,
             )
 
         self.v.add(ErrorCode.PROJECTION_KIND_MISSING, ptr(p, "kind"),
@@ -147,7 +177,9 @@ class QueryReader:
         if not isinstance(n, dict):
             return None
         self._strict(n, p, K_ORDER)
-        return OrderBy(_s(n, "ref", ""), _s(n, "direction", "asc"), _s(n, "nulls", None))
+        direction = self._enum(n, "direction", p)
+        nulls = self._enum(n, "nulls", p)
+        return OrderBy(_s(n, "ref", ""), direction or "asc", nulls)
 
     # ---------------------------------------------------------- predicate
 
@@ -276,10 +308,54 @@ class QueryReader:
 
         v = n["v"]
         if vt is ValueType.RELATIVE:
-            return Literal(vt, str(v), anchor=_s(n, "anchor", None), tz=_s(n, "tz", None))
+            return self._relative(n, str(v), p)
         return Literal(vt, v)
 
+    def _relative(self, n: dict, expr: str, p: str) -> Literal | None:
+        """相对时间字面量。三项都校验：duration 格式、锚点、时区。
+
+        时区库由平台提供（Python 用 zoneinfo）。冷门时区在不同运行时之间
+        可能有出入 —— 这是已知的跨实现一致性边界，见 docs/semantics.md。
+        """
+        ok = True
+        if not _DURATION.match(expr):
+            self.v.add(ErrorCode.DURATION_MALFORMED, ptr(p, "v"),
+                       'Relative time must be an ISO-8601 duration (e.g. "-P7D"), '
+                       f'got "{expr}".')
+            ok = False
+        anchor = _s(n, "anchor", None)
+        if anchor is not None and anchor not in _ANCHORS:
+            self.v.add(ErrorCode.ANCHOR_UNKNOWN, ptr(p, "anchor"),
+                       f'Unknown anchor "{anchor}". Allowed: {sorted(_ANCHORS)}.')
+            ok = False
+        tz = _s(n, "tz", None)
+        if tz is not None and tz not in zoneinfo.available_timezones():
+            self.v.add(ErrorCode.TIMEZONE_UNKNOWN, ptr(p, "tz"),
+                       f'Unknown IANA timezone "{tz}".')
+            ok = False
+        return Literal(ValueType.RELATIVE, expr, anchor=anchor, tz=tz) if ok else None
+
     # ------------------------------------------------------------- helper
+
+    def _enum(self, n: dict, field: str, p: str):
+        """读取枚举字段。
+
+        键缺失 → 返回 None（走默认值）；键存在但取值未定义 → 报
+        ``ENUM_VALUE_UNKNOWN``。
+
+        这一层不能省：静默丢弃未知枚举值，意味着查询会悄悄换一种语义执行 ——
+        ``granularity: "fortnight"`` 被丢掉后按原始粒度分组，结果行数完全不同，
+        但看上去毫无异常。
+        """
+        raw = _s(n, field, None)
+        if raw is None:
+            return None
+        if raw not in _ENUMS[field]:
+            self.v.add(ErrorCode.ENUM_VALUE_UNKNOWN, ptr(p, field),
+                       f'Unknown value "{raw}" for "{field}". '
+                       f'Allowed: {sorted(_ENUMS[field])}.')
+            return None
+        return raw
 
     def _strict(self, n: dict, p: str, allowed: set[str]) -> None:
         """严格模式：未知键一律报错，绝不静默忽略。"""

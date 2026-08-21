@@ -292,6 +292,21 @@ RESERVED_OP_SUFFIXES = frozenset({"alwaystrue", "alwaysfalse", "true", "false", 
 
 详见 [方言适配](dialect.md)。
 
+## 未知枚举值：静默丢弃 vs 报错
+
+这不是一个「选择」，是一个**在实现审计中发现的缺陷**，记在这里因为它很典型。
+
+规范形式的读取器此前对所有枚举字段都用「解析失败即返回 null」的写法。
+后果是 `granularity: "fortnight"` 被**静默丢弃** —— 查询按原始粒度分组，
+结果行数完全不同，但看上去毫无异常。同类问题在 `agg`、`scope`、`direction`、
+`nulls`、`fill.mode`、`compare.output` 上各有一处，共 7 个洞。
+
+值得注意的是**紧凑绑定没有这个问题** —— 它从一开始就是显式校验封闭集合的。
+两种绑定对同一件事采取了不同的严格程度，而且不严的那个是「主」绑定。
+
+教训：`fromWire(x)` 返回 null 这种 API 形状，天然诱导调用方写出静默降级。
+更好的形状是让解析函数强制调用方处理失败分支。
+
 ## 实现期才发现的两个问题
 
 这两条不是设计阶段想到的，是写代码时撞出来的——记在这里，因为它们说明
@@ -337,6 +352,7 @@ RESERVED_OP_SUFFIXES = frozenset({"alwaystrue", "alwaysfalse", "true", "false", 
 | `Explain` 成本预估 | 返回固定值 |
 | Arrow 结果编码 | 协议已定义，未实现 |
 | Dialect 层（语法生成） | 未实现，见 [方言适配](dialect.md) |
+| 时间求值 / 钳位 / 除零的实际计算 | 语义已规范（[语义细则](semantics.md)），无引擎实现 |
 | 执行提示白名单 `options.hints` | 仅设计 |
 | 物理绑定与分区约束 | 仅设计 |
 | 紧凑绑定的执行 | 解析与校验已实现；网关未接执行引擎 |

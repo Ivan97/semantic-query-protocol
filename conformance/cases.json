@@ -1353,6 +1353,404 @@
           }
         ]
       }
+    },
+    {
+      "name": "err/enum-granularity-unknown",
+      "query": {
+        "model": "hotel_trade",
+        "select": [
+          {
+            "kind": "dimension",
+            "field": "order_time",
+            "granularity": "fortnight",
+            "as": "d"
+          }
+        ],
+        "context": {
+          "tenant": "fliggy",
+          "actor": "user:1",
+          "purpose": "test"
+        }
+      },
+      "expect": {
+        "valid": false,
+        "violations": [
+          {
+            "code": "ENUM_VALUE_UNKNOWN",
+            "target": "/select/0/granularity"
+          }
+        ]
+      }
+    },
+    {
+      "name": "err/enum-agg-unknown",
+      "query": {
+        "model": "hotel_trade",
+        "select": [
+          {
+            "kind": "measure",
+            "measure": "gmv",
+            "agg": "median",
+            "as": "g"
+          }
+        ],
+        "context": {
+          "tenant": "fliggy",
+          "actor": "user:1",
+          "purpose": "test"
+        }
+      },
+      "expect": {
+        "valid": false,
+        "violations": [
+          {
+            "code": "ENUM_VALUE_UNKNOWN",
+            "target": "/select/0/agg"
+          }
+        ]
+      }
+    },
+    {
+      "name": "err/enum-scope-unknown",
+      "query": {
+        "model": "hotel_trade",
+        "select": [
+          {
+            "kind": "measure",
+            "measure": "gmv",
+            "scope": "galaxy",
+            "as": "g"
+          }
+        ],
+        "context": {
+          "tenant": "fliggy",
+          "actor": "user:1",
+          "purpose": "test"
+        }
+      },
+      "expect": {
+        "valid": false,
+        "violations": [
+          {
+            "code": "ENUM_VALUE_UNKNOWN",
+            "target": "/select/0/scope"
+          }
+        ]
+      }
+    },
+    {
+      "name": "err/enum-direction-unknown",
+      "query": {
+        "model": "hotel_trade",
+        "select": [
+          {
+            "kind": "dimension",
+            "field": "city",
+            "as": "c"
+          }
+        ],
+        "orderBy": [
+          {
+            "ref": "c",
+            "direction": "sideways"
+          }
+        ],
+        "context": {
+          "tenant": "fliggy",
+          "actor": "user:1",
+          "purpose": "test"
+        }
+      },
+      "expect": {
+        "valid": false,
+        "violations": [
+          {
+            "code": "ENUM_VALUE_UNKNOWN",
+            "target": "/orderBy/0/direction"
+          }
+        ]
+      }
+    },
+    {
+      "name": "err/enum-nulls-unknown",
+      "query": {
+        "model": "hotel_trade",
+        "select": [
+          {
+            "kind": "dimension",
+            "field": "city",
+            "as": "c"
+          }
+        ],
+        "orderBy": [
+          {
+            "ref": "c",
+            "nulls": "middle"
+          }
+        ],
+        "context": {
+          "tenant": "fliggy",
+          "actor": "user:1",
+          "purpose": "test"
+        }
+      },
+      "expect": {
+        "valid": false,
+        "violations": [
+          {
+            "code": "ENUM_VALUE_UNKNOWN",
+            "target": "/orderBy/0/nulls"
+          }
+        ]
+      }
+    },
+    {
+      "name": "err/enum-fill-mode-unknown",
+      "query": {
+        "model": "hotel_trade",
+        "select": [
+          {
+            "kind": "dimension",
+            "field": "order_time",
+            "granularity": "day",
+            "fill": {
+              "mode": "teleport"
+            },
+            "as": "d"
+          }
+        ],
+        "context": {
+          "tenant": "fliggy",
+          "actor": "user:1",
+          "purpose": "test"
+        }
+      },
+      "expect": {
+        "valid": false,
+        "violations": [
+          {
+            "code": "ENUM_VALUE_UNKNOWN",
+            "target": "/select/0/fill/mode"
+          }
+        ]
+      }
+    },
+    {
+      "name": "err/enum-compare-output-unknown",
+      "query": {
+        "model": "hotel_trade",
+        "select": [
+          {
+            "kind": "measure",
+            "measure": "gmv",
+            "compare": {
+              "offset": "P1Y",
+              "output": "wat"
+            },
+            "as": "g"
+          }
+        ],
+        "context": {
+          "tenant": "fliggy",
+          "actor": "user:1",
+          "purpose": "test"
+        }
+      },
+      "expect": {
+        "valid": false,
+        "violations": [
+          {
+            "code": "ENUM_VALUE_UNKNOWN",
+            "target": "/select/0/compare/output"
+          }
+        ]
+      }
+    },
+    {
+      "name": "err/duration-malformed-compare-offset",
+      "query": {
+        "model": "hotel_trade",
+        "select": [
+          {
+            "kind": "measure",
+            "measure": "gmv",
+            "compare": {
+              "offset": "去年"
+            },
+            "as": "g"
+          }
+        ],
+        "context": {
+          "tenant": "fliggy",
+          "actor": "user:1",
+          "purpose": "test"
+        }
+      },
+      "expect": {
+        "valid": false,
+        "violations": [
+          {
+            "code": "DURATION_MALFORMED",
+            "target": "/select/0/compare/offset"
+          }
+        ]
+      }
+    },
+    {
+      "name": "err/duration-malformed-relative",
+      "query": {
+        "model": "hotel_trade",
+        "select": [
+          {
+            "kind": "dimension",
+            "field": "order_time",
+            "as": "d"
+          }
+        ],
+        "where": {
+          "type": "gte",
+          "field": "order_time",
+          "value": {
+            "t": "relative",
+            "v": "7天前",
+            "anchor": "today",
+            "tz": "Asia/Shanghai"
+          }
+        },
+        "context": {
+          "tenant": "fliggy",
+          "actor": "user:1",
+          "purpose": "test"
+        }
+      },
+      "expect": {
+        "valid": false,
+        "violations": [
+          {
+            "code": "DURATION_MALFORMED",
+            "target": "/where/value/v"
+          }
+        ]
+      }
+    },
+    {
+      "name": "err/anchor-unknown",
+      "query": {
+        "model": "hotel_trade",
+        "select": [
+          {
+            "kind": "dimension",
+            "field": "order_time",
+            "as": "d"
+          }
+        ],
+        "where": {
+          "type": "gte",
+          "field": "order_time",
+          "value": {
+            "t": "relative",
+            "v": "-P7D",
+            "anchor": "lunar_new_year",
+            "tz": "Asia/Shanghai"
+          }
+        },
+        "context": {
+          "tenant": "fliggy",
+          "actor": "user:1",
+          "purpose": "test"
+        }
+      },
+      "expect": {
+        "valid": false,
+        "violations": [
+          {
+            "code": "ANCHOR_UNKNOWN",
+            "target": "/where/value/anchor"
+          }
+        ]
+      }
+    },
+    {
+      "name": "err/timezone-unknown",
+      "query": {
+        "model": "hotel_trade",
+        "select": [
+          {
+            "kind": "dimension",
+            "field": "order_time",
+            "as": "d"
+          }
+        ],
+        "where": {
+          "type": "gte",
+          "field": "order_time",
+          "value": {
+            "t": "relative",
+            "v": "-P7D",
+            "anchor": "today",
+            "tz": "Mars/Olympus"
+          }
+        },
+        "context": {
+          "tenant": "fliggy",
+          "actor": "user:1",
+          "purpose": "test"
+        }
+      },
+      "expect": {
+        "valid": false,
+        "violations": [
+          {
+            "code": "TIMEZONE_UNKNOWN",
+            "target": "/where/value/tz"
+          }
+        ]
+      }
+    },
+    {
+      "name": "err/relative-all-three-problems-reported",
+      "query": {
+        "model": "hotel_trade",
+        "select": [
+          {
+            "kind": "dimension",
+            "field": "order_time",
+            "as": "d"
+          }
+        ],
+        "where": {
+          "type": "gte",
+          "field": "order_time",
+          "value": {
+            "t": "relative",
+            "v": "bad",
+            "anchor": "nope",
+            "tz": "Mars/Olympus"
+          }
+        },
+        "context": {
+          "tenant": "fliggy",
+          "actor": "user:1",
+          "purpose": "test"
+        }
+      },
+      "expect": {
+        "valid": false,
+        "violations": [
+          {
+            "code": "DURATION_MALFORMED",
+            "target": "/where/value/v"
+          },
+          {
+            "code": "ANCHOR_UNKNOWN",
+            "target": "/where/value/anchor"
+          },
+          {
+            "code": "TIMEZONE_UNKNOWN",
+            "target": "/where/value/tz"
+          }
+        ]
+      }
     }
   ]
 }

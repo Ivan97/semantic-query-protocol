@@ -1,6 +1,7 @@
 {
   "name": "hotel_trade_mc",
   "displayName": "酒店交易（MaxCompute）",
+  "weekStart": "monday",
   "engine": {
     "family": "maxcompute",
     "capabilities": {

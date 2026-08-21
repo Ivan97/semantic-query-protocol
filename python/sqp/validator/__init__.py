@@ -24,7 +24,7 @@ from .errors import (ErrorCategory, ErrorCode, ValidationWarning, Violation,
 from .reader import QueryReader
 from .spec import (
     Capability, CapabilitySupport, EngineSpec, FieldSpec, Limits, ModelRegistry,
-    ModelSpec, OperatorSpec, load_model, model_from_dict,
+    ModelSpec, OperatorSpec, WeekStart, load_model, model_from_dict,
 )
 
 __all__ = [
@@ -32,7 +32,7 @@ __all__ = [
     "CompactParser", "CompactResult",
     "ErrorCode", "ErrorCategory", "Violation", "Violations",
     "ValidationWarning", "WarningCode",
-    "Capability", "CapabilitySupport", "EngineSpec",
+    "Capability", "CapabilitySupport", "EngineSpec", "WeekStart",
     "ModelRegistry", "ModelSpec", "FieldSpec", "OperatorSpec", "Limits",
     "load_model", "model_from_dict",
     "Query", "Page", "OrderBy", "RequestContext", "QueryOptions",

@@ -22,6 +22,7 @@
 | [接口定义](docs/api.md) | gRPC 九方法、Java 接口、统一信封、错误模型、**33 个错误码全表** |
 | [紧凑绑定](docs/compact-binding.md) | query string 语法全参考、运算符推导、溯源式报错、HTTP 网关 |
 | [方言适配](docs/dialect.md) | 方言差异的四分法、能力声明三态、hint 白名单、物理绑定 |
+| [语义细则](docs/semantics.md) | 时间求值算法、月运算钳位、周起始、同环比口径、decimal 精度、NULL 语义 |
 | [取舍记录](docs/tradeoffs.md) | 每个设计决定的候选方案、选择、代价；含实现期才发现的两个问题 |
 | [适用场景](docs/use-cases.md) | 适合/不适合什么、与其他方案的选型对照、部署形态、引入路径 |
 | [具体示例](docs/examples.md) | 可运行的端到端示例，含 SQL 等价形式；**所有输出均为实跑结果** |
@@ -41,8 +42,8 @@ scripts/test.sh      # 跑 Java 与 Python 两套测试
 单独运行：
 
 ```bash
-cd java   && mvn test                                  # 85 项
-cd python && ./.venv/bin/python -m pytest -q           # 105 项
+cd java   && mvn test                                  # 97 项
+cd python && ./.venv/bin/python -m pytest -q           # 117 项
 cd python && ./.venv/bin/python -m sqp.server          # gRPC 服务，默认 :50051
 cd python && ./.venv/bin/python -m sqp.gateway         # 紧凑绑定 HTTP 网关，默认 :8080
 ```
@@ -111,7 +112,7 @@ python/             Python 3.12 —— 校验器、protobuf 适配器、gRPC 服
 conformance/        跨语言一致性套件
   model.hotel_trade.json      13 个字段 / 1 个扩展运算符 / 4 项资源上限
   model.hotel_trade_mc.json   同上 + MaxCompute 引擎画像
-  cases.json                  规范形式 39 条用例 / 29 种错误码
+  cases.json                  规范形式 51 条用例 / 33 种错误码
   compact-cases.json          紧凑形式 28 条用例
   capability-cases.json       引擎能力三态 9 条用例
 
@@ -152,6 +153,7 @@ docs/               见上表
 | 行级安全声明式 | `ValidatingQueryService`、`server.py` —— 始终 AND，不可跳过 |
 | 资源上限只能收窄 | `min(request, model.limits)` |
 | 能力三态，无静默降级 | `EngineSpec.support()` —— native 放行 / emulated 发 warning / unsupported 拒绝 |
+| 未知枚举值不得静默丢弃 | `QueryReader.enumOf()` —— 键存在但取值未定义即报 `ENUM_VALUE_UNKNOWN` |
 | 每端点一方法，零重载 | `api/QueryService.java` 六方法；元数据发现拆为 `ModelCatalog` |
 
 ---
@@ -184,11 +186,11 @@ gRPC 在 status 非 OK 时会丢弃响应体，而错误信封（含 JSON Pointe
 ## 测试
 
 ```
-Java   85 项   （规范 39 + 紧凑 28 + 能力 9 条一致性用例 + 9 项专项）
-Python 105 项  （同样 76 条用例 + 12 项专项 + 10 项 gRPC + 7 项 HTTP 网关）
+Java   97 项   （规范 51 + 紧凑 28 + 能力 9 条一致性用例 + 9 项专项）
+Python 117 项  （同样 88 条用例 + 12 项专项 + 10 项 gRPC + 7 项 HTTP 网关）
 ```
 
-两个实现在全部 76 条用例上逐字节一致：紧凑绑定连**脱糖产出的规范形式**
+两个实现在全部 88 条用例上逐字节一致：紧凑绑定连**脱糖产出的规范形式**
 都完全相同，能力校验连 **warnings** 都完全相同。
 
 ---

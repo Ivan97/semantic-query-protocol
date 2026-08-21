@@ -43,6 +43,13 @@ public final class ErrorCode {
     public static final String RELATIVE_TZ_REQUIRED     = "RELATIVE_TZ_REQUIRED";
     public static final String LITERAL_MALFORMED        = "LITERAL_MALFORMED";
 
+    // —— 值域与时间语义 ——
+    /** 枚举字段出现了未定义的取值。绝不静默丢弃 —— 那会让查询悄悄换一种语义执行。 */
+    public static final String ENUM_VALUE_UNKNOWN = "ENUM_VALUE_UNKNOWN";
+    public static final String DURATION_MALFORMED = "DURATION_MALFORMED";
+    public static final String ANCHOR_UNKNOWN     = "ANCHOR_UNKNOWN";
+    public static final String TIMEZONE_UNKNOWN   = "TIMEZONE_UNKNOWN";
+
     // —— 引擎能力 ——
     public static final String CAPABILITY_NOT_SUPPORTED = "CAPABILITY_NOT_SUPPORTED";
 

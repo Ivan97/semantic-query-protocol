@@ -231,7 +231,7 @@ sqp-grpc-equivalent  INVALID_ARGUMENT
 
 ## 错误码表
 
-34 个稳定错误码，33 个由校验器产生并被一致性套件覆盖。
+38 个稳定错误码，37 个由校验器产生并被一致性套件覆盖。
 
 ### 请求级
 
@@ -274,6 +274,17 @@ sqp-grpc-equivalent  INVALID_ARGUMENT
 | `LIKE_ESCAPE_REQUIRED` | `/where/escape` | like 未显式提供转义字符 |
 | `RELATIVE_TZ_REQUIRED` | `/where/value/tz` | 相对时间字面量缺时区 |
 | `LITERAL_MALFORMED` | `/where/value/t` | 字面量缺类型标签或缺值 |
+
+### 值域与时间语义
+
+| code | target 示例 | 触发条件 |
+|---|---|---|
+| `ENUM_VALUE_UNKNOWN` | `/select/0/granularity` | 枚举字段出现未定义取值。**绝不静默丢弃** |
+| `DURATION_MALFORMED` | `/where/value/v` | 不是合法的 ISO-8601 duration |
+| `ANCHOR_UNKNOWN` | `/where/value/anchor` | 相对时间锚点不在封闭集合内 |
+| `TIMEZONE_UNKNOWN` | `/where/value/tz` | 不是有效的 IANA 时区名 |
+
+求值算法、钳位规则、除零约定见 [语义细则](semantics.md)。
 
 ### 引擎能力
 

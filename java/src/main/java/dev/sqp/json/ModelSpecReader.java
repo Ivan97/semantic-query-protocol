@@ -67,7 +67,8 @@ public final class ModelSpecReader {
             engine = new EngineSpec(text(e, "family", ""), caps);
         }
         return new ModelSpec(text(n, "name", ""), text(n, "displayName", null),
-                             fields, ops, limits, null, engine);
+                             fields, ops, limits, null, engine,
+                             WeekStart.fromWire(text(n, "weekStart", "monday")));
     }
 
     private static FieldSpec field(JsonNode f) {

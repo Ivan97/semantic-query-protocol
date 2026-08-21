@@ -5,7 +5,10 @@ import dev.sqp.model.*;
 import dev.sqp.validate.ErrorCode;
 import dev.sqp.validate.Violations;
 
+import java.time.ZoneId;
 import java.util.*;
+import java.util.function.Function;
+import java.util.regex.Pattern;
 
 /**
  * 规范形式（Canonical JSON）读取器。
@@ -42,6 +45,14 @@ public final class QueryReader {
     private static final Set<String> K_NULLCK = Set.of("type","field");
     private static final Set<String> K_TEXT   = Set.of("type","field","pattern","escape","ignoreCase");
     private static final Set<String> K_EXT    = Set.of("type","field","args");
+
+    /** ISO-8601 duration，允许前导负号（例如 {@code -P7D}）。 */
+    private static final Pattern DURATION = Pattern.compile(
+            "^-?P(?!$)(\\d+Y)?(\\d+M)?(\\d+W)?(\\d+D)?(T(?!$)(\\d+H)?(\\d+M)?(\\d+(\\.\\d+)?S)?)?$");
+
+    /** 相对时间锚点。封闭集合 —— 锚点决定了「相对于什么」，含糊不得。 */
+    private static final Set<String> ANCHORS = Set.of(
+            "now", "today", "weekStart", "monthStart", "quarterStart", "yearStart");
 
     private final Violations v;
 
@@ -117,7 +128,7 @@ public final class QueryReader {
             String field = str(n, "field", "");
             return new Projection.Dimension(
                     field,
-                    Granularity.fromWire(str(n, "granularity", null)),
+                    enumOf(n, "granularity", ptr, Granularity::fromWire, wires(Granularity.values())),
                     readFill(n.get("fill"), Ptr.key(ptr, "fill")),
                     str(n, "as", field));
         }
@@ -128,10 +139,10 @@ public final class QueryReader {
                     ? readPredicate(n.get("where"), Ptr.key(ptr, "where")) : null;
             return new Projection.Measure(
                     measure,
-                    Agg.fromWire(str(n, "agg", null)),
+                    enumOf(n, "agg", ptr, Agg::fromWire, wires(Agg.values())),
                     w,
                     readCompare(n.get("compare"), Ptr.key(ptr, "compare")),
-                    Scope.fromWire(str(n, "scope", null)),
+                    enumOf(n, "scope", ptr, Scope::fromWire, wires(Scope.values())),
                     str(n, "as", measure));
         }
         v.add(ErrorCode.PROJECTION_KIND_MISSING, Ptr.key(ptr, "kind"),
@@ -142,7 +153,7 @@ public final class QueryReader {
     private Fill readFill(JsonNode n, String ptr) {
         if (n == null || !n.isObject()) return null;
         strict(n, ptr, K_FILL);
-        FillMode m = FillMode.fromWire(str(n, "mode", null));
+        FillMode m = enumOf(n, "mode", ptr, FillMode::fromWire, wires(FillMode.values()));
         return m == null ? null : new Fill(m, str(n, "range", "queryBounds"));
     }
 
@@ -150,16 +161,23 @@ public final class QueryReader {
         if (n == null || !n.isObject()) return null;
         strict(n, ptr, K_CMP);
         String offset = str(n, "offset", null);
+        CompareOutput out = enumOf(n, "output", ptr, CompareOutput::fromWire, wires(CompareOutput.values()));
         if (offset == null) return null;
-        return new Compare(offset, bool(n, "forward", false), CompareOutput.fromWire(str(n, "output", null)));
+        if (!DURATION.matcher(offset).matches()) {
+            v.add(ErrorCode.DURATION_MALFORMED, Ptr.key(ptr, "offset"),
+                  "compare.offset must be an ISO-8601 duration (e.g. \"P1Y\"), got \"" + offset + "\".");
+            return null;
+        }
+        return new Compare(offset, bool(n, "forward", false), out);
     }
 
     private OrderBy readOrderBy(JsonNode n, String ptr) {
         if (n == null || !n.isObject()) return null;
         strict(n, ptr, K_ORDER);
-        return new OrderBy(str(n, "ref", ""),
-                           SortDirection.fromWire(str(n, "direction", "asc")),
-                           NullOrder.fromWire(str(n, "nulls", null)));
+        SortDirection dir = enumOf(n, "direction", ptr, SortDirection::fromWire,
+                                   wires(SortDirection.values()));
+        NullOrder nulls = enumOf(n, "nulls", ptr, NullOrder::fromWire, wires(NullOrder.values()));
+        return new OrderBy(str(n, "ref", ""), dir == null ? SortDirection.ASC : dir, nulls);
     }
 
     // -------------------------------------------------------------- predicate
@@ -297,9 +315,37 @@ public final class QueryReader {
             case BOOL      -> new Literal.Bool(val.asBoolean());
             case DATE      -> new Literal.Date(val.asText());
             case TIMESTAMP -> new Literal.Timestamp(val.asText());
-            case RELATIVE  -> new Literal.Relative(val.asText(), str(n, "anchor", null), str(n, "tz", null));
+            case RELATIVE  -> readRelative(n, val.asText(), ptr);
             case NULL      -> new Literal.Null();
         };
+    }
+
+    /**
+     * 相对时间字面量。三项都校验：duration 格式、锚点、时区。
+     *
+     * <p>时区库由平台提供（Java 用 JDK 内置 tzdb）。冷门时区在不同运行时之间
+     * 可能有出入 —— 这是已知的跨实现一致性边界，见 docs/semantics.md。
+     */
+    private Literal readRelative(JsonNode n, String expr, String ptr) {
+        boolean ok = true;
+        if (!DURATION.matcher(expr).matches()) {
+            v.add(ErrorCode.DURATION_MALFORMED, Ptr.key(ptr, "v"),
+                  "Relative time must be an ISO-8601 duration (e.g. \"-P7D\"), got \"" + expr + "\".");
+            ok = false;
+        }
+        String anchor = str(n, "anchor", null);
+        if (anchor != null && !ANCHORS.contains(anchor)) {
+            v.add(ErrorCode.ANCHOR_UNKNOWN, Ptr.key(ptr, "anchor"),
+                  "Unknown anchor \"" + anchor + "\". Allowed: " + new TreeSet<>(ANCHORS) + ".");
+            ok = false;
+        }
+        String tz = str(n, "tz", null);
+        if (tz != null && !ZoneId.getAvailableZoneIds().contains(tz)) {
+            v.add(ErrorCode.TIMEZONE_UNKNOWN, Ptr.key(ptr, "tz"),
+                  "Unknown IANA timezone \"" + tz + "\".");
+            ok = false;
+        }
+        return ok ? new Literal.Relative(expr, anchor, tz) : null;
     }
 
     // ----------------------------------------------------------------- helper
@@ -314,6 +360,38 @@ public final class QueryReader {
                       "Unknown field \"" + f + "\". Allowed here: " + new TreeSet<>(allowed) + ".");
             }
         }
+    }
+
+    /**
+     * 读取枚举字段。
+     *
+     * <p>键缺失 → 返回 null（走默认值）；键存在但取值未定义 → 报
+     * {@code ENUM_VALUE_UNKNOWN}。
+     *
+     * <p>这一层不能省：静默丢弃未知枚举值，意味着查询会悄悄换一种语义执行 ——
+     * {@code granularity: "fortnight"} 被丢掉后按原始粒度分组，结果行数完全不同，
+     * 但看上去毫无异常。
+     */
+    private <E> E enumOf(JsonNode n, String field, String ptr,
+                         Function<String, E> parser, String allowed) {
+        String raw = str(n, field, null);
+        if (raw == null) return null;
+        E parsed = parser.apply(raw);
+        if (parsed == null) {
+            v.add(ErrorCode.ENUM_VALUE_UNKNOWN, Ptr.key(ptr, field),
+                  "Unknown value \"" + raw + "\" for \"" + field + "\". Allowed: " + allowed + ".");
+        }
+        return parsed;
+    }
+
+    private static String wires(Object[] values) {
+        List<String> out = new ArrayList<>();
+        for (Object o : values) {
+            try { out.add((String) o.getClass().getMethod("wire").invoke(o)); }
+            catch (Exception e) { out.add(o.toString()); }
+        }
+        Collections.sort(out);
+        return out.toString();
     }
 
     private static String str(JsonNode n, String f, String dflt) {
