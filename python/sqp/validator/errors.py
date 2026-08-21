@@ -67,6 +67,11 @@ class ErrorCode:
     BETWEEN_BOTH_UNBOUNDED = "BETWEEN_BOTH_UNBOUNDED"
     NOT_MISSING_OPERAND = "NOT_MISSING_OPERAND"
     LIKE_ESCAPE_REQUIRED = "LIKE_ESCAPE_REQUIRED"
+    #: 聚合之后求值的条件里引用了一个不是分组键的维度。典型形态是 OR 跨层：
+    #: ``city = '北京' OR SUM(gmv) >= 500`` —— OR 没法把两层拆开，整个条件只能在
+    #: 聚合之后求值，而那时 city 已经不存在了，除非它本身就是分组键。
+    #: 两个引擎都会拒绝生成出来的 SQL，既然结局一定是报错，就该在校验期说清楚。
+    DIMENSION_NOT_IN_GROUP_BY = "DIMENSION_NOT_IN_GROUP_BY"
     RELATIVE_TZ_REQUIRED = "RELATIVE_TZ_REQUIRED"
     LITERAL_MALFORMED = "LITERAL_MALFORMED"
 

@@ -25,9 +25,9 @@ gRPC 服务端 + HTTP 网关 + SQL 方言层 + 跨语言一致性套件。
 ## 2. 当前状态
 
 ```
-Java   366 项测试   Python 283 项测试   全绿
-179 条一致性用例（143 条跨语言 + 36 条执行，执行侧跑两个引擎）
-62 个错误码 / 6 个告警码，61 个被用例覆盖（未覆盖的只有 OFFSET_EXCEEDS_MAX，见 §8）
+Java   376 项测试   Python 291 项测试   全绿
+184 条一致性用例（147 条跨语言 + 37 条执行，执行侧跑两个引擎）
+63 个错误码 / 6 个告警码，62 个被用例覆盖（未覆盖的只有 OFFSET_EXCEEDS_MAX，见 §8）
 Java 拆成四个 Maven 模块，依赖单向
 ```
 
@@ -43,7 +43,7 @@ Java 拆成四个 Maven 模块，依赖单向
 | 分区裁剪约束 | ✅ |
 | 模型定义 lint | ✅ 双语言 |
 | SQL 方言层 | ✅ **仅 Java**（MySQL / Postgres / MaxCompute） |
-| **JDBC 执行器** | ✅ 接 MySQL 与 Postgres 两个引擎，36 条用例各跑两遍 |
+| **JDBC 执行器** | ✅ 接 MySQL 与 Postgres 两个引擎，37 条用例各跑两遍 |
 | **计算字段（`expr`）** | ✅ 双语言。中性函数闭集 7 个 + 逐方言原生绑定逃生口 + 6 条装载期 lint |
 | **控制台服务端** | ✅ 开发用，非生产组件（无鉴权、无限流、只绑回环） |
 | **React 前端** | ✅ 构建通过、契约对齐、端点逐个验证过，界面也被人眼看过一遍（见下） |
@@ -130,7 +130,7 @@ curl "localhost:8080/v1/models/hotel_trade/rows?select=city&mobile.op=like&mobil
 schema/          JSON Schema —— 可执行契约，不是文档摆设
 engines/         引擎画像，由 Java Dialect 导出
 proto/sqp/v1/    protobuf 定义 + gRPC 服务
-conformance/     143 条跨语言用例 + 36 条执行用例 + 3 个模型 fixture   ← 核心资产
+conformance/     147 条跨语言用例 + 37 条执行用例 + 3 个模型 fixture   ← 核心资产
 java/            四个 Maven 模块（见 §2）
   protocol/        协议层。不知道任何引擎的存在
   sdk/             接口与信封 DTO
@@ -325,6 +325,32 @@ scripts/         setup / test / console / gen-proto
 `FieldValues` 改引用常量（打错名字编译不过），前端那份留着 —— 它是 UI 契约，
 本来就该在客户端也有一份，只是不能<b>只有</b>那一份。
 
+### 第六轮：「校验通过」证明不了「跑得起来」
+
+补 OR 跨层那条规则时，它立刻把 `cases.json` 里的 **`valid/full-query` 判红了** ——
+那是这个仓库的旗舰用例，一条把 AND / IN / NOT / OR / 粒度 / 两种聚合全用上的
+「全都能用」展示，标着 `valid: true`。
+
+拿它生成的 SQL 去两个引擎上跑：
+
+```
+MySQL     ERROR 1054  Unknown column 'member_level' in 'having clause'
+Postgres  ERROR       column "hotel_trade.member_level" must appear in the GROUP BY clause
+```
+
+**它从来就跑不起来。** 它 OR 了一个自己没投影的维度，而它<b>从来没进过
+`execution-cases.json`</b> —— 于是「校验通过」这个绿灯一直亮着，
+底下压着一条任何引擎都不接受的查询。
+
+这条的教训不是「少写了一条检查」，是**断言的对象选错了**：
+`cases.json` 断言的是「校验器怎么裁决」，那是关于校验器的事实，
+不是关于这条查询能不能跑的事实。§6 开头那句「字符串断言证明不了 SQL 是对的」，
+在这里换了个马甲又出现了一次 —— **「valid 断言」同样证明不了 SQL 是对的**。
+
+修法：把 `member_level` 补进投影（它于是成为分组键，OR 跨层变合法），
+并且给这条合法形态**配了执行用例**跑两个引擎。展示用例尤其该跑起来，
+因为它是别人照着抄的那一份。
+
 ---
 
 ## 7. 已知的坑（我踩过的）
@@ -336,6 +362,7 @@ scripts/         setup / test / console / gen-proto
 | MySQL 8.4 移除了 `--skip-character-set-client-handshake` | 连变量形态也没了，服务端堵不住，只能在 init 脚本里 `SET NAMES utf8mb4` |
 | `mvn exec:java` 用的是本地仓库的 jar | 改完 engine-jdbc 后不 `install` 就起 console，跑的还是旧代码。现象是「代码明明改了但行为没变」。`scripts/console.sh` 里已经带上 install |
 | 字符串断言证明不了 SQL 是对的 | 三个此前全绿的缺陷都是执行用例抓出来的，见 §6 末尾 |
+| **`valid: true` 不等于「跑得起来」** | `cases.json` 断言的是校验器的裁决，不是查询的可执行性。旗舰用例 `valid/full-query` 因此绿了很久，而它生成的 SQL 两个引擎都不接受。**展示性的用例尤其要配执行用例** —— 它是别人照着抄的那一份 |
 | **「客户端已经拦了」不等于拦住了** | `groupable` 那条洞就是这么留下来的：前端不给按钮、控制台端点返回 403，看起来处处都拦着，而 `/api/query` 完全敞开。判断一条规则有没有落地，看的是**协议校验器里有没有**，不是界面上点不点得到 |
 | **同名函数不同义，而且不报错** | `CONCAT` 在 MySQL 传染 NULL、在 Postgres 忽略 NULL。照名字翻译得到的是一个合法、成功、**结果不同**的查询。见 §6 第四轮 |
 | **端口被上一轮的进程占着** | 控制台起不来时不会大声报错，`curl` 打到的是**上一个会话遗留的旧进程**，于是「代码明明改了但行为没变」。判断依据：`fieldCount` 之类的数字对不上。先 `lsof -ti :8090 \| xargs kill` |
@@ -362,6 +389,7 @@ scripts/         setup / test / console / gen-proto
 | **`submit()` 只报第一条 violation** | README 把「一次报全部问题」列为设计要点，SDK 这条路径却退回成首个即报。根因是形状：信封里 warnings 是列表、error 是单数。控制台因为自己单独跑了一遍校验器所以不受影响，直接用 SDK 的人拿不到全部 |
 | **输出别名会进入 SQL 文本** | 仓库的安全论点写成「没有值能进入 SQL 文本」，实际依赖的是更弱的**「标识符转义正确」**：`as` 来自请求，校验器只查重复，字符集与长度都不限。已实测反引号翻倍转义是对的（注入打不进去），但两件事要补：文档措辞与现实对齐；一致性套件里加别名转义用例 —— 现在**一条都没有**。另外 `MaxComputeDialect.quote` 是 MySQL 那份的逐字复制，而 MaxCompute 永远跑不到执行用例 |
 | **逐方言绑定的内容验不了** | `expr.bindings` 是不透明 SQL，装载期只能检查「当前引擎有没有这一份」。返回类型对不对、引用了哪些列，一概验不了。这不是实现偷懒，是这种形态的固有代价 —— 也正是它应当罕见的理由。要缓解只能靠执行用例（已配）或者接引擎做 `EXPLAIN` |
+| **`cluster` 声明了、导出了、文档写了，没有任何人读** | 与 `groupable` 同一类，但更彻底。`Cluster{auto,true,false}` 在 proto / schema / 双语言里都有，`ModelJson` 还把它发给前端当 UI 契约，[数据模型](docs/data-model.md) 写着「逃生口留在模型侧」—— 而读它的只有 `FieldSpec.isClustered`，**那个方法两侧都零调用**。实测：`cluster:"true"` 的维度谓词照样进 WHERE，`cluster:"false"` 的度量谓词照样进 HAVING，声明完全不起作用。更麻烦的是那段死代码的 AUTO 规则**本身是错的**（它认为「不在 GROUP BY 里的维度」属于组级，照此 `SELECT SUM(gmv) WHERE city='北京'` 会生成没有 GROUP BY 的 `HAVING city=?`）。三个选项：实现它（`Clustering.landsInHaving` 读 `cluster`，AUTO 保持现有的 `kind==MEASURE`）、从协议里删掉它、或者继续放着 —— 第三个与本仓库的立场冲突。**需要拍板** |
 | **前端没有任何测试** | 没有 vitest、没有 Playwright。目前的保证只有 `tsc strict` + 构建 + 一次人眼确认。三处「类型对但行为错」的高风险点见 §2。优先级低于协议侧，但改前端时要知道自己没有网 |
 | 异步任务生命周期 | `Get`/`Watch` 走内存字典，无调度、无超时回收 |
 | `Explain` 成本预估 | 返回固定值 |
@@ -370,33 +398,30 @@ scripts/         setup / test / console / gen-proto
 | 除零与 decimal 舍入的实际计算 | 语义已在 [语义细则](docs/semantics.md) 规范，等引擎 |
 | `OFFSET_EXCEEDS_MAX` | 唯一未覆盖的错误码。协议用游标分页，请求里没有 offset，该限制只能由引擎解码游标时执行。**保留码而非删除**，是为了让引擎侧报错有同族标识 |
 
-### 一个协议层的空缺（新发现，未修，需要你拍板）
+### 那个协议层空缺已经补上
 
-OR 里混合**行级谓词**与**组级谓词**，且那个维度不在 GROUP BY 里时，
-校验期放行，执行期由引擎报错：
+OR 里混合**行级谓词**与**组级谓词**、且那个维度不在 GROUP BY 里时，校验期曾经放行，
+执行期由引擎报错。现在校验期就拒绝：`DIMENSION_NOT_IN_GROUP_BY`。
 
-```json
-"select": [ { "kind": "measure", "measure": "gmv", "as": "total" } ],
-"where":  { "type": "or", "operands": [
-             { "type": "eq",  "field": "city", "value": { "t": "string", "v": "北京" } },
-             { "type": "gte", "field": "gmv",  "value": { "t": "decimal", "v": "500" } } ] }
-```
+**之前记的「两种规则拒绝的集合不一样、需要你拍板」是错的。** 拿真实查询逐条跑过之后，
+那两种表述在所有情形下给出同一个答案 —— 「OR 两侧层级一致」是「组级谓词只能引用分组键」
+的一个特例，而后者多出来的那部分在当前实现下是空集（维度叶子只有在被 OR/NOT
+和度量绑在一起时才会落进 HAVING）。**没有取舍，只有一条规则。**
 
-生成 `HAVING (\`city\` = ? OR SUM(\`gmv\`) >= ?)`，没有 GROUP BY，
-MySQL 报 `Unknown column 'city' in 'having clause'`。
+判定依据不是推理，是两个引擎的原话：
 
-这个查询**语义本身就是病的**：「gmv 总和，条件是（这一行的 city 是北京 或 总和 >= 500）」——
-OR 的两侧在不同的聚合层级上，没法一致求值。
+| 查询 | MySQL | Postgres |
+|---|---|---|
+| OR 混层 / 不分组 | `Unknown column 'city' in 'having clause'` | `must appear in the GROUP BY clause` |
+| OR 混层 / 按 seller 分组 | 同上 | 同上 |
+| OR 混层 / **按 city 分组** | ✅ 正常返回 | ✅ 正常返回 |
 
-按仓库自己的原则，这应当在**校验期**拒绝而不是让引擎抛：
-「让引擎在运行时抛一个 `ODPS-0130071` 远不如在校验期告诉调用方」（[方言适配](docs/dialect.md)）。
+第三行很要紧：**OR 跨层不是一律非法**。维度本身就是分组键时它完全说得通 ——
+「这一组的总额 >= 3000，或者这一组的会员等级是 bronze」。校验器只拒绝说不清的那一种。
 
-**没有直接修**，因为这是协议变更而不是实现修补：要加新错误码、
-要在双语言校验器里实现、要配一致性用例。规则怎么定也有取舍 ——
-是「OR 两侧的聚合层级必须一致」，还是更宽的「组级谓词引用的维度必须在 GROUP BY 里」。
-两者拒绝的集合不一样。这个决定该你来做。
-
-现状不算危险：**它是响亮地失败，不是静默地给错结果**。
+一个容易漏的边角：**带粒度的维度投影不算分组键**。`order_time@month` 分组的是
+`DATE_FORMAT(order_time,'%Y-%m-01')` 这个表达式，不是 `order_time` 这一列，
+在 HAVING 里引用裸列名两个引擎都报错。
 
 其余边界组合已验证正常：`NOT` 套度量生成 `HAVING NOT (SUM(...) >= ?)`；
 同一度量在 select 里用两种聚合时，HAVING 取列序上第一个（确定且与结果列一致）。

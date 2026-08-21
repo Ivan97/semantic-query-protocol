@@ -289,15 +289,13 @@ public final class SqlBuilder {
      * <p>公开出来是因为控制台的 AST 视图要展示同一个判定 ——
      * 在那里重写一遍规则，就等于给自己埋了一个「视图说 WHERE、实际生成 HAVING」
      * 的漂移。判定只有一份实现，视图和生成器都读它。
+     *
+     * <p><b>规则本身已经搬到协议层</b>（{@link Clustering}）：它是语义判定，
+     * 不是翻译细节，而校验器也要问同一个问题 —— 校验器在协议层，看不见这里。
+     * 留下这个方法只是为了不动控制台的调用点。
      */
     public static boolean landsInHaving(Predicate p, ModelSpec model) {
-        return switch (p) {
-            case Predicate.And a -> a.operands().stream().anyMatch(c -> landsInHaving(c, model));
-            case Predicate.Or o -> o.operands().stream().anyMatch(c -> landsInHaving(c, model));
-            case Predicate.Not n -> landsInHaving(n.operand(), model);
-            case Predicate.Leaf l -> model.field(l.field())
-                    .map(f -> f.kind() == FieldKind.MEASURE).orElse(false);
-        };
+        return Clustering.landsInHaving(p, model);
     }
 
     private String join(List<Predicate> ps, ModelSpec model, List<Object> params,

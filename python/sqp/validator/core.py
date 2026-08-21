@@ -82,6 +82,7 @@ class QueryValidator:
         aliases = self._select(q, model, v)
         if q.where is not None:
             self._predicate(q.where, model, ptr(ROOT, "where"), v)
+            self._aggregation_levels(q, model, v)
         self._order_by(q, aliases, v)
         self._limits(q, model, v)
 
@@ -306,6 +307,63 @@ class QueryValidator:
 
     # --------------------------------------------------------- predicate
 
+    # -------------------------------------------------------------- 求值层级
+
+    def _aggregation_levels(self, q: Query, model: ModelSpec, v: Violations) -> None:
+        """落在聚合之后的条件，只能引用度量和分组键。
+
+        这条规则此前不存在：校验期放行，执行期由引擎抛
+        ``Unknown column 'city' in 'having clause'``。而这个仓库的立场是
+        「让引擎在运行时抛，远不如在校验期告诉调用方」。
+
+        这类查询的**语义本身就是病的**：「gmv 总和，条件是（这一行的 city 是北京
+        或 总和 >= 500）」—— OR 的两侧在不同的聚合层级上，没法一致求值。
+        """
+        self._conjuncts(q.where, model, _grouping_keys(q), ptr(ROOT, "where"), v)
+
+    def _conjuncts(self, node, model: ModelSpec, keys: set, p: str, v: Violations) -> None:
+        """顶层 AND 会被拆开，两半各落各的层；其余结构整体落一边。
+
+        与 Java 侧 SqlBuilder 拆 WHERE / HAVING 的走法必须一致 —— 走法不一致，
+        校验器放行的查询就会生成一段引擎不认的 SQL，或者反过来。
+        """
+        if isinstance(node, And):
+            base = ptr(p, "operands")
+            for i, child in enumerate(node.operands):
+                self._conjuncts(child, model, keys, ptr_idx(base, i), v)
+            return
+        # 落 WHERE 的部分作用在原始行上，维度想引用谁都行
+        if not _lands_in_having(node, model):
+            return
+        self._group_level_dimensions(node, model, keys, p, v)
+
+    def _group_level_dimensions(self, node, model: ModelSpec, keys: set,
+                                p: str, v: Violations) -> None:
+        """这棵子树整体在聚合之后求值 —— 里面每个维度叶子都必须是分组键。"""
+        if isinstance(node, (And, Or)):
+            base = ptr(p, "operands")
+            for i, child in enumerate(node.operands):
+                self._group_level_dimensions(child, model, keys, ptr_idx(base, i), v)
+            return
+        if isinstance(node, Not):
+            self._group_level_dimensions(node.operand, model, keys, ptr(p, "operand"), v)
+            return
+
+        f = model.field(node.field)
+        # 字段不存在 / 是度量：前者已由 _predicate 报过，后者本就合法
+        if f is None or f.kind is not FieldKind.DIMENSION:
+            return
+        if node.field in keys:
+            return
+        v.add(ErrorCode.DIMENSION_NOT_IN_GROUP_BY, ptr(p, "field"),
+              f'Dimension "{node.field}" is used in a condition that is evaluated after '
+              "aggregation (the same condition also constrains a measure, and OR/NOT cannot "
+              "be split across the two levels), but it is not a grouping key. A "
+              "post-aggregation condition may only reference measures and grouping keys. "
+              f'Either project "{node.field}" without a granularity so it becomes a grouping '
+              "key, or restructure the condition so the dimension part is a separate AND "
+              "branch.")
+
     def _predicate(self, node, model: ModelSpec, p: str, v: Violations) -> None:
         match node:
             case And(operands=ops) | Or(operands=ops):
@@ -491,3 +549,33 @@ def _is_reserved(op: str) -> bool:
 def _op_denied(op: str, f: FieldSpec) -> str:
     allowed = sorted(f.allowed_ops) if f.allowed_ops else "(none)"
     return f'Operator "{op}" is not allowed on field "{f.name}". Allowed: {allowed}.'
+
+
+# ------------------------------------------------------------------ 求值层级
+
+
+def _lands_in_having(node, model: ModelSpec) -> bool:
+    """这个谓词整体落 HAVING 吗。
+
+    任一子句触及度量，整棵子树就得在聚合之后求值 —— 因为 OR / NOT 没法把两层拆开。
+    顶层 AND 是唯一能拆的结构。
+
+    与 Java 侧 ``dev.sqp.meta.Clustering.landsInHaving`` 逐条对应。
+    """
+    if isinstance(node, (And, Or)):
+        return any(_lands_in_having(c, model) for c in node.operands)
+    if isinstance(node, Not):
+        return _lands_in_having(node.operand, model)
+    f = model.field(node.field)
+    return f is not None and f.kind is FieldKind.MEASURE
+
+
+def _grouping_keys(q: Query) -> set:
+    """查询实际的分组键集合。
+
+    **带粒度的维度投影不算**：``order_time@month`` 分组的是
+    ``DATE_FORMAT(order_time, '%Y-%m-01')`` 这个表达式，不是 ``order_time`` 这一列。
+    在 HAVING 里引用裸列名，两个引擎都会报「不在 GROUP BY 里」。
+    """
+    return {p.field for p in q.select
+            if isinstance(p, DimensionProjection) and p.granularity is None}

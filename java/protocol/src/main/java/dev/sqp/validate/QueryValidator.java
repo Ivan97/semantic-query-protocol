@@ -61,7 +61,10 @@ public final class QueryValidator {
 
         checkContext(q, v);
         Set<String> aliases = checkSelect(q, model, v);
-        if (q.where() != null) checkPredicate(q.where(), model, Ptr.key(Ptr.ROOT, "where"), v);
+        if (q.where() != null) {
+            checkPredicate(q.where(), model, Ptr.key(Ptr.ROOT, "where"), v);
+            checkAggregationLevels(q, model, v);
+        }
         checkOrderBy(q, aliases, v);
         checkLimits(q, model, v);
 
@@ -364,6 +367,80 @@ public final class QueryValidator {
         }
         // filtered measure 的内层条件同样受字段能力约束
         if (m.where() != null) checkPredicate(m.where(), model, Ptr.key(ptr, "where"), v);
+    }
+
+    // ------------------------------------------------------------ 求值层级
+
+    /**
+     * 落在聚合之后的条件，只能引用度量和分组键。
+     *
+     * <p>这条规则此前不存在：校验期放行，执行期由引擎抛
+     * {@code Unknown column 'city' in 'having clause'}。而这个仓库的立场是
+     * 「让引擎在运行时抛，远不如在校验期告诉调用方」—— 引擎那句话既不指向
+     * 请求里的位置，也说不清该怎么改。
+     *
+     * <p>这类查询的<b>语义本身就是病的</b>：「gmv 总和，条件是（这一行的 city 是北京
+     * 或 总和 >= 500）」—— OR 的两侧在不同的聚合层级上，没法一致求值。
+     */
+    private void checkAggregationLevels(Query q, ModelSpec model, Violations v) {
+        Set<String> groupingKeys = Clustering.groupingKeys(q.select());
+        conjuncts(q.where(), model, groupingKeys, Ptr.key(Ptr.ROOT, "where"), v);
+    }
+
+    /**
+     * 顶层 AND 会被拆开，两半各落各的层；其余结构整体落一边。
+     *
+     * <p>与 SqlBuilder 拆 WHERE / HAVING 的走法必须一致 —— 走法不一致，
+     * 校验器放行的查询就会生成一段引擎不认的 SQL，或者反过来。
+     */
+    private void conjuncts(Predicate p, ModelSpec model, Set<String> groupingKeys,
+                           String ptr, Violations v) {
+        if (p instanceof Predicate.And a) {
+            for (int i = 0; i < a.operands().size(); i++) {
+                conjuncts(a.operands().get(i), model, groupingKeys,
+                          Ptr.idx(Ptr.key(ptr, "operands"), i), v);
+            }
+            return;
+        }
+        // 落 WHERE 的部分作用在原始行上，维度想引用谁都行
+        if (!Clustering.landsInHaving(p, model)) return;
+        groupLevelDimensions(p, model, groupingKeys, ptr, v);
+    }
+
+    /** 这棵子树整体在聚合之后求值 —— 里面每个维度叶子都必须是分组键。 */
+    private void groupLevelDimensions(Predicate p, ModelSpec model, Set<String> groupingKeys,
+                                      String ptr, Violations v) {
+        switch (p) {
+            case Predicate.And a -> {
+                for (int i = 0; i < a.operands().size(); i++) {
+                    groupLevelDimensions(a.operands().get(i), model, groupingKeys,
+                                         Ptr.idx(Ptr.key(ptr, "operands"), i), v);
+                }
+            }
+            case Predicate.Or o -> {
+                for (int i = 0; i < o.operands().size(); i++) {
+                    groupLevelDimensions(o.operands().get(i), model, groupingKeys,
+                                         Ptr.idx(Ptr.key(ptr, "operands"), i), v);
+                }
+            }
+            case Predicate.Not n ->
+                    groupLevelDimensions(n.operand(), model, groupingKeys,
+                                         Ptr.key(ptr, "operand"), v);
+            case Predicate.Leaf leaf -> {
+                FieldSpec f = model.field(leaf.field()).orElse(null);
+                // 字段不存在 / 是度量：前者已由 checkPredicate 报过，后者本就合法
+                if (f == null || f.kind() != FieldKind.DIMENSION) return;
+                if (groupingKeys.contains(leaf.field())) return;
+                v.add(ErrorCode.DIMENSION_NOT_IN_GROUP_BY, Ptr.key(ptr, "field"),
+                      "Dimension \"" + leaf.field() + "\" is used in a condition that is "
+                      + "evaluated after aggregation (the same condition also constrains a "
+                      + "measure, and OR/NOT cannot be split across the two levels), but it is "
+                      + "not a grouping key. A post-aggregation condition may only reference "
+                      + "measures and grouping keys. Either project \"" + leaf.field()
+                      + "\" without a granularity so it becomes a grouping key, or restructure "
+                      + "the condition so the dimension part is a separate AND branch.");
+            }
+        }
     }
 
     // -------------------------------------------------------------- predicate

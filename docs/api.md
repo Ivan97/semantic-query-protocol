@@ -273,6 +273,7 @@ sqp-grpc-equivalent  INVALID_ARGUMENT
 | `BETWEEN_BOTH_UNBOUNDED` | `/where` | 两侧都无界，那不是一个条件 |
 | `NOT_MISSING_OPERAND` | `/where/operand` | not 没有操作数 |
 | `LIKE_ESCAPE_REQUIRED` | `/where/escape` | like 未显式提供转义字符 |
+| `DIMENSION_NOT_IN_GROUP_BY` | `/where/operands/0/field` | 聚合之后求值的条件引用了非分组键的维度。典型是 OR 跨层：`city = '北京' OR SUM(gmv) >= 500` —— OR 拆不开两层，整个条件只能在聚合后求值，而那时 `city` 已经不存在了 |
 | `RELATIVE_TZ_REQUIRED` | `/where/value/tz` | 相对时间字面量缺时区 |
 | `LITERAL_MALFORMED` | `/where/value/t` | 字面量缺类型标签或缺值 |
 

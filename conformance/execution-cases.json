@@ -873,6 +873,35 @@
           ["2", "2700.00"]
         ]
       }
+    },
+    {
+      "name": "predicate/or-mixed-level-is-legal-when-the-dimension-is-grouped",
+      "why": "OR 跨层不是一律非法 —— 维度本身就是分组键时，它完全说得通：「这一组的总额 >= 3000，或者这一组的会员等级是 bronze」。校验器只该拒绝【说不清】的那一种，不该把这种也拦掉。这条用例存在的直接理由是：cases.json 里那条 valid/full-query 曾经把一个两个引擎都跑不了的查询标成 valid，而它从来没被执行过 —— 断言「校验通过」证明不了「跑得起来」。",
+      "model": "hotel_trade",
+      "dialects": ["mysql", "postgres"],
+      "query": {
+        "model": "hotel_trade",
+        "select": [
+          { "kind": "dimension", "field": "member_level", "as": "lvl" },
+          { "kind": "measure", "measure": "gmv", "as": "gmv" }
+        ],
+        "where": { "type": "or", "operands": [
+          { "type": "gte", "field": "gmv", "value": { "t": "decimal", "v": "3000" } },
+          { "type": "eq", "field": "member_level", "value": { "t": "string", "v": "bronze" } }
+        ] },
+        "orderBy": [{ "ref": "gmv", "direction": "desc" }],
+        "page": { "limit": 10 }
+      },
+      "expect": {
+        "schema": [
+          { "name": "lvl", "kind": "dimension", "type": "string" },
+          { "name": "gmv", "kind": "measure", "type": "decimal", "unit": "CNY", "displayName": "成交金额" }
+        ],
+        "rows": [
+          ["gold", "3300.00"],
+          ["bronze", "1700.00"]
+        ]
+      }
     }
   ]
 }

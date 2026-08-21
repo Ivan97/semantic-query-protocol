@@ -41,6 +41,11 @@
             "as": "ds"
           },
           {
+            "kind": "dimension",
+            "field": "member_level",
+            "as": "lvl"
+          },
+          {
             "kind": "measure",
             "measure": "gmv",
             "as": "gmv"
@@ -1837,6 +1842,207 @@
           {
             "code": "FIELD_NOT_SELECTABLE",
             "target": "/select/0/field"
+          }
+        ]
+      }
+    },
+    {
+      "name": "predicate/or-mixes-row-and-group-level",
+      "query": {
+        "model": "hotel_trade",
+        "select": [
+          {
+            "kind": "measure",
+            "measure": "gmv",
+            "as": "gmv"
+          }
+        ],
+        "where": {
+          "type": "or",
+          "operands": [
+            {
+              "type": "eq",
+              "field": "city",
+              "value": {
+                "t": "string",
+                "v": "北京"
+              }
+            },
+            {
+              "type": "gte",
+              "field": "gmv",
+              "value": {
+                "t": "decimal",
+                "v": "500"
+              }
+            }
+          ]
+        },
+        "context": {
+          "tenant": "fliggy",
+          "actor": "user:1",
+          "purpose": "test"
+        }
+      },
+      "expect": {
+        "valid": false,
+        "violations": [
+          {
+            "code": "DIMENSION_NOT_IN_GROUP_BY",
+            "target": "/where/operands/0/field"
+          }
+        ]
+      }    },
+    {
+      "name": "predicate/or-mixed-is-fine-when-the-dimension-is-grouped",
+      "query": {
+        "model": "hotel_trade",
+        "select": [
+          {
+            "kind": "dimension",
+            "field": "city",
+            "as": "city"
+          },
+          {
+            "kind": "measure",
+            "measure": "gmv",
+            "as": "gmv"
+          }
+        ],
+        "where": {
+          "type": "or",
+          "operands": [
+            {
+              "type": "eq",
+              "field": "city",
+              "value": {
+                "t": "string",
+                "v": "北京"
+              }
+            },
+            {
+              "type": "gte",
+              "field": "gmv",
+              "value": {
+                "t": "decimal",
+                "v": "500"
+              }
+            }
+          ]
+        },
+        "context": {
+          "tenant": "fliggy",
+          "actor": "user:1",
+          "purpose": "test"
+        }
+      },
+      "expect": {
+        "valid": true,
+        "violations": []
+      }    },
+    {
+      "name": "predicate/or-mixed-rejected-when-grouped-by-another-dimension",
+      "query": {
+        "model": "hotel_trade",
+        "select": [
+          {
+            "kind": "dimension",
+            "field": "seller_nick",
+            "as": "seller"
+          },
+          {
+            "kind": "measure",
+            "measure": "gmv",
+            "as": "gmv"
+          }
+        ],
+        "where": {
+          "type": "or",
+          "operands": [
+            {
+              "type": "eq",
+              "field": "city",
+              "value": {
+                "t": "string",
+                "v": "北京"
+              }
+            },
+            {
+              "type": "gte",
+              "field": "gmv",
+              "value": {
+                "t": "decimal",
+                "v": "500"
+              }
+            }
+          ]
+        },
+        "context": {
+          "tenant": "fliggy",
+          "actor": "user:1",
+          "purpose": "test"
+        }
+      },
+      "expect": {
+        "valid": false,
+        "violations": [
+          {
+            "code": "DIMENSION_NOT_IN_GROUP_BY",
+            "target": "/where/operands/0/field"
+          }
+        ]
+      }
+    },
+    {
+      "name": "predicate/granular-dimension-is-not-a-grouping-key",
+      "query": {
+        "model": "hotel_trade",
+        "select": [
+          {
+            "kind": "dimension",
+            "field": "order_time",
+            "as": "m",
+            "granularity": "month"
+          },
+          {
+            "kind": "measure",
+            "measure": "gmv",
+            "as": "gmv"
+          }
+        ],
+        "where": {
+          "type": "or",
+          "operands": [
+            {
+              "type": "eq",
+              "field": "order_time",
+              "value": {
+                "t": "date",
+                "v": "2026-01-05"
+              }
+            },
+            {
+              "type": "gte",
+              "field": "gmv",
+              "value": {
+                "t": "decimal",
+                "v": "500"
+              }
+            }
+          ]
+        },
+        "context": {
+          "tenant": "fliggy",
+          "actor": "user:1",
+          "purpose": "test"
+        }
+      },
+      "expect": {
+        "valid": false,
+        "violations": [
+          {
+            "code": "DIMENSION_NOT_IN_GROUP_BY",
+            "target": "/where/operands/0/field"
           }
         ]
       }

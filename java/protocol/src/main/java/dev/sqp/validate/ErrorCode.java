@@ -49,6 +49,18 @@ public final class ErrorCode {
     public static final String BETWEEN_BOTH_UNBOUNDED   = "BETWEEN_BOTH_UNBOUNDED";
     public static final String NOT_MISSING_OPERAND      = "NOT_MISSING_OPERAND";
     public static final String LIKE_ESCAPE_REQUIRED     = "LIKE_ESCAPE_REQUIRED";
+    /**
+     * 聚合之后求值的条件里引用了一个不是分组键的维度。
+     *
+     * <p>典型形态是 OR 跨层：{@code city = '北京' OR SUM(gmv) >= 500}。
+     * OR 没法把两层拆开，整个条件只能在聚合之后求值，而那时 {@code city}
+     * 已经不存在了 —— 除非它本身就是分组键。
+     *
+     * <p>两个引擎都会拒绝生成出来的 SQL（MySQL {@code Unknown column in 'having clause'}、
+     * Postgres {@code must appear in the GROUP BY clause}）。既然结局一定是报错，
+     * 就该在校验期说清楚，而不是让调用方去猜引擎那句话什么意思。
+     */
+    public static final String DIMENSION_NOT_IN_GROUP_BY = "DIMENSION_NOT_IN_GROUP_BY";
     public static final String RELATIVE_TZ_REQUIRED     = "RELATIVE_TZ_REQUIRED";
     public static final String LITERAL_MALFORMED        = "LITERAL_MALFORMED";
 

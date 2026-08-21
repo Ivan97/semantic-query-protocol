@@ -299,7 +299,45 @@ message FieldSpec {
 一个字段自动获得全部查询能力，包括模糊匹配。机制是对的，默认值反了。
 本协议取其机制，反其默认。
 
+### 谓词落 WHERE 还是 HAVING —— 推导，不由调用方标记
+
+由字段性质推导：**任一子句触及度量，整棵子树就得在聚合之后求值**，
+因为 OR / NOT 没法把两层拆开。顶层 AND 是唯一能拆的结构，两半各落各的层。
+
+让调用方标记就必然出现「标记与实际不符」的冲突，而冲突时以谁为准讲不清楚。
+
+由此推出一条约束：**落在聚合之后的条件，只能引用度量和分组键**。
+
+```jsonc
+// ✗ 说不清：OR 两侧在不同层级，而 city 不是分组键
+"select": [ { "kind": "measure", "measure": "gmv", "as": "total" } ],
+"where":  { "type": "or", "operands": [
+             { "type": "eq",  "field": "city", "value": { "t": "string", "v": "北京" } },
+             { "type": "gte", "field": "gmv",  "value": { "t": "decimal", "v": "500" } } ] }
+// → DIMENSION_NOT_IN_GROUP_BY @ /where/operands/0/field
+```
+
+「gmv 总和，条件是（**这一行**的 city 是北京 或 **这一组**的总和 >= 500）」——
+两侧不在同一层，没法一致求值。MySQL 报 `Unknown column 'city' in 'having clause'`，
+Postgres 报 `must appear in the GROUP BY clause`。既然结局一定是报错，
+就该在校验期说清楚，而不是让调用方去猜引擎那句话什么意思。
+
+**但 OR 跨层不是一律非法。** 把 `city` 投影出来，它就成了分组键，同一个 OR 完全说得通：
+
+```jsonc
+// ✓ 合法：city 是分组键，「这一组的 city 是北京，或这一组的总额 >= 500」
+"select": [ { "kind": "dimension", "field": "city", "as": "city" },
+            { "kind": "measure", "measure": "gmv", "as": "total" } ]
+```
+
+一个容易漏的边角：**带粒度的维度投影不算分组键**。`order_time@month` 分组的是
+`DATE_FORMAT(order_time,'%Y-%m-01')` 这个表达式，不是 `order_time` 这一列。
+
 ### Cluster —— 推导为主，逃生口留在模型侧
+
+> ⚠️ **这个逃生口目前没有接线。** `cluster` 会被解析、存下来、发给前端，
+> 但生成 SQL 与校验时都不读它 —— `cluster:"true"` 的维度谓词照样进 WHERE。
+> 见交接文档 §8，等待处置。
 
 ```protobuf
 enum Cluster { CLUSTER_AUTO = 0; CLUSTER_TRUE = 1; CLUSTER_FALSE = 2; }
