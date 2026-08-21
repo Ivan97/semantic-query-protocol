@@ -1,0 +1,689 @@
+{
+  "note": "执行一致性套件。断言对象是【结果集】，不是 SQL 文本。SqlGenerationTest 的字符串断言只能证明「生成的字符串长这样」，证明不了这串 SQL 合法、更证明不了它算得对。这里的每一条都要求 Dialect 生成的 SQL 真的被 MySQL 解析并执行，且结果与手算一致。种子数据见 docker/mysql/init/02-seed.sql，期望值全部可手算复核。",
+  "engine": "mysql",
+  "connection": "由 SQP_MYSQL_URL 覆盖，默认 jdbc:mysql://127.0.0.1:13306/sqp",
+  "skipWhenUnavailable": true,
+  "context": {
+    "tenant": "fliggy",
+    "actor": "console",
+    "purpose": "execution-conformance"
+  },
+  "cases": [
+    {
+      "name": "basic/group-by-city",
+      "why": "最基础的一条：维度分组 + 度量默认聚合。defaultAgg=sum 生效，无需请求显式指定。",
+      "model": "hotel_trade",
+      "dialect": "mysql",
+      "query": {
+        "model": "hotel_trade",
+        "select": [
+          { "kind": "dimension", "field": "city", "as": "city" },
+          { "kind": "measure", "measure": "gmv", "as": "gmv" }
+        ],
+        "orderBy": [{ "ref": "gmv", "direction": "desc" }],
+        "page": { "limit": 10 }
+      },
+      "expect": {
+        "schema": [
+          { "name": "city", "kind": "dimension", "type": "string" },
+          { "name": "gmv", "kind": "measure", "type": "decimal", "unit": "CNY", "displayName": "成交金额" }
+        ],
+        "rows": [
+          ["北京", "3000.00"],
+          ["上海", "2500.00"],
+          ["杭州", "2000.00"]
+        ]
+      }
+    },
+    {
+      "name": "basic/measure-only-grand-total",
+      "why": "没有维度的纯聚合。合计行是 BI 场景的常规诉求，不该需要特殊语法。",
+      "model": "hotel_trade",
+      "dialect": "mysql",
+      "query": {
+        "model": "hotel_trade",
+        "select": [{ "kind": "measure", "measure": "gmv", "as": "gmv" }],
+        "page": { "limit": 10 }
+      },
+      "expect": {
+        "schema": [{ "name": "gmv", "kind": "measure", "type": "decimal", "unit": "CNY", "displayName": "成交金额" }],
+        "rows": [["7500.00"]]
+      }
+    },
+    {
+      "name": "basic/int-measure-sum",
+      "why": "INT 度量求和。MySQL 的 SUM(INT) 返回 DECIMAL，取字符串形态验证不会掉进 double。",
+      "model": "hotel_trade",
+      "dialect": "mysql",
+      "query": {
+        "model": "hotel_trade",
+        "select": [
+          { "kind": "dimension", "field": "city", "as": "city" },
+          { "kind": "measure", "measure": "book_quantity", "as": "qty" }
+        ],
+        "orderBy": [{ "ref": "qty", "direction": "desc" }],
+        "page": { "limit": 10 }
+      },
+      "expect": {
+        "schema": [
+          { "name": "city", "kind": "dimension", "type": "string" },
+          { "name": "qty", "kind": "measure", "type": "int" }
+        ],
+        "rows": [["北京", "8"], ["上海", "6"], ["杭州", "5"]]
+      }
+    },
+    {
+      "name": "filter/eq",
+      "why": "最简单的等值过滤。值走参数绑定，不进 SQL 文本。",
+      "model": "hotel_trade",
+      "dialect": "mysql",
+      "query": {
+        "model": "hotel_trade",
+        "select": [
+          { "kind": "dimension", "field": "city", "as": "city" },
+          { "kind": "measure", "measure": "gmv", "as": "gmv" }
+        ],
+        "where": { "type": "eq", "field": "city", "value": { "t": "string", "v": "北京" } },
+        "page": { "limit": 10 }
+      },
+      "expect": {
+        "schema": [
+          { "name": "city", "kind": "dimension", "type": "string" },
+          { "name": "gmv", "kind": "measure", "type": "decimal", "unit": "CNY", "displayName": "成交金额" }
+        ],
+        "rows": [["北京", "3000.00"]]
+      }
+    },
+    {
+      "name": "filter/in-list",
+      "why": "IN 列表的每一个值都要各占一个 ? —— 拼进文本就是注入面。",
+      "model": "hotel_trade",
+      "dialect": "mysql",
+      "query": {
+        "model": "hotel_trade",
+        "select": [
+          { "kind": "dimension", "field": "city", "as": "city" },
+          { "kind": "measure", "measure": "gmv", "as": "gmv" }
+        ],
+        "where": {
+          "type": "in",
+          "field": "city",
+          "values": [{ "t": "string", "v": "北京" }, { "t": "string", "v": "杭州" }]
+        },
+        "orderBy": [{ "ref": "gmv", "direction": "desc" }],
+        "page": { "limit": 10 }
+      },
+      "expect": {
+        "schema": [
+          { "name": "city", "kind": "dimension", "type": "string" },
+          { "name": "gmv", "kind": "measure", "type": "decimal", "unit": "CNY", "displayName": "成交金额" }
+        ],
+        "rows": [["北京", "3000.00"], ["杭州", "2000.00"]]
+      }
+    },
+    {
+      "name": "filter/is-null",
+      "why": "channel 有 2 行为 NULL。IS NULL 是独立谓词而不是 eq(null) —— 后者在 SQL 里恒为 unknown。",
+      "model": "hotel_trade",
+      "dialect": "mysql",
+      "query": {
+        "model": "hotel_trade",
+        "select": [
+          { "kind": "dimension", "field": "city", "as": "city" },
+          { "kind": "measure", "measure": "gmv", "as": "gmv" }
+        ],
+        "where": { "type": "isNull", "field": "channel" },
+        "orderBy": [{ "ref": "gmv", "direction": "desc" }],
+        "page": { "limit": 10 }
+      },
+      "expect": {
+        "schema": [
+          { "name": "city", "kind": "dimension", "type": "string" },
+          { "name": "gmv", "kind": "measure", "type": "decimal", "unit": "CNY", "displayName": "成交金额" }
+        ],
+        "rows": [["上海", "600.00"], ["北京", "400.00"]]
+      }
+    },
+    {
+      "name": "filter/is-not-null",
+      "why": "IS NOT NULL 与 IS NULL 的结果必须互补：4300+2200+1000 = 7500。",
+      "model": "hotel_trade",
+      "dialect": "mysql",
+      "query": {
+        "model": "hotel_trade",
+        "select": [
+          { "kind": "dimension", "field": "channel", "as": "channel" },
+          { "kind": "measure", "measure": "gmv", "as": "gmv" }
+        ],
+        "where": { "type": "isNotNull", "field": "channel" },
+        "orderBy": [{ "ref": "gmv", "direction": "desc" }],
+        "page": { "limit": 10 }
+      },
+      "expect": {
+        "schema": [
+          { "name": "channel", "kind": "dimension", "type": "string" },
+          { "name": "gmv", "kind": "measure", "type": "decimal", "unit": "CNY", "displayName": "成交金额" }
+        ],
+        "rows": [["app", "4300.00"], ["h5", "2200.00"]]
+      }
+    },
+    {
+      "name": "order/nulls-last-emulated",
+      "why": "MySQL 没有原生 NULLS LAST，方言声明为 emulated 并用 ISNULL 作前导键。这条验证「模拟」真的语义等价 —— 声明 emulated 却排错位置，是最难查的一类 bug。NULL 分组必须排在最后。",
+      "model": "hotel_trade",
+      "dialect": "mysql",
+      "query": {
+        "model": "hotel_trade",
+        "select": [
+          { "kind": "dimension", "field": "channel", "as": "channel" },
+          { "kind": "measure", "measure": "gmv", "as": "gmv" }
+        ],
+        "orderBy": [{ "ref": "channel", "direction": "desc", "nulls": "last" }],
+        "page": { "limit": 10 }
+      },
+      "expect": {
+        "schema": [
+          { "name": "channel", "kind": "dimension", "type": "string" },
+          { "name": "gmv", "kind": "measure", "type": "decimal", "unit": "CNY", "displayName": "成交金额" }
+        ],
+        "rows": [["h5", "2200.00"], ["app", "4300.00"], [null, "1000.00"]]
+      }
+    },
+    {
+      "name": "text/starts-with",
+      "why": "startsWith 要脱糖成 LIKE 'x%'，且 pattern 走参数绑定。",
+      "model": "hotel_trade",
+      "dialect": "mysql",
+      "query": {
+        "model": "hotel_trade",
+        "select": [
+          { "kind": "dimension", "field": "city", "as": "city" },
+          { "kind": "measure", "measure": "gmv", "as": "gmv" }
+        ],
+        "where": { "type": "startsWith", "field": "note", "pattern": "连住" },
+        "orderBy": [{ "ref": "gmv", "direction": "desc" }],
+        "page": { "limit": 10 }
+      },
+      "expect": {
+        "schema": [
+          { "name": "city", "kind": "dimension", "type": "string" },
+          { "name": "gmv", "kind": "measure", "type": "decimal", "unit": "CNY", "displayName": "成交金额" }
+        ],
+        "rows": [["北京", "1200.00"], ["上海", "1000.00"], ["杭州", "700.00"]]
+      }
+    },
+    {
+      "name": "text/like",
+      "why": "like 的 pattern 原样下推，且必须显式声明 escape —— 不声明时 pattern 里的 % 与 _ 是有歧义的，协议选择报错而不是替调用方猜。刻意只选度量，避免中文排序受 collation 影响导致断言脆弱。",
+      "model": "hotel_trade",
+      "dialect": "mysql",
+      "query": {
+        "model": "hotel_trade",
+        "select": [{ "kind": "measure", "measure": "gmv", "as": "gmv" }],
+        "where": { "type": "like", "field": "note", "pattern": "%早餐", "escape": "\\" },
+        "page": { "limit": 10 }
+      },
+      "expect": {
+        "schema": [{ "name": "gmv", "kind": "measure", "type": "decimal", "unit": "CNY", "displayName": "成交金额" }],
+        "rows": [["1200.00"]]
+      }
+    },
+    {
+      "name": "time/between",
+      "why": "闭区间时间过滤。上下界的 inclusive 都显式给出 —— 协议里键缺失 ≠ 显式无界。",
+      "model": "hotel_trade",
+      "dialect": "mysql",
+      "query": {
+        "model": "hotel_trade",
+        "select": [{ "kind": "measure", "measure": "gmv", "as": "gmv" }],
+        "where": {
+          "type": "between",
+          "field": "order_time",
+          "lower": { "t": "date", "v": "2026-01-01" },
+          "upper": { "t": "date", "v": "2026-01-31" },
+          "lowerInclusive": true,
+          "upperInclusive": true
+        },
+        "page": { "limit": 10 }
+      },
+      "expect": {
+        "schema": [{ "name": "gmv", "kind": "measure", "type": "decimal", "unit": "CNY", "displayName": "成交金额" }],
+        "rows": [["4900.00"]]
+      }
+    },
+    {
+      "name": "time/granularity-month",
+      "why": "月粒度截断。MySQL 的 DATE_FORMAT 返回字符串形态，与 DATE 列的形态不同 —— schema 里声明的是 date，值的呈现由引擎决定。",
+      "model": "hotel_trade",
+      "dialect": "mysql",
+      "query": {
+        "model": "hotel_trade",
+        "select": [
+          { "kind": "dimension", "field": "order_time", "granularity": "month", "as": "ds" },
+          { "kind": "measure", "measure": "gmv", "as": "gmv" }
+        ],
+        "orderBy": [{ "ref": "ds", "direction": "asc" }],
+        "page": { "limit": 10 }
+      },
+      "expect": {
+        "schema": [
+          { "name": "ds", "kind": "dimension", "type": "date" },
+          { "name": "gmv", "kind": "measure", "type": "decimal", "unit": "CNY", "displayName": "成交金额" }
+        ],
+        "rows": [
+          ["2026-01-01", "4900.00"],
+          ["2026-02-01", "1300.00"],
+          ["2026-03-01", "1300.00"]
+        ]
+      }
+    },
+    {
+      "name": "time/granularity-week-monday",
+      "why": "周粒度，周起始由模型的 weekStart 决定而不是引擎默认。2026-01-05 / 01-12 / 02-02 / 03-09 都是周一；03-10 是周二，必须被归到 03-09 那一周 —— 如果周起始取错，这一行会变成 03-10。",
+      "model": "hotel_trade",
+      "dialect": "mysql",
+      "query": {
+        "model": "hotel_trade",
+        "select": [
+          { "kind": "dimension", "field": "order_time", "granularity": "week", "as": "wk" },
+          { "kind": "measure", "measure": "gmv", "as": "gmv" }
+        ],
+        "orderBy": [{ "ref": "wk", "direction": "asc" }],
+        "page": { "limit": 10 }
+      },
+      "expect": {
+        "schema": [
+          { "name": "wk", "kind": "dimension", "type": "date" },
+          { "name": "gmv", "kind": "measure", "type": "decimal", "unit": "CNY", "displayName": "成交金额" }
+        ],
+        "rows": [
+          ["2026-01-05", "3600.00"],
+          ["2026-01-12", "1300.00"],
+          ["2026-02-02", "1300.00"],
+          ["2026-03-09", "1300.00"]
+        ]
+      }
+    },
+    {
+      "name": "agg/avg-and-max",
+      "why": "同一个度量用两种聚合。allowedAggs 声明了 sum/avg/max，三者都要真能跑。",
+      "model": "hotel_trade",
+      "dialect": "mysql",
+      "query": {
+        "model": "hotel_trade",
+        "select": [
+          { "kind": "dimension", "field": "city", "as": "city" },
+          { "kind": "measure", "measure": "gmv", "agg": "avg", "as": "gmv_avg" },
+          { "kind": "measure", "measure": "gmv", "agg": "max", "as": "gmv_max" }
+        ],
+        "orderBy": [{ "ref": "gmv_max", "direction": "desc" }],
+        "page": { "limit": 10 }
+      },
+      "expect": {
+        "schema": [
+          { "name": "city", "kind": "dimension", "type": "string" },
+          { "name": "gmv_avg", "kind": "measure", "type": "decimal", "unit": "CNY", "displayName": "成交金额" },
+          { "name": "gmv_max", "kind": "measure", "type": "decimal", "unit": "CNY", "displayName": "成交金额" }
+        ],
+        "rows": [
+          ["北京", "750.000000", "1200.00"],
+          ["上海", "833.333333", "1000.00"],
+          ["杭州", "666.666667", "800.00"]
+        ]
+      }
+    },
+    {
+      "name": "having/measure-predicate",
+      "why": "对度量的过滤必须落 HAVING 而不是 WHERE，且这个归属是【由字段是不是聚合结果推导】出来的，不由调用方标记。落错子句的后果是 SQL 报错或者结果错 —— 这条用例是那条推导的执行期证据。",
+      "model": "hotel_trade",
+      "dialect": "mysql",
+      "query": {
+        "model": "hotel_trade",
+        "select": [
+          { "kind": "dimension", "field": "city", "as": "city" },
+          { "kind": "measure", "measure": "gmv", "as": "gmv" }
+        ],
+        "where": { "type": "gte", "field": "gmv", "value": { "t": "decimal", "v": "2500" } },
+        "orderBy": [{ "ref": "gmv", "direction": "desc" }],
+        "page": { "limit": 10 }
+      },
+      "expect": {
+        "schema": [
+          { "name": "city", "kind": "dimension", "type": "string" },
+          { "name": "gmv", "kind": "measure", "type": "decimal", "unit": "CNY", "displayName": "成交金额" }
+        ],
+        "rows": [["北京", "3000.00"], ["上海", "2500.00"]]
+      }
+    },
+    {
+      "name": "having/measure-predicate-aliased",
+      "why": "与上一条同义，只是把别名从 gmv 改成 total —— 别名不该改变语义。HAVING 里引用的必须是聚合结果，而不是碰巧同名的原始列。这条专门用来暴露「HAVING 依赖别名恰好等于字段名」的隐式耦合。",
+      "model": "hotel_trade",
+      "dialect": "mysql",
+      "query": {
+        "model": "hotel_trade",
+        "select": [
+          { "kind": "dimension", "field": "city", "as": "city" },
+          { "kind": "measure", "measure": "gmv", "as": "total" }
+        ],
+        "where": { "type": "gte", "field": "gmv", "value": { "t": "decimal", "v": "2500" } },
+        "orderBy": [{ "ref": "total", "direction": "desc" }],
+        "page": { "limit": 10 }
+      },
+      "expect": {
+        "schema": [
+          { "name": "city", "kind": "dimension", "type": "string" },
+          { "name": "total", "kind": "measure", "type": "decimal", "unit": "CNY", "displayName": "成交金额" }
+        ],
+        "rows": [["北京", "3000.00"], ["上海", "2500.00"]]
+      }
+    },
+    {
+      "name": "measure/filtered",
+      "why": "带条件的度量脱糖成 SUM(CASE WHEN ... END)。capability filteredMeasure 声明为 native，这条验证 native 名副其实。channel=app 的分城市合计：北京 1200+600、杭州 700+800、上海 1000。",
+      "model": "hotel_trade",
+      "dialect": "mysql",
+      "query": {
+        "model": "hotel_trade",
+        "select": [
+          { "kind": "dimension", "field": "city", "as": "city" },
+          {
+            "kind": "measure",
+            "measure": "gmv",
+            "as": "gmv_app",
+            "where": { "type": "eq", "field": "channel", "value": { "t": "string", "v": "app" } }
+          }
+        ],
+        "orderBy": [{ "ref": "gmv_app", "direction": "desc" }],
+        "page": { "limit": 10 }
+      },
+      "expect": {
+        "schema": [
+          { "name": "city", "kind": "dimension", "type": "string" },
+          { "name": "gmv_app", "kind": "measure", "type": "decimal", "unit": "CNY", "displayName": "成交金额" }
+        ],
+        "rows": [["北京", "1800.00"], ["杭州", "1500.00"], ["上海", "1000.00"]]
+      }
+    },
+    {
+      "name": "having/on-filtered-measure",
+      "why": "带条件的度量 + 对它的 HAVING。HAVING 必须打在【结果里那一列】上，也就是带 CASE 的那个聚合，而不是照着字段名另拼一个 SUM(gmv)。打错的后果是静默的：亚朵 app 渠道 2900 通过、全季 1400 也会通过（因为它未过滤的总和是 2300），用户看到那一列写着 1400、筛选条件写着 ≥2000。此前这组用例里 filtered measure 与 HAVING 从未同时出现，回归就是从这个缺口漏过去的。",
+      "model": "hotel_trade",
+      "dialect": "mysql",
+      "query": {
+        "model": "hotel_trade",
+        "select": [
+          { "kind": "dimension", "field": "seller_nick", "as": "seller" },
+          {
+            "kind": "measure",
+            "measure": "gmv",
+            "as": "gmv",
+            "where": { "type": "eq", "field": "channel", "value": { "t": "string", "v": "app" } }
+          }
+        ],
+        "where": { "type": "gte", "field": "gmv", "value": { "t": "decimal", "v": "2000" } },
+        "page": { "limit": 10 }
+      },
+      "expect": {
+        "schema": [
+          { "name": "seller", "kind": "dimension", "type": "string", "displayName": "商家" },
+          { "name": "gmv", "kind": "measure", "type": "decimal", "unit": "CNY", "displayName": "成交金额" }
+        ],
+        "rows": [["亚朵酒店", "2900.00"]]
+      }
+    },
+    {
+      "name": "having/resolves-to-same-named-output-column",
+      "why": "同一度量投影两次：一列别名就叫 gmv，另一列叫 gmv_app。谓词写 field: gmv 时指向的是【那个同名的输出列】，即未过滤的 SUM —— 结果里真有一列叫这个名字，这个引用就不含糊。注意这不是退回「依赖别名碰巧等于字段名」：解析到的是一个真实存在的输出列及其完整表达式，而不是照着字段名另拼一个聚合。",
+      "model": "hotel_trade",
+      "dialect": "mysql",
+      "query": {
+        "model": "hotel_trade",
+        "select": [
+          { "kind": "dimension", "field": "city", "as": "city" },
+          { "kind": "measure", "measure": "gmv", "as": "gmv" },
+          {
+            "kind": "measure",
+            "measure": "gmv",
+            "as": "gmv_app",
+            "where": { "type": "eq", "field": "channel", "value": { "t": "string", "v": "app" } }
+          }
+        ],
+        "where": { "type": "gte", "field": "gmv", "value": { "t": "decimal", "v": "2500" } },
+        "orderBy": [{ "ref": "gmv", "direction": "desc" }],
+        "page": { "limit": 10 }
+      },
+      "expect": {
+        "schema": [
+          { "name": "city", "kind": "dimension", "type": "string" },
+          { "name": "gmv", "kind": "measure", "type": "decimal", "unit": "CNY", "displayName": "成交金额" },
+          { "name": "gmv_app", "kind": "measure", "type": "decimal", "unit": "CNY", "displayName": "成交金额" }
+        ],
+        "rows": [
+          ["北京", "3000.00", "1800.00"],
+          ["上海", "2500.00", "1000.00"]
+        ]
+      }
+    },
+    {
+      "name": "logic/or",
+      "why": "OR 谓词。capability orPredicate 为 native。",
+      "model": "hotel_trade",
+      "dialect": "mysql",
+      "query": {
+        "model": "hotel_trade",
+        "select": [{ "kind": "measure", "measure": "gmv", "as": "gmv" }],
+        "where": {
+          "type": "or",
+          "operands": [
+            { "type": "eq", "field": "city", "value": { "t": "string", "v": "北京" } },
+            { "type": "eq", "field": "city", "value": { "t": "string", "v": "杭州" } }
+          ]
+        },
+        "page": { "limit": 10 }
+      },
+      "expect": {
+        "schema": [{ "name": "gmv", "kind": "measure", "type": "decimal", "unit": "CNY", "displayName": "成交金额" }],
+        "rows": [["5000.00"]]
+      }
+    },
+    {
+      "name": "logic/not",
+      "why": "NOT 谓词。city 非空，因此 NOT 的三值逻辑不会在这里咬人 —— 但结果必须与 OR 那条互补：7500 - 3000 = 4500。",
+      "model": "hotel_trade",
+      "dialect": "mysql",
+      "query": {
+        "model": "hotel_trade",
+        "select": [{ "kind": "measure", "measure": "gmv", "as": "gmv" }],
+        "where": {
+          "type": "not",
+          "operand": { "type": "eq", "field": "city", "value": { "t": "string", "v": "北京" } }
+        },
+        "page": { "limit": 10 }
+      },
+      "expect": {
+        "schema": [{ "name": "gmv", "kind": "measure", "type": "decimal", "unit": "CNY", "displayName": "成交金额" }],
+        "rows": [["4500.00"]]
+      }
+    },
+    {
+      "name": "page/limit",
+      "why": "limit 也走参数绑定。",
+      "model": "hotel_trade",
+      "dialect": "mysql",
+      "query": {
+        "model": "hotel_trade",
+        "select": [
+          { "kind": "dimension", "field": "city", "as": "city" },
+          { "kind": "measure", "measure": "gmv", "as": "gmv" }
+        ],
+        "orderBy": [{ "ref": "gmv", "direction": "desc" }],
+        "page": { "limit": 2 }
+      },
+      "expect": {
+        "schema": [
+          { "name": "city", "kind": "dimension", "type": "string" },
+          { "name": "gmv", "kind": "measure", "type": "decimal", "unit": "CNY", "displayName": "成交金额" }
+        ],
+        "rows": [["北京", "3000.00"], ["上海", "2500.00"]]
+      }
+    },
+    {
+      "name": "page/cursor-decodes-to-offset",
+      "why": "游标由方言自己编解码。cursor 'bz0x' 是 'o=1' 的 base64url —— 解出 offset=1，跳过第一行。这是游标相对 offset 的适配优势在执行期的证据：协议里没有 offset，偏移量只存在于不透明游标内部。",
+      "model": "hotel_trade",
+      "dialect": "mysql",
+      "query": {
+        "model": "hotel_trade",
+        "select": [
+          { "kind": "dimension", "field": "city", "as": "city" },
+          { "kind": "measure", "measure": "gmv", "as": "gmv" }
+        ],
+        "orderBy": [{ "ref": "gmv", "direction": "desc" }],
+        "page": { "limit": 2, "cursor": "bz0x" }
+      },
+      "expect": {
+        "schema": [
+          { "name": "city", "kind": "dimension", "type": "string" },
+          { "name": "gmv", "kind": "measure", "type": "decimal", "unit": "CNY", "displayName": "成交金额" }
+        ],
+        "rows": [["上海", "2500.00"], ["杭州", "2000.00"]]
+      }
+    },
+    {
+      "name": "dimension/starts-with-seller",
+      "why": "seller_nick 允许 startsWith。中文前缀匹配。",
+      "model": "hotel_trade",
+      "dialect": "mysql",
+      "query": {
+        "model": "hotel_trade",
+        "select": [
+          { "kind": "dimension", "field": "seller_nick", "as": "seller" },
+          { "kind": "measure", "measure": "gmv", "as": "gmv" }
+        ],
+        "where": { "type": "startsWith", "field": "seller_nick", "pattern": "亚朵" },
+        "page": { "limit": 10 }
+      },
+      "expect": {
+        "schema": [
+          { "name": "seller", "kind": "dimension", "type": "string", "displayName": "商家" },
+          { "name": "gmv", "kind": "measure", "type": "decimal", "unit": "CNY", "displayName": "成交金额" }
+        ],
+        "rows": [["亚朵酒店", "3700.00"]]
+      }
+    },
+    {
+      "name": "dimension/member-level",
+      "why": "普通维度分组，三档会员等级合计必须等于总额。",
+      "model": "hotel_trade",
+      "dialect": "mysql",
+      "query": {
+        "model": "hotel_trade",
+        "select": [
+          { "kind": "dimension", "field": "member_level", "as": "lvl" },
+          { "kind": "measure", "measure": "gmv", "as": "gmv" }
+        ],
+        "orderBy": [{ "ref": "gmv", "direction": "desc" }],
+        "page": { "limit": 10 }
+      },
+      "expect": {
+        "schema": [
+          { "name": "lvl", "kind": "dimension", "type": "string" },
+          { "name": "gmv", "kind": "measure", "type": "decimal", "unit": "CNY", "displayName": "成交金额" }
+        ],
+        "rows": [["gold", "3300.00"], ["silver", "2500.00"], ["bronze", "1700.00"]]
+      }
+    },
+    {
+      "name": "partition/eq-must-format-to-physical-shape",
+      "why": "分区表的 ds 是 yyyyMMdd 字符串，语义层仍然声明 order_time: date。调用方传标准日期 2026-01-05，方言必须按 PartitionKey.format 转成 20260105 才能命中。不转的后果不是报错而是【查不到行】—— 静默返回空结果，没有人会来报障。这正是协议反复强调的那类失败。",
+      "model": "hotel_trade_part",
+      "dialect": "mysql",
+      "query": {
+        "model": "hotel_trade_part",
+        "select": [{ "kind": "measure", "measure": "gmv", "as": "gmv" }],
+        "where": { "type": "eq", "field": "order_time", "value": { "t": "date", "v": "2026-01-05" } },
+        "page": { "limit": 10 }
+      },
+      "expect": {
+        "schema": [{ "name": "gmv", "kind": "measure", "type": "decimal", "unit": "CNY", "displayName": "成交金额" }],
+        "rows": [["2000.00"]]
+      }
+    },
+    {
+      "name": "partition/between-must-format-to-physical-shape",
+      "why": "同上，区间形态。字典序上 '2026-01-31' < '20260105'，因此不做格式转换时上界会把整个一月都排除掉 —— 结果是 0 行而不是 4900。与不分区的 time/between 那条必须给出相同答案。",
+      "model": "hotel_trade_part",
+      "dialect": "mysql",
+      "query": {
+        "model": "hotel_trade_part",
+        "select": [{ "kind": "measure", "measure": "gmv", "as": "gmv" }],
+        "where": {
+          "type": "between",
+          "field": "order_time",
+          "lower": { "t": "date", "v": "2026-01-01" },
+          "upper": { "t": "date", "v": "2026-01-31" },
+          "lowerInclusive": true,
+          "upperInclusive": true
+        },
+        "page": { "limit": 10 }
+      },
+      "expect": {
+        "schema": [{ "name": "gmv", "kind": "measure", "type": "decimal", "unit": "CNY", "displayName": "成交金额" }],
+        "rows": [["4900.00"]]
+      }
+    },
+    {
+      "name": "partition/group-by-partition-column",
+      "why": "按分区字段分组时，物理列名是 ds 而不是 order_time —— 列名来自模型不来自请求。分组值以物理形态返回（yyyyMMdd），因为那就是列里存的东西。",
+      "model": "hotel_trade_part",
+      "dialect": "mysql",
+      "query": {
+        "model": "hotel_trade_part",
+        "select": [
+          { "kind": "dimension", "field": "order_time", "as": "ds" },
+          { "kind": "measure", "measure": "gmv", "as": "gmv" }
+        ],
+        "where": {
+          "type": "between",
+          "field": "order_time",
+          "lower": { "t": "date", "v": "2026-01-01" },
+          "upper": { "t": "date", "v": "2026-12-31" },
+          "lowerInclusive": true,
+          "upperInclusive": true
+        },
+        "orderBy": [{ "ref": "ds", "direction": "asc" }],
+        "page": { "limit": 10 }
+      },
+      "expect": {
+        "schema": [
+          { "name": "ds", "kind": "dimension", "type": "date" },
+          { "name": "gmv", "kind": "measure", "type": "decimal", "unit": "CNY", "displayName": "成交金额" }
+        ],
+        "rows": [
+          ["20260105", "2000.00"],
+          ["20260106", "1600.00"],
+          ["20260112", "1300.00"],
+          ["20260202", "1300.00"],
+          ["20260310", "1300.00"]
+        ]
+      }
+    },
+    {
+      "name": "hint/max-execution-time",
+      "why": "执行提示走白名单 + 中立命名。maxExecutionMs 是协议中立名，由方言映射成 MySQL 的优化器提示。这条要求带上提示后 SQL 仍然能被 MySQL 接受并算出正确结果 —— 提示放错位置会被当成普通注释静默忽略。",
+      "model": "hotel_trade",
+      "dialect": "mysql",
+      "query": {
+        "model": "hotel_trade",
+        "select": [{ "kind": "measure", "measure": "gmv", "as": "gmv" }],
+        "page": { "limit": 10 },
+        "options": { "hints": { "maxExecutionMs": 5000 } }
+      },
+      "expect": {
+        "schema": [{ "name": "gmv", "kind": "measure", "type": "decimal", "unit": "CNY", "displayName": "成交金额" }],
+        "rows": [["7500.00"]]
+      }
+    }
+  ]
+}
