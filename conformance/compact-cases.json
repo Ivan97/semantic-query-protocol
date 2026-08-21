@@ -332,7 +332,7 @@
     },
     {
       "name": "compact/like-with-escape",
-      "queryString": "select=note&note.op=like&note.escape=\\&note=%25abc%25&tenant=t&actor=a&purpose=p",
+      "queryString": "select=city&note.op=like&note.escape=\\&note=%25abc%25&tenant=t&actor=a&purpose=p",
       "expect": {
         "valid": true,
         "canonical": {
@@ -340,8 +340,8 @@
           "select": [
             {
               "kind": "dimension",
-              "field": "note",
-              "as": "note"
+              "field": "city",
+              "as": "city"
             }
           ],
           "where": {

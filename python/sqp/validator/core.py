@@ -269,6 +269,16 @@ class QueryValidator:
             v.add(ErrorCode.KIND_MISMATCH, ptr(p, "field"),
                   f'"{f.name}" is a measure; use a measure projection.')
             return
+        # 投影一个维度**就是**按它分组 —— 协议里没有不聚合的模式。
+        # 这条检查此前不存在，于是 groupable 声明了却没有任何人执行：
+        # 模型把手机号标成不可分组来防枚举，一次普通投影就绕过去了。
+        # 不 return：粒度那条是另一个独立问题，一次报全部问题更省事。
+        if not f.groupable:
+            v.add(ErrorCode.FIELD_NOT_GROUPABLE, ptr(p, "field"),
+                  f'Dimension "{f.name}" is not groupable. Projecting a dimension makes it '
+                  "a grouping key — this protocol has no non-aggregating mode — so a "
+                  "non-groupable dimension cannot appear in select. "
+                  "It may still be usable in filters.")
         if d.granularity is not None and not f.temporal:
             v.add(ErrorCode.GRANULARITY_ON_NON_TEMPORAL, ptr(p, "granularity"),
                   f'Granularity is only applicable to temporal fields; "{f.name}" is not temporal.')

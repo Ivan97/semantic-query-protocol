@@ -260,6 +260,37 @@ message FieldSpec {
    根本不会出现「包含」选项，用户看不到，也就不会去试
 3. **治理载体** —— 能力随模型版本演进，不散落在各处代码里
 
+### selectable / filterable / groupable 是三道独立的闸
+
+它们不是一个开关的三种说法，是**三件不同的事**，而且都默认为假：
+
+| 闸 | 管什么 | 不满足时 |
+|---|---|---|
+| `selectable` | 能不能出现在结果里 | `FIELD_NOT_SELECTABLE` |
+| `filterable` + `allowed_ops` | 能不能出现在过滤条件里、用哪些运算符 | `FIELD_NOT_FILTERABLE` / `OP_NOT_ALLOWED_ON_FIELD` |
+| `groupable` | 能不能作为**分组键** | `FIELD_NOT_GROUPABLE` |
+
+**投影一个维度<b>就是</b>按它分组** —— 这个协议里没有不聚合的模式，
+每个维度投影都会原样进 `GROUP BY`。所以一个维度要能被投影，
+`selectable` 与 `groupable` 必须<b>同时</b>为真。
+
+手机号是这三道闸各管一件事的活例子：
+
+```jsonc
+{ "name": "mobile", "kind": "dimension", "type": "string",
+  "selectable": true, "filterable": true, "groupable": false,
+  "allowedOps": ["eq", "in"] }
+```
+
+**按精确手机号查某一单可以，把所有手机号枚举出来不行。** 前者是业务需求，
+后者是拖库。少了 `groupable` 这道闸，一次普通的 `select=mobile` 就把整列倒出来了 ——
+而且它长得跟正常查询一模一样，日志里看不出异常。
+
+> **这条曾经是空的。** 校验器投影那一趟只查 `selectable`，从不查 `groupable`，
+> 于是声明写着「不可分组」却没有任何人执行。更说明问题的是：前端、控制台的
+> 候选值端点、前端 mock 各自<b>手写了一份</b> groupable 检查 —— 规则被抄了三份，
+> 唯独没在它该在的那一层。**声明了没人执行比没声明更糟，因为它让人以为有防线。**
+
 ### allowed_ops 默认拒绝
 
 **未声明即该字段不可用于任何过滤条件。**

@@ -25,6 +25,15 @@ public final class ErrorCode {
     public static final String FIELD_NOT_FOUND               = "FIELD_NOT_FOUND";
     public static final String FIELD_NOT_SELECTABLE          = "FIELD_NOT_SELECTABLE";
     public static final String KIND_MISMATCH                 = "KIND_MISMATCH";
+    /**
+     * 维度声明了不可分组，却出现在 select 里。
+     *
+     * <p>投影一个维度<b>就是</b>按它分组 —— 协议里没有不聚合的模式。
+     * 所以 {@code groupable:false} 的维度不能被投影，否则那条声明什么也没挡住。
+     * 典型用途是高基数的敏感字段：手机号可以按精确值过滤（查某一单），
+     * 但不能作为分组键（那等于把全部手机号枚举出来）。
+     */
+    public static final String FIELD_NOT_GROUPABLE           = "FIELD_NOT_GROUPABLE";
     public static final String AGG_NOT_ALLOWED               = "AGG_NOT_ALLOWED";
     public static final String GRANULARITY_ON_NON_TEMPORAL   = "GRANULARITY_ON_NON_TEMPORAL";
     public static final String PROJECTION_KIND_MISSING       = "PROJECTION_KIND_MISSING";

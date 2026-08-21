@@ -48,6 +48,10 @@ class ErrorCode:
     FIELD_NOT_FOUND = "FIELD_NOT_FOUND"
     FIELD_NOT_SELECTABLE = "FIELD_NOT_SELECTABLE"
     KIND_MISMATCH = "KIND_MISMATCH"
+    #: 维度声明了不可分组，却出现在 select 里。投影一个维度**就是**按它分组 ——
+    #: 协议里没有不聚合的模式。典型用途是高基数敏感字段：手机号可按精确值过滤，
+    #: 但不能作为分组键（那等于把全部手机号枚举出来）。
+    FIELD_NOT_GROUPABLE = "FIELD_NOT_GROUPABLE"
     AGG_NOT_ALLOWED = "AGG_NOT_ALLOWED"
     GRANULARITY_ON_NON_TEMPORAL = "GRANULARITY_ON_NON_TEMPORAL"
     PROJECTION_KIND_MISSING = "PROJECTION_KIND_MISSING"

@@ -254,6 +254,7 @@ sqp-grpc-equivalent  INVALID_ARGUMENT
 | `FIELD_NOT_FOUND` | `/select/0/field` | 字段不在模型中 |
 | `FIELD_NOT_SELECTABLE` | `/select/0/field` | `selectable = false` |
 | `KIND_MISMATCH` | `/select/0/field` | 用维度投影引用了指标，或反之 |
+| `FIELD_NOT_GROUPABLE` | `/select/0/field` | 维度 `groupable = false`。**投影一个维度就是按它分组**，协议里没有不聚合的模式 |
 | `AGG_NOT_ALLOWED` | `/select/0/agg` | 聚合不在 `allowedAggs` 白名单 |
 | `GRANULARITY_ON_NON_TEMPORAL` | `/select/0/granularity` | 对非时间字段指定粒度 |
 | `PROJECTION_KIND_MISSING` | `/select/0/kind` | kind 既非 dimension 也非 measure |
@@ -349,6 +350,11 @@ sqp-grpc-equivalent  INVALID_ARGUMENT
 | `MODEL_HINT_NAME_RESERVED` | hint 名与保留参数名冲突 |
 | `MODEL_HINT_RANGE_ON_NON_INT` | 非 int 类型的 hint 声明了 min/max |
 | `MODEL_HINT_VALUES_ON_NON_STRING` | 非 string 类型的 hint 声明了 values |
+| `MODEL_FUNCTION_NOT_SUPPORTED` | 计算字段用了本引擎未声明支持的中性函数 —— 这个模型装不到该引擎上 |
+| `MODEL_FUNCTION_ARITY_MISMATCH` | 中性函数的实参个数不对 |
+| `MODEL_FUNCTION_ARG_INVALID` | 实参形态不对：未知字段、引用了另一个计算字段、该给常量却给了字段、JSON 路径超出中性子集、`coalesce` 各分支类型不一、字符常量含引号或反斜杠 |
+| `MODEL_EXPR_TYPE_MISMATCH` | `expr` 算出来的类型与字段声明的 `type` 不符 |
+| `MODEL_EXPR_BINDING_MISSING` | 逐方言原生绑定里没有当前引擎那一份 —— 这个模型装不到该引擎上 |
 | `MODEL_HINT_RANGE_INVERTED` | hint 的 min 大于 max |
 
 配套告警 `MODEL_CAPABILITY_INCOMPLETE`：引擎画像未覆盖全部能力，未声明的默认视为不支持。

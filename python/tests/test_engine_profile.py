@@ -90,8 +90,9 @@ def test_shared_profile_drives_capability_checking(engines):
     """引用来的画像与内联的行为完全一致。"""
     model = model_from_dict({
         "name": "m",
+        # groupable 必须显式给 —— 投影一个维度就是按它分组，而它默认为假（默认拒绝）
         "fields": [{"name": "note", "kind": "dimension", "type": "string",
-                    "selectable": True, "filterable": True,
+                    "selectable": True, "filterable": True, "groupable": True,
                     "allowedOps": ["like"]}],
         "engine": "maxcompute",
     }, engines)

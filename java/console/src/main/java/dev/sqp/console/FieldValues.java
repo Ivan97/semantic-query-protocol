@@ -7,6 +7,7 @@ import dev.sqp.api.*;
 import dev.sqp.meta.FieldSpec;
 import dev.sqp.meta.ModelSpec;
 import dev.sqp.model.*;
+import dev.sqp.validate.ErrorCode;
 
 import java.io.IOException;
 import java.util.List;
@@ -67,7 +68,13 @@ final class FieldValues {
         if (!field.groupable()) {
             // 候选值本质是一次 GROUP BY。不可分组的字段列出「所有取值」
             // 等于把该列整列倒出来，那不是联想
-            Json.sendError(ex, 403, "FIELD_NOT_GROUPABLE",
+            //
+            // 这一条留着是为了给这个端点一个更贴切的 403 与中文说明；
+            // 真正的边界在 QueryValidator ——【它此前没有这条检查】，
+            // 于是这个 code 曾经是这里手打的一个字符串字面量，
+            // 协议里根本没有同名错误码，而 /api/query 那条路完全敞着。
+            // 现在它是双语言声明的协议错误码，打错名字会编译不过。
+            Json.sendError(ex, 403, ErrorCode.FIELD_NOT_GROUPABLE,
                     "字段 " + fieldName + " 不可分组，无法给出候选值");
             return;
         }

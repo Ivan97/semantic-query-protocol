@@ -44,7 +44,7 @@
       "name": "cap/unsupported-is-rejected",
       "query": {
         "model": "hotel_trade_mc",
-        "select": [ { "kind": "dimension", "field": "note", "as": "n" } ],
+        "select": [ { "kind": "dimension", "field": "city", "as": "c" } ],
         "where": { "type": "like", "field": "note", "pattern": "%a%",
                    "escape": "\\", "ignoreCase": true },
         "context": { "tenant": "t", "actor": "a", "purpose": "p" }

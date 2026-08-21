@@ -1751,6 +1751,95 @@
           }
         ]
       }
+    },
+    {
+      "name": "projection/dimension-not-groupable",
+      "query": {
+        "model": "hotel_trade",
+        "select": [
+          {
+            "kind": "dimension",
+            "field": "mobile",
+            "as": "m"
+          }
+        ],
+        "context": {
+          "tenant": "fliggy",
+          "actor": "user:1",
+          "purpose": "test"
+        }
+      },
+      "expect": {
+        "valid": false,
+        "violations": [
+          {
+            "code": "FIELD_NOT_GROUPABLE",
+            "target": "/select/0/field"
+          }
+        ]
+      }
+    },
+    {
+      "name": "projection/not-groupable-is-still-filterable",
+      "query": {
+        "model": "hotel_trade",
+        "select": [
+          {
+            "kind": "dimension",
+            "field": "city",
+            "as": "city"
+          },
+          {
+            "kind": "measure",
+            "measure": "gmv",
+            "as": "gmv"
+          }
+        ],
+        "where": {
+          "type": "eq",
+          "field": "mobile",
+          "value": {
+            "t": "string",
+            "v": "13800000001"
+          }
+        },
+        "context": {
+          "tenant": "fliggy",
+          "actor": "user:1",
+          "purpose": "test"
+        }
+      },
+      "expect": {
+        "valid": true,
+        "violations": []
+      }
+    },
+    {
+      "name": "projection/not-groupable-still-reports-selectable-first",
+      "query": {
+        "model": "hotel_trade",
+        "select": [
+          {
+            "kind": "dimension",
+            "field": "audit_note",
+            "as": "a"
+          }
+        ],
+        "context": {
+          "tenant": "fliggy",
+          "actor": "user:1",
+          "purpose": "test"
+        }
+      },
+      "expect": {
+        "valid": false,
+        "violations": [
+          {
+            "code": "FIELD_NOT_SELECTABLE",
+            "target": "/select/0/field"
+          }
+        ]
+      }
     }
   ]
 }

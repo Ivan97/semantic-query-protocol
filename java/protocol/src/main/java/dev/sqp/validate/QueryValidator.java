@@ -316,6 +316,23 @@ public final class QueryValidator {
                   "\"" + f.name() + "\" is a measure; use a measure projection.");
             return;
         }
+        // 投影一个维度【就是】按它分组 —— 协议里没有不聚合的模式，
+        // SqlBuilder 会把每个维度投影原样放进 GROUP BY。
+        //
+        // 这条检查此前不存在，于是 groupable 声明了却没有任何人执行：
+        // 模型把手机号标成不可分组来防枚举，而一次普通投影就绕过去了。
+        // 「声明了没人执行」比没声明更糟 —— 它让人以为有防线。
+        //
+        // 不 return：粒度那条是另一个独立问题，一次报全部问题比逼调用方
+        // 来回试两次好。selectable / kind 那两条 return 是因为它们一旦不成立，
+        // 后面的检查就无从谈起。
+        if (!f.groupable()) {
+            v.add(ErrorCode.FIELD_NOT_GROUPABLE, Ptr.key(ptr, "field"),
+                  "Dimension \"" + f.name() + "\" is not groupable. Projecting a dimension "
+                  + "makes it a grouping key — this protocol has no non-aggregating mode — "
+                  + "so a non-groupable dimension cannot appear in select. "
+                  + "It may still be usable in filters.");
+        }
         if (d.granularity() != null && !f.temporal()) {
             v.add(ErrorCode.GRANULARITY_ON_NON_TEMPORAL, Ptr.key(ptr, "granularity"),
                   "Granularity is only applicable to temporal fields; \"" + f.name() + "\" is not temporal.");

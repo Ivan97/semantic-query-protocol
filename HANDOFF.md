@@ -25,9 +25,9 @@ gRPC 服务端 + HTTP 网关 + SQL 方言层 + 跨语言一致性套件。
 ## 2. 当前状态
 
 ```
-Java   355 项测试   Python 277 项测试   全绿
-176 条一致性用例（140 条跨语言 + 36 条执行，执行侧跑两个引擎）
-61 个错误码 / 6 个告警码，60 个被用例覆盖（未覆盖的只有 OFFSET_EXCEEDS_MAX，见 §8）
+Java   366 项测试   Python 283 项测试   全绿
+179 条一致性用例（143 条跨语言 + 36 条执行，执行侧跑两个引擎）
+62 个错误码 / 6 个告警码，61 个被用例覆盖（未覆盖的只有 OFFSET_EXCEEDS_MAX，见 §8）
 Java 拆成四个 Maven 模块，依赖单向
 ```
 
@@ -130,7 +130,7 @@ curl "localhost:8080/v1/models/hotel_trade/rows?select=city&mobile.op=like&mobil
 schema/          JSON Schema —— 可执行契约，不是文档摆设
 engines/         引擎画像，由 Java Dialect 导出
 proto/sqp/v1/    protobuf 定义 + gRPC 服务
-conformance/     140 条跨语言用例 + 36 条执行用例 + 3 个模型 fixture   ← 核心资产
+conformance/     143 条跨语言用例 + 36 条执行用例 + 3 个模型 fixture   ← 核心资产
 java/            四个 Maven 模块（见 §2）
   protocol/        协议层。不知道任何引擎的存在
   sdk/             接口与信封 DTO
@@ -301,6 +301,30 @@ scripts/         setup / test / console / gen-proto
 这一轮的方法论收获：闭集里每个函数的**返回类型、NULL 行为、边界行为**都必须写死，
 写不死就说明它不该进闭集。「两个引擎都有同名函数」离「语义等价」还差得远。
 
+### 第五轮：规则被抄了三份，唯独没在它该在的那一层
+
+`groupable` 这条空缺的形态和前四轮都不同 —— 它不是翻译错、也不是引擎差异，
+是**声明存在、检查缺席**：
+
+`QueryValidator` 投影那一趟只查 `selectable`，从不查 `groupable`。于是模型把
+手机号标成 `groupable:false` 来防枚举，而一次普通的 `select=mobile` 就把整列倒出来了。
+
+最能说明问题的不是漏了检查，是**别处补了三份**：
+
+| 谁 | 怎么补的 |
+|---|---|
+| 前端 `LiteralInput.tsx` | `field.groupable === false` 时不请求候选值 |
+| 前端 mock | 同样的判断再写一遍 |
+| 控制台 `FieldValues` | 403 + 手打的字符串 `"FIELD_NOT_GROUPABLE"` |
+
+那个 code **在协议里根本不存在**，是控制台自己起的名字。三处都知道这条规则该存在，
+三处都各自实现了一遍，而唯一能拦住 SDK / gRPC / 紧凑绑定 / `/api/query` 的那一层没有。
+**客户端做检查、服务端不做**，是这类洞的经典形态。
+
+修法就是把它放回该在的地方：`FIELD_NOT_GROUPABLE` 成为双语言声明的协议错误码，
+`FieldValues` 改引用常量（打错名字编译不过），前端那份留着 —— 它是 UI 契约，
+本来就该在客户端也有一份，只是不能<b>只有</b>那一份。
+
 ---
 
 ## 7. 已知的坑（我踩过的）
@@ -312,6 +336,7 @@ scripts/         setup / test / console / gen-proto
 | MySQL 8.4 移除了 `--skip-character-set-client-handshake` | 连变量形态也没了，服务端堵不住，只能在 init 脚本里 `SET NAMES utf8mb4` |
 | `mvn exec:java` 用的是本地仓库的 jar | 改完 engine-jdbc 后不 `install` 就起 console，跑的还是旧代码。现象是「代码明明改了但行为没变」。`scripts/console.sh` 里已经带上 install |
 | 字符串断言证明不了 SQL 是对的 | 三个此前全绿的缺陷都是执行用例抓出来的，见 §6 末尾 |
+| **「客户端已经拦了」不等于拦住了** | `groupable` 那条洞就是这么留下来的：前端不给按钮、控制台端点返回 403，看起来处处都拦着，而 `/api/query` 完全敞开。判断一条规则有没有落地，看的是**协议校验器里有没有**，不是界面上点不点得到 |
 | **同名函数不同义，而且不报错** | `CONCAT` 在 MySQL 传染 NULL、在 Postgres 忽略 NULL。照名字翻译得到的是一个合法、成功、**结果不同**的查询。见 §6 第四轮 |
 | **端口被上一轮的进程占着** | 控制台起不来时不会大声报错，`curl` 打到的是**上一个会话遗留的旧进程**，于是「代码明明改了但行为没变」。判断依据：`fieldCount` 之类的数字对不上。先 `lsof -ti :8090 \| xargs kill` |
 | Jackson `IntNode(50) ≠ LongNode(50)` | 比较 JSON 时要用数值感知比较器，见 `CompactConformanceTest.NUMERIC_AWARE` |
@@ -336,7 +361,6 @@ scripts/         setup / test / console / gen-proto
 | **`bytesScanned` 恒为 0** | 「扫了 0 字节」与「不知道扫了多少」在结构上分不开，任何基于它的成本闸门都会一律放行。协议在别处的态度是三态而不是二态，这里也该是 null。但 `QueryStats` 用的是 `long` 不是 `Long`，改成可空是 SDK 的形状变更 |
 | **`submit()` 只报第一条 violation** | README 把「一次报全部问题」列为设计要点，SDK 这条路径却退回成首个即报。根因是形状：信封里 warnings 是列表、error 是单数。控制台因为自己单独跑了一遍校验器所以不受影响，直接用 SDK 的人拿不到全部 |
 | **输出别名会进入 SQL 文本** | 仓库的安全论点写成「没有值能进入 SQL 文本」，实际依赖的是更弱的**「标识符转义正确」**：`as` 来自请求，校验器只查重复，字符集与长度都不限。已实测反引号翻倍转义是对的（注入打不进去），但两件事要补：文档措辞与现实对齐；一致性套件里加别名转义用例 —— 现在**一条都没有**。另外 `MaxComputeDialect.quote` 是 MySQL 那份的逐字复制，而 MaxCompute 永远跑不到执行用例 |
-| **`groupable` 在投影时不生效** | 做计算字段时发现的：`QueryValidator` 投影那一趟只查 `selectable`，从不查 `groupable`。于是一个声明 `groupable:false` 的维度照样能被投影，并被 `SqlBuilder` 加进 GROUP BY —— **声明了但没人执行**，正是本仓库最在意的那种默认。不敢顺手改：现有夹具可能正踩在这条路上（我把 `masked_mobile` 改成 `groupable:true` 就是为了不让新用例靠这个缺口过），改之前要先把 129 条用例逐条过一遍 |
 | **逐方言绑定的内容验不了** | `expr.bindings` 是不透明 SQL，装载期只能检查「当前引擎有没有这一份」。返回类型对不对、引用了哪些列，一概验不了。这不是实现偷懒，是这种形态的固有代价 —— 也正是它应当罕见的理由。要缓解只能靠执行用例（已配）或者接引擎做 `EXPLAIN` |
 | **前端没有任何测试** | 没有 vitest、没有 Playwright。目前的保证只有 `tsc strict` + 构建 + 一次人眼确认。三处「类型对但行为错」的高风险点见 §2。优先级低于协议侧，但改前端时要知道自己没有网 |
 | 异步任务生命周期 | `Get`/`Watch` 走内存字典，无调度、无超时回收 |

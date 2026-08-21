@@ -87,13 +87,13 @@ conformance/
   model.hotel_trade.json      20 个字段（含 6 个计算字段）/ 1 个扩展运算符 / 4 项资源上限
   model.hotel_trade_mc.json   13 个字段 + MaxCompute 引擎画像（内联）
   model.hotel_trade_part.json 13 个字段 + 分区键声明
-  cases.json                  规范形式        51 条
+  cases.json                  规范形式        54 条
   compact-cases.json          紧凑形式        28 条
   capability-cases.json       引擎能力三态      9 条
   partition-cases.json        分区裁剪约束     12 条
   hint-cases.json             执行提示白名单    12 条
   lint-cases.json             模型定义 lint    28 条
-                                       合计  140 条
+                                       合计  143 条
   execution-cases.json        执行           36 条 × 2 个引擎（仅 Java）
 ```
 
