@@ -46,7 +46,7 @@ class ConformanceTest {
         try (var s = java.nio.file.Files.list(conformanceDir())) {
             for (Path p : s.filter(x -> x.getFileName().toString().startsWith("model."))
                            .sorted().toList()) {
-                reg.register(ModelSpecReader.fromPath(p));
+                reg = reg.with(ModelSpecReader.fromPath(p));
             }
         }
         return new QueryValidator(reg);

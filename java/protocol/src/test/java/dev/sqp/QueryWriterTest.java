@@ -66,7 +66,7 @@ class QueryWriterTest {
         try (var s = Files.list(conformanceDir())) {
             for (Path p : s.filter(p -> p.getFileName().toString().startsWith("model."))
                            .sorted().toList()) {
-                reg.register(ModelSpecReader.fromPath(p));
+                reg = reg.with(ModelSpecReader.fromPath(p));
             }
         }
         return new QueryValidator(reg);

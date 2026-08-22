@@ -51,26 +51,31 @@ public final class ConsoleServer {
     /**
      * 控制面的模型定义存储。
      *
-     * <p>参考实现用<b>内存实现</b>，因为控制台是给人试的，不该要求先有一个库。
-     * 生产里换成 {@code MySqlModelStore} / {@code PostgresModelStore} —— 
-     * 那两个跑的是同一套一致性用例，换过去不改任何调用点。
+     * <p><b>和 {@code Catalog} 用的是同一个 {@link dev.sqp.control.ModelStore}</b> ——
+     * 这是整件事的关键。两边各用各的存储，控制面就还是「能写不能用」：
+     * 写进去的模型数据面查不到，而且没有任何东西说得出为什么。
      *
-     * <p>而且控制面<b>本来就该是另一个部署单元</b>（安全姿态、变更频率、
+     * <p>写成功之后调 {@code catalog.reload()}。什么时候重载是<b>部署策略</b>，
+     * 所以它是个钩子，不写死在存储层里。
+     *
+     * <p>控制面<b>本来就该是另一个部署单元</b>（安全姿态、变更频率、
      * 可用性耦合全都不同），挂在同一个进程上只是图省事。
      * 见 {@code docs/design/semantic-layer.md}。
      */
-    private final ModelDefinitions definitions =
-            new ModelDefinitions(new dev.sqp.control.InMemoryModelStore());
+    private final ModelDefinitions definitions;
 
-    ConsoleServer(Catalog catalog) {
+    ConsoleServer(Catalog catalog, dev.sqp.control.ModelStore store) {
         this.catalog = catalog;
+        this.definitions = new ModelDefinitions(store, catalog::reload);
         for (String family : Catalog.dialectNames()) {
             Dialect d = Catalog.dialect(family);
             JdbcExecutor exec = JdbcExecutor.forUrl(
                     catalog.jdbcUrl(), catalog.jdbcUser(), catalog.jdbcPassword(), d);
             executors.put(family, exec);
+            // 传【来源】不是当下那份快照：传快照的话这个 service 就永远停在
+            // 启动那一刻 —— 控制面改完模型它照旧用旧的，而且说不出自己在用旧的。
             services.put(family, new ValidatingQueryService(
-                    catalog.registry(family), exec, ConsoleServer::demoRowFilter));
+                    catalog.source(family), exec, ConsoleServer::demoRowFilter));
         }
         this.queries = new QueryHandlers(catalog, services, executors);
         this.fieldValues = new FieldValues(catalog, services);
@@ -277,8 +282,27 @@ public final class ConsoleServer {
         String password = env("SQP_MYSQL_PASSWORD", "sqp");
 
         Path conformance = conformanceDir();
-        Catalog catalog = new Catalog(conformance, url, user, password);
-        ConsoleServer server = new ConsoleServer(catalog);
+
+        // 模型定义存哪儿：能连上库就用 MySQL，连不上退回内存。
+        //
+        // 退回是刻意的 —— 控制台在没有数据库时仍然要能做校验与 SQL 预览，
+        // 而模型定义是它的输入。但退回这件事【必须说出来】，见启动横幅：
+        // 悄悄退回内存的话，用户会以为自己改的模型存下来了。
+        dev.sqp.control.ModelStore store;
+        String storeKind;
+        try (var probe = java.sql.DriverManager.getConnection(url, user, password)) {
+            probe.isValid(3);
+            store = new dev.sqp.store.MySqlModelStore(
+                    () -> java.sql.DriverManager.getConnection(url, user, password),
+                    java.time.Clock.systemUTC());
+            storeKind = "MySQL " + url;
+        } catch (Exception e) {
+            store = new dev.sqp.control.InMemoryModelStore();
+            storeKind = "内存 ——【进程一停就没了】，因为连不上库: " + e.getMessage();
+        }
+
+        Catalog catalog = new Catalog(store, conformance, url, user, password);
+        ConsoleServer server = new ConsoleServer(catalog, store);
 
         // 只绑回环。开发工具不该顺手在局域网里暴露一个能执行 SQL 的端点。
         HttpServer http = HttpServer.create(
@@ -288,7 +312,9 @@ public final class ConsoleServer {
         http.start();
 
         System.out.println("控制台服务端: http://127.0.0.1:" + port + "/api");
-        System.out.println("  模型目录: " + conformance.toAbsolutePath());
+        System.out.println("  模型来源: " + storeKind);
+        System.out.println("  播种目录: " + conformance.toAbsolutePath()
+                + "（只在存储里没有该模型时写入）");
         System.out.println("  数据库: " + (catalog.databaseAvailable()
                 ? "已连接 " + url
                 : "不可用 —— 校验与 SQL 预览仍可用，执行已禁用。"

@@ -53,7 +53,7 @@ cd web && npm install && npm run dev                  # 控制台前端 :5173
 单独运行：
 
 ```bash
-cd java   && mvn test                                  # 635 项
+cd java   && mvn test                                  # 654 项
 cd python && ./.venv/bin/python -m pytest -q           # 465 项
 cd python && ./.venv/bin/python -m sqp.server          # gRPC 服务，默认 :50051
 cd python && ./.venv/bin/python -m sqp.gateway         # 紧凑绑定 HTTP 网关，默认 :8080
@@ -236,7 +236,7 @@ gRPC 在 status 非 OK 时会丢弃响应体，而错误信封（含 JSON Pointe
 ## 测试
 
 ```
-Java   635 项  （protocol 384 + sdk 38 + engine-jdbc 194 + console 19）
+Java   654 项  （protocol 392 + sdk 49 + engine-jdbc 194 + console 19）
 Python 465 项
 ```
 

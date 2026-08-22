@@ -1,8 +1,11 @@
 package dev.sqp.console;
 
+import dev.sqp.control.ModelStore;
+import dev.sqp.control.ModelWriteService;
+import dev.sqp.control.StoreModelSource;
 import dev.sqp.json.ModelSpecReader;
-import dev.sqp.meta.ModelLinter;
 import dev.sqp.meta.ModelRegistry;
+import dev.sqp.meta.ModelSource;
 import dev.sqp.meta.ModelSpec;
 import dev.sqp.validate.Violation;
 import dev.sqp.sql.Dialect;
@@ -20,17 +23,35 @@ import java.util.stream.Stream;
 /**
  * 模型目录。
  *
- * <p>负责三件事：从 {@code conformance/} 装载模型、按方言装配引擎画像、
+ * <p>负责三件事：从 {@link ModelStore} 装载模型、按方言装配引擎画像、
  * 以及判定某个模型在当前环境下<b>能不能真的执行</b>。
  *
  * <p>「能不能执行」是探出来的而不是写死的：连不上数据库、或者物理表不存在，
  * 都会让执行按钮该灰掉。写死一张名单，名单和现实迟早会分叉。
+ *
+ * <h2>模型来自存储，不再来自文件</h2>
+ *
+ * <p>{@code conformance/} 里的那些文件现在只用来<b>首次播种</b>：存储里没有的
+ * 才写进去，而且走的是 {@link ModelWriteService} —— 也就是<b>和别人写模型
+ * 走同一条路</b>，同样过 lint。播种走后门的话，控制台里的模型就成了一批
+ * 「不受同一套规则约束」的特权模型，而那正是它要演示的东西。
+ *
+ * <p>这样控制面才真的接通了：{@code POST /api/model-definitions} 写进去、
+ * {@link #reload()} 之后，数据面就能查到它 —— 而在此之前，控制面是
+ * <b>自洽但未接通</b>的，能写不能用。
  */
 final class Catalog {
 
+    private final ModelStore store;
+    /** 模型名 → 未装配的原始 spec。用来回答「模型文件自己声明了画像吗」。 */
     private final Map<String, ModelSpec> base = new LinkedHashMap<>();
-    /** 方言名 → 该方言下装配好的注册表。引擎画像随方言变，注册表也得跟着变。 */
-    private final Map<String, ModelRegistry> byDialect = new LinkedHashMap<>();
+    /**
+     * 方言名 → 该方言下的模型来源。
+     *
+     * <p><b>每个方言一份</b>，因为引擎画像随方言变，而装配之后才 lint ——
+     * 「这个模型装不到这个引擎上」正是 lint 要报的东西之一。
+     */
+    private final Map<String, StoreModelSource> byDialect = new LinkedHashMap<>();
     /** 模型名 → 方言名 → 装不上去的原因。空即处处装得上。 */
     private final Map<String, Map<String, String>> unloadable = new LinkedHashMap<>();
     private final Map<String, Boolean> executable = new LinkedHashMap<>();
@@ -39,12 +60,33 @@ final class Catalog {
     private final String jdbcUser;
     private final String jdbcPassword;
 
-    Catalog(Path conformanceDir, String jdbcUrl, String jdbcUser, String jdbcPassword)
-            throws Exception {
+    Catalog(ModelStore store, Path conformanceDir,
+            String jdbcUrl, String jdbcUser, String jdbcPassword) throws Exception {
+        this.store = store;
         this.jdbcUrl = jdbcUrl;
         this.jdbcUser = jdbcUser;
         this.jdbcPassword = jdbcPassword;
+        store.initialize();
+        seed(conformanceDir);
 
+        for (String family : dialectNames()) {
+            Dialect d = dialect(family);
+            byDialect.put(family, new StoreModelSource(store, m -> withEngine(m, d)));
+        }
+        reload();
+    }
+
+    /**
+     * 首次播种：存储里没有的模型才从 {@code conformance/} 写进去。
+     *
+     * <p><b>走 {@link ModelWriteService}，不是直接塞进存储</b> ——
+     * 和别人写模型走同一条路，同样过 lint。走后门的话，控制台里的模型就成了
+     * 一批不受同一套规则约束的特权模型。
+     *
+     * <p>已经存在的<b>不覆盖</b>：你在控制台里改过的模型，重启不该被文件盖回去。
+     */
+    private void seed(Path conformanceDir) throws Exception {
+        var write = new ModelWriteService(store);
         try (Stream<Path> files = Files.list(conformanceDir)) {
             List<Path> models = files
                     .filter(p -> p.getFileName().toString().startsWith("model."))
@@ -54,33 +96,38 @@ final class Catalog {
             for (Path p : models) {
                 ModelSpec m = ModelSpecReader.fromPath(p);
                 base.put(m.name(), m);
-            }
-        }
-
-        for (String family : dialectNames()) {
-            Dialect d = dialect(family);
-            ModelRegistry reg = new ModelRegistry();
-            for (ModelSpec m : base.values()) {
-                ModelSpec assembled = withEngine(m, d);
-                // 装配完就 lint 一遍。一个模型可能在某个引擎上根本装不上去 ——
-                // 用了该引擎不支持的中性函数，或者逐方言绑定里没有它那一份。
-                // 那时【不注册】才是对的：注册进去等于假装它能用，
-                // 而失败会推迟到查询时，形态是引擎报语法错，指错地方
-                ModelLinter.Result r = ModelLinter.lint(assembled);
+                if (store.get(m.name()).isPresent()) continue;
+                var r = write.create(Files.readString(p));
                 if (!r.ok()) {
-                    List<String> keys = new ArrayList<>();
-                    for (Violation v : r.violations()) keys.add(v.code() + " @ " + v.target());
-                    unloadable.computeIfAbsent(m.name(), k -> new LinkedHashMap<>())
-                              .put(family, String.join("; ", keys));
-                    System.err.println("[catalog] " + m.name() + " 装不到 " + family
-                            + " 上：" + keys + "（这是逐方言绑定的代价，不是故障）");
-                    continue;
+                    System.err.println("[catalog] 播种 " + m.name() + " 被拒："
+                            + r.violations());
                 }
-                reg.register(assembled);
             }
-            byDialect.put(family, reg);
         }
+    }
 
+    /**
+     * 重新从存储读一遍全部模型。
+     *
+     * <p>控制面写完之后要调它 —— 否则写进去的东西数据面看不见。
+     * 什么时候调是<b>部署策略</b>，所以由调用方决定，不在 {@code StoreModelSource} 里。
+     */
+    void reload() {
+        unloadable.clear();
+        for (String family : dialectNames()) {
+            var r = byDialect.get(family).reload();
+            r.rejected().forEach((name, vs) -> {
+                List<String> keys = new ArrayList<>();
+                for (Violation v : vs) keys.add(v.code() + " @ " + v.target());
+                unloadable.computeIfAbsent(name, k -> new LinkedHashMap<>())
+                          .put(family, String.join("; ", keys));
+                System.err.println("[catalog] " + name + " 装不到 " + family
+                        + " 上：" + keys + "（这是逐方言绑定的代价，不是故障）");
+            });
+            if (r.storeError() != null) {
+                System.err.println("[catalog] " + family + " " + r.summary());
+            }
+        }
         probeExecutability();
     }
 
@@ -110,18 +157,25 @@ final class Catalog {
                 m.grain());
     }
 
+    /**
+     * 该方言的模型来源。
+     *
+     * <p><b>给出的是 {@link ModelSource} 而不是当下那份 {@link ModelRegistry}</b>：
+     * 交出一份快照的话，拿着它的服务就永远停在那一刻 ——
+     * 重载之后它照旧用旧模型，而且说不出自己在用旧的。
+     */
+    ModelSource source(String dialectFamily) {
+        StoreModelSource s = byDialect.get(dialectFamily);
+        if (s == null) throw new IllegalArgumentException("未知方言: " + dialectFamily);
+        return s;
+    }
+
     ModelRegistry registry(String dialectFamily) {
-        ModelRegistry r = byDialect.get(dialectFamily);
-        if (r == null) throw new IllegalArgumentException("未知方言: " + dialectFamily);
-        return r;
+        return source(dialectFamily).current();
     }
 
     Collection<ModelSpec> models(String dialectFamily) {
-        List<ModelSpec> out = new ArrayList<>();
-        for (String name : base.keySet()) {
-            registry(dialectFamily).get(name).ifPresent(out::add);
-        }
-        return out;
+        return registry(dialectFamily).all();
     }
 
     Optional<ModelSpec> model(String dialectFamily, String name) {

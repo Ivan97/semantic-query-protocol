@@ -41,10 +41,23 @@ import java.util.Optional;
 final class ModelDefinitions {
 
     private final ModelWriteService service;
+    private final Runnable afterWrite;
 
     ModelDefinitions(ModelStore store) {
+        this(store, () -> { });
+    }
+
+    /**
+     * @param afterWrite 每次写入成功之后跑一下。参考实现拿它去重载数据面的模型 ——
+     *                   不重载的话，控制面写进去的东西<b>数据面看不见</b>，
+     *                   而这正是这一整轮要修的那件事。
+     *                   <p>什么时候重载是<b>部署策略</b>（轮询、TTL、写完就刷、
+     *                   订阅变更），所以它是个钩子而不是写死在存储层里。
+     */
+    ModelDefinitions(ModelStore store, Runnable afterWrite) {
         store.initialize();
         this.service = new ModelWriteService(store);
+        this.afterWrite = afterWrite;
     }
 
     /**
@@ -110,8 +123,14 @@ final class ModelDefinitions {
         respond(ex, service.update(name, body(ex), ifMatch(ex)));
     }
 
+    /** 写成功了才重载 —— 被拒的写入什么都没改，重载纯属浪费。 */
+    private void reloadIfChanged(boolean changed) {
+        if (changed) afterWrite.run();
+    }
+
     void delete(HttpExchange ex, String name) throws IOException {
         List<Violation> vs = service.delete(name, ifMatch(ex));
+        reloadIfChanged(vs.isEmpty());
         if (vs.isEmpty()) {
             Json.send(ex, 200, Json.obj().set("violations", Json.arr()));
             return;
@@ -143,6 +162,7 @@ final class ModelDefinitions {
     }
 
     private void respond(HttpExchange ex, ModelWriteService.Result r) throws IOException {
+        reloadIfChanged(r.ok());
         ObjectNode out = Json.obj();
         if (r.ok()) {
             out.setAll(definition(r.stored()));

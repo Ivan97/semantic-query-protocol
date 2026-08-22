@@ -198,6 +198,9 @@ final class QueryHandlers {
         ObjectNode out = Json.obj();
         out.put("queryId", resp.queryId());
         out.put("queryHash", ValidatingQueryService.queryHash(q));
+        // 这份结果是按哪一版模型算的。null = 说不出来（模型没有版本），
+        // 那时【不能】按模型版本给结果分键。缓存键是 (queryHash, modelVersion)。
+        Json.putOrNull(out, "modelVersion", resp.modelVersion());
         out.put("status", resp.status().name());
         out.set("violations", envelopeViolations(resp.violations()));
         out.set("warnings", warnings(r.result.warnings()));

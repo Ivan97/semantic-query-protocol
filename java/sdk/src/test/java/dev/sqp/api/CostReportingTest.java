@@ -41,7 +41,7 @@ class CostReportingTest {
     }
 
     private static ValidatingQueryService service() throws Exception {
-        ModelRegistry reg = new ModelRegistry().register(
+        ModelRegistry reg = new ModelRegistry().with(
                 ModelSpecReader.fromPath(conformanceDir().resolve("model.hotel_trade.json")));
         return new ValidatingQueryService(reg, (q, m, id) -> {
             throw new AssertionError("这些用例都不该走到执行");

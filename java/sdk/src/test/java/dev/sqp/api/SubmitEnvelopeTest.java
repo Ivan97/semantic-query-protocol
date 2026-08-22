@@ -39,7 +39,7 @@ class SubmitEnvelopeTest {
     }
 
     private static ValidatingQueryService service() throws Exception {
-        ModelRegistry reg = new ModelRegistry().register(
+        ModelRegistry reg = new ModelRegistry().with(
                 ModelSpecReader.fromPath(conformanceDir().resolve("model.hotel_trade.json")));
         // 执行器永远走不到 —— 这些用例全都在校验那一步就失败了
         QueryExecutor never = (q, m, id) -> {
@@ -115,11 +115,11 @@ class SubmitEnvelopeTest {
         SqpError b = new SqpError("B", ErrorCategory.INVALID_REQUEST, "b", "/b", false, "t");
 
         assertThrows(IllegalArgumentException.class, () -> new QueryResponse(
-                "q", "h", QueryStatus.FAILED, null, null, List.of(), a, List.of(b)),
+                "q", "h", null, QueryStatus.FAILED, null, null, List.of(), a, List.of(b)),
                 "error 与 violations[0] 不一致时必须拒绝构造");
 
         assertThrows(IllegalArgumentException.class, () -> new QueryResponse(
-                "q", "h", QueryStatus.FAILED, null, null, List.of(), null, List.of(a)),
+                "q", "h", null, QueryStatus.FAILED, null, null, List.of(), null, List.of(a)),
                 "有 violations 却没有 error，等于让老客户端看到一个没有原因的失败");
 
         assertThrows(IllegalArgumentException.class,

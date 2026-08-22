@@ -162,7 +162,7 @@ class ComputedFieldTest {
         // 后者会跑成功（列名恰好存在的话）并给出一个错的结果。
         ModelSpec m = model("hotel_trade", new MaxComputeDialect());
         SqlBuilder b = new SqlBuilder(new MaxComputeDialect());
-        ValidationResult vr = new QueryValidator(new ModelRegistry().register(m)).validate(
+        ValidationResult vr = new QueryValidator(new ModelRegistry().with(m)).validate(
                 M.readTree("""
                     { "model": "hotel_trade",
                       "select": [ { "kind": "dimension", "field": "tag_count", "as": "n" } ],
@@ -198,7 +198,7 @@ class ComputedFieldTest {
         // 计算字段拿 profile 当原料，但 profile 本身仍然 selectable:false ——
         // 「能算出来」不等于「能查原文」。这与 audit_note 是同一套路。
         ModelSpec m = model("hotel_trade", new MySqlDialect());
-        QueryValidator v = new QueryValidator(new ModelRegistry().register(m));
+        QueryValidator v = new QueryValidator(new ModelRegistry().with(m));
 
         ValidationResult r = v.validate(M.readTree("""
             { "model": "hotel_trade",
@@ -224,7 +224,7 @@ class ComputedFieldTest {
         // masked_mobile 声明 allowedOps: [] —— 能看，不能过滤。
         // 计算字段没有因为「它是算出来的」而获得任何额外能力。
         ModelSpec m = model("hotel_trade", new MySqlDialect());
-        ValidationResult r = new QueryValidator(new ModelRegistry().register(m)).validate(
+        ValidationResult r = new QueryValidator(new ModelRegistry().with(m)).validate(
                 M.readTree("""
                     { "model": "hotel_trade",
                       "select": [ { "kind": "measure", "measure": "gmv", "as": "gmv" } ],

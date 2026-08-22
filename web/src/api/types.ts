@@ -184,6 +184,18 @@ export interface QueryError {
 export interface QueryResponse {
   queryId: string;
   queryHash: string | null;
+  /**
+   * 这份结果是**按哪一版模型**算出来的。
+   *
+   * `queryHash` 覆盖的是**请求**：模型改了关系声明、换了物理绑定，同一个请求
+   * 还是同一个请求，指纹不变 —— 而结果会变。所以缓存键是
+   * `(queryHash, modelVersion)`，只按 `queryHash` 分键会在模型改完之后命中旧结果。
+   *
+   * **`null` 是有意义的**：模型从文件加载的部署给不出版本，意思是
+   * 「说不出模型是哪一版」，那时**不能**按模型版本分键。
+   * 与 `stats.bytesScanned` 可空是同一条 —— 编一个会让缓存以为自己安全。
+   */
+  modelVersion: string | null;
   status: QueryStatus;
   schema: ColumnSchema[];
   columns: ResultColumn[];

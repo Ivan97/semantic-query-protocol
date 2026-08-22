@@ -25,7 +25,7 @@ gRPC 服务端 + HTTP 网关 + SQL 方言层 + 跨语言一致性套件。
 ## 2. 当前状态
 
 ```
-Java   635 项测试   Python 465 项测试   全绿
+Java   654 项测试   Python 465 项测试   全绿
 251 条一致性用例（199 条跨语言 + 52 条执行，执行侧跑两个引擎）
 82 个错误码 / 7 个告警码，81 个被用例覆盖（未覆盖的只有 OFFSET_EXCEEDS_MAX，见 §8）
 Java 拆成四个 Maven 模块，依赖单向
@@ -50,7 +50,8 @@ Java 拆成四个 Maven 模块，依赖单向
 | 生产级执行引擎 | ❌ 见 §8 |
 | **函数支持（JSON / 字符串 / 日期时间）** | ✅ 三个 Phase 全部完成，见 [§9](#functions) |
 | **语义层：粒度与关系** | ✅ `grain` + `relations` + 扇出三态。基数<b>推导</b>不声明；半连接改写；join 消除。见 [设计稿](docs/design/semantic-layer.md) |
-| **控制面** | ✅ `LintModel` + 写入三方法 + `ModelStore`（MySQL / Postgres / 内存三实现跑同一套用例）。**未接通数据面** —— 见 [§10](#next) |
+| **控制面** | ✅ `LintModel` + 写入三方法 + `ModelStore`（MySQL / Postgres / 内存三实现跑同一套用例） |
+| **控制面 → 数据面** | ✅ 已接通。快照隔离（一次请求只看见一个版本的模型）+ 响应带 `modelVersion` |
 
 ### 前端的验证边界
 
@@ -825,6 +826,57 @@ string   range = 2;  // "queryBounds" | "dataBounds"
 那次全绿正是因为残留的那处改动被应用层排序盖掉了。
 > 证伪工具没有第二个证伪工具守着，只能靠盯着它的副作用。
 
+### 第十八轮：一个够不到的洞，在接上新东西的那一刻变成每次都发生
+
+把数据面接到 `ModelStore` 上时，第一件事不是写代码，是发现
+`ValidatingQueryService` 里<b>本来就有</b>一个缝：
+
+```java
+ValidationResult vr = validator.validate(q);              // 第一次读注册表
+ModelSpec model = registry.get(q.model()).orElseThrow();  // 第二次读
+```
+
+模型从文件加载、进程一辈子不变的时候，这两次读<b>必然</b>一致，
+所以这个缝从来没被在意过。接上会重载的存储之后，它从「理论上存在」
+变成「<b>每次重载都在发生</b>」—— 这条查询是按 A 校验、按 B 执行的。
+
+> **一个够不到的洞不是不存在的洞。** 它只是在等一个能够到它的调用方。
+
+### 让必然发生，而不是靠并发碰运气
+
+测这种东西的直觉做法是开两个线程反复跑，希望撞上。**那会漏，而且漏掉的
+正是它要防的那次。** 改成一个<b>每次调用都返回不同快照</b>的测试替身：
+实现只要多取一次，两次就一定不同 —— 用例变成确定的。
+
+写完之后先看它红：`validationAndExecutionSeeTheSameModel` 红，
+`aModelDeletedMidRequestDoesNotBlowUpTheRequest` 红成
+`NoSuchElementException`（模型在校验之后被删，直接 500 而不是错误信封）。
+四条红，然后才修。
+
+### 改个名字并不能让编译器帮你
+
+`ModelRegistry.register()` 改成返回新实例时，我判断「这五处循环用法会全部
+编译不过」，于是照着改了。**编译过了。** Java 允许丢弃返回值 ——
+`reg.with(m);` 照样编译得过、照样什么都没做，注册表永远是空的。
+
+真正拦住它的是一致性用例：注册表空了，查询报 `MODEL_NOT_FOUND`，整片变红。
+
+改名换来的不是编译期检查，是<b>读的时候看得出不对</b>：一个不接返回值的
+`with` 一眼可疑，而 `register` 不会。这个区别值钱，但它不是编译器。
+
+### 「说不出来」和「说了个假的」
+
+`modelVersion` 可空，而且空必须看得见 —— 模型从文件加载的部署给不出版本。
+填个 `""`、`"1"` 或者文件 mtime，缓存就会<b>以为自己能安全分键</b>。
+
+这是这个仓库第三次撞上同一个形状：`bytesScanned` 恒为 0、
+`estimatedBytesScanned` 恒为 4.2 GB、现在是模型版本。
+
+> **一个看着像答案的非答案，比一个明说「不知道」危险得多。**
+
+proto 里因此用 `optional string` 而不是裸 `string`：proto3 的裸 string 里，
+「没有」和「空串」长得一模一样。
+
 ---
 
 ## 7. 已知的坑（我踩过的）
@@ -836,6 +888,7 @@ string   range = 2;  // "queryBounds" | "dataBounds"
 | MySQL 8.4 移除了 `--skip-character-set-client-handshake` | 连变量形态也没了，服务端堵不住，只能在 init 脚本里 `SET NAMES utf8mb4` |
 | `mvn exec:java` 用的是本地仓库的 jar | 改完 engine-jdbc 后不 `install` 就起 console，跑的还是旧代码。现象是「代码明明改了但行为没变」。`scripts/console.sh` 里已经带上 install |
 | 字符串断言证明不了 SQL 是对的 | 三个此前全绿的缺陷都是执行用例抓出来的，见 §6 末尾 |
+| **Java 不会因为丢弃返回值报错** | 把 `register()` 改成返回新实例、指望编译器指出全部调用点 —— 编译过了，五处循环静默变成空注册表。拦住它的是一致性用例，不是编译器 |
 | **两张 `ErrorCategory` 映射表不会因为漏改而变红** | Python 侧 `_GRPC_STATUS` 与 `_CATEGORY_PB` 按类别取值，新增 `CONFLICT` 时两张都得改 —— 漏一张要等真出这类错误才在生产上炸成 `KeyError`，而那时它已经把一个本该 409 的响应变成了 500。补了一条断言两表覆盖全部枚举值的用例 |
 | **`docs/architecture.md` 的逐文件用例数只有总数有人对** | 加 11 条 lint 用例时总数改对了，`lint-cases.json ... 44 条` 那一行原地留着。`scripts/check-docs.py` 现在逐行对 |
 | **构造器 `requireNonNull` 会让 lint 说不出话** | `Relation.kind` 漏写时整份文档读不出来，退化成一条 `MODEL_UNPARSEABLE @ /`，模型作者看不出问题在哪。**模型定义是待审的文档，不是运行期对象** —— 绑定层要宽到能构造出「有问题的对象」，拒绝发生在 lint 和生成器。见 §6 第十六轮 |
@@ -1086,7 +1139,7 @@ MaxCompute 那一份仍然只有字符串断言 —— 这是 §8 里那个已�
 
 <a id="next"></a>
 
-### 语义层：五个阶段做完了四个半
+### 语义层：六个阶段做完了五个
 
 设计与全部决策依据在 [语义层：粒度、关系与控制面](docs/design/semantic-layer.md)。
 **那篇文档每一节都标了自己是「已实现」还是「设计」**，别把它当成现状描述 ——
@@ -1099,37 +1152,42 @@ MaxCompute 那一份仍然只有字符串断言 —— 这是 §8 里那个已�
 | ② [relations](docs/design/semantic-layer.md#relations) | ✅ 推导基数 + JOIN 生成 + join 消除 |
 | ③ [扇出三态](docs/design/semantic-layer.md#fanout) | ✅ 半连接改写 + `FANOUT_RISK` |
 | ⑤ [控制面写入](docs/design/semantic-layer.md#control-plane) | ✅ 三方法 + `ModelStore` 三实现 + HTTP 面 |
+| ⑥ [接上数据面](docs/design/semantic-layer.md#wired) | ✅ 快照隔离 + `modelVersion` + `StoreModelSource` |
 | ④ [多物理绑定](docs/design/semantic-layer.md#multi-binding) | 纯性能，可后置 |
 
-### ⑤ 欠着的两件 —— 下一棒大概从这里开始
+**回路是通的**，控制台上可以整条走一遍：
 
-**1. 数据面从 `ModelStore` 读模型。**
+```bash
+bash scripts/console.sh
+# 模型来源: MySQL jdbc:mysql://127.0.0.1:13306/sqp...
+# 查一次        -> modelVersion = 1
+# PUT 改模型     -> v2（If-Match: 1）
+# 不重启再查一次 -> queryHash 一样、modelVersion = 2
+```
 
-今天 `ModelRegistry` 从文件加载，控制面写进去的东西<b>数据面看不见</b> ——
-也就是说控制面现在是**自洽但未接通**的。这不是隐瞒，是分界：
-⑤ 的范围是写入语义与存储契约，而「模型热加载」是另一件事
-（缓存失效、正在跑的查询怎么办、加载失败怎么回滚）。
+同一个 `queryHash`、不同的 `modelVersion` —— 那正是缓存键要的那一对。
 
-接通之后才补得上一个**已知的洞**：设计稿 §9 第 3 条定了
-「`queryHash` 不变，缓存键带模型版本」，而模型版本今天进不到 `QueryResponse` 里。
-在那之前，改了模型之后旧结果照样命中缓存。
+### 欠着的（⑥ 明确没做的）
 
-**2. Python 侧只有 lint，没有 store。**
-
-跨语言一致性覆盖的是**校验**，写入语义今天只有 Java 一份实现。
-这是刻意的：存储契约的分歧靠**两个引擎**暴露，不靠两种语言 ——
-而三个 Java 实现（MySQL / Postgres / 内存）已经在跑同一套 16 条用例了。
-要不要补 Python 侧，看有没有真实需求。
+1. **Python 侧只有 lint，没有 store。** 存储契约的分歧靠**两个引擎**暴露、
+   不靠两种语言，而三个 Java 实现已经在跑同一套用例了。
+   Python 的 `model_version` **刻意不设** —— 它的模型来自文件。
+2. **重载策略只有「写完就刷」。** 轮询、TTL、订阅变更都没做；
+   `StoreModelSource` 只提供 `reload()`，什么时候调由调用方定。
+   多进程部署下，A 进程写完 B 进程不知道 —— 那需要一个通知机制，还没有。
+3. **`sqp_model` 与一致性用例共用一张表。** `ModelStoreConformanceTest`
+   会 `DROP TABLE`，跑测试时控制台正开着的话，它的模型会消失到下次重启。
+   开发机上的小坑，不是设计问题。
 
 ### 其余的（每一件都要先拍板）
 
 1. **④ 多物理绑定** —— 一个模型绑多张表（明细 + 预聚合），按分组键选最粗够用的。
-   纯性能，不影响正确性。必须建在 grain 上
+   纯性能，不影响正确性。必须建在 grain 上。**范围清楚，一轮能收**
 2. **前端补测试** —— **你已经明确说过先不做**，记在这里免得下一棒又排到最前面
 3. **引擎画像里加标识符限制** —— 见 §8。**要推翻我第十二轮的判断得有新证据**
 4. **SDK 生成 / Arrow 编码** —— 要拍：Arrow 要不要引依赖
-5. **异步生命周期** —— 要拍：任务存储用什么。注意 `ModelStore` 已经给了一个
-   「接口 + 多实现 + 同一套用例」的样板，任务存储可以照抄那个形状
+5. **异步生命周期** —— 要拍：任务存储用什么。`ModelStore` 已经给了一个
+   「接口 + 多实现 + 同一套用例」的样板，照抄那个形状
 6. **接生产引擎** —— 卡在你的环境与授权。MaxCompute 方言至今一行都没被执行过；
    `bytesScanned` 与 `Explain` 估算要变成真数字也得从这里来
 

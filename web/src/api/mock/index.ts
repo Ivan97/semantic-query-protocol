@@ -243,6 +243,9 @@ export const mockApi: SqpApi = {
       return delay({
         queryId,
         queryHash: hash,
+        // mock 没有模型存储，模型来自一份静态 fixture ——【说不出版本】，
+        // 那就是 null。编一个会让缓存以为自己能按模型版本安全分键。
+        modelVersion: null,
         status: QueryStatus.FAILED,
         schema: [],
         columns: [],
@@ -277,6 +280,7 @@ export const mockApi: SqpApi = {
     return delay({
       queryId,
       queryHash: hash,
+      modelVersion: null,   // 同上：mock 说不出模型是哪一版
       status: QueryStatus.SUCCEEDED,
       schema,
       columns: transpose(rows, schema.length),

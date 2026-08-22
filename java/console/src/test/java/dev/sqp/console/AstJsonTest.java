@@ -50,7 +50,7 @@ class AstJsonTest {
     }
 
     private static Query parse(ModelSpec model, String json) throws Exception {
-        ValidationResult r = new QueryValidator(new ModelRegistry().register(model))
+        ValidationResult r = new QueryValidator(new ModelRegistry().with(model))
                 .validate(M.readTree(json));
         assertTrue(r.valid(), () -> "用例本身没通过校验: " + r.violations());
         return r.query();

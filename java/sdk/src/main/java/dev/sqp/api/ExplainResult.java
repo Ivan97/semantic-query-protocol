@@ -22,10 +22,15 @@ import java.util.List;
  *
  * @param estimatedBytesScanned 预估扫描字节数，{@code null} = 给不出估算
  * @param estimatedElapsedMs    预估耗时，{@code null} = 给不出估算
+ * @param modelVersion 这份计划是<b>按哪一版模型</b>算的，可能为 null。
+ *                     与 {@link QueryResponse#modelVersion()} 同一条：调用方拿
+ *                     {@code (queryHash, modelVersion)} 做缓存键，那么
+ *                     <b>explain 也得给得出这一对</b> —— 否则「先 explain 再决定
+ *                     要不要跑」这条路上，前半段查不了缓存。
  */
 public record ExplainResult(boolean valid, List<Violation> violations, String plan,
                             Long estimatedBytesScanned, Long estimatedElapsedMs,
-                            String queryHash) {
+                            String queryHash, String modelVersion) {
     public ExplainResult {
         violations = List.copyOf(violations == null ? List.of() : violations);
     }

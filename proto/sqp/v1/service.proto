@@ -142,6 +142,22 @@ message QueryResponse {
   //   * 引擎故障（超时、SQL 被拒）天然是单数，压进列表反而模糊了
   //     「查询写错了 5 处」与「集群挂了」的区别。
   repeated Error     violations = 8;
+
+  // 这次结果是【按哪一版模型】算出来的。
+  //
+  // query_hash 覆盖的是【请求】：模型改了关系声明、换了物理绑定，同一个请求
+  // 还是同一个请求，指纹不变 —— 而结果会变。于是只按 query_hash 分键的缓存，
+  // 在模型改完之后照样命中旧结果。
+  //
+  // 指纹【不】跟着模型走是刻意的：让它跟着走，等于每次改模型都把全部审计记录里的
+  // 指纹作废，而那些指纹的用途正是「这两次查询是不是同一个」。
+  // 所以另给一个字段 —— 缓存键是 (query_hash, model_version)。
+  //
+  // 【optional 不是可有可无】：模型从文件加载的部署给不出版本，那时这个字段
+  // 【不存在】，意思是「说不出模型是哪一版」，于是不能按模型版本分键。
+  // 用裸 string 的话，「说不出」和「版本是空串」在 proto3 里长得一模一样 ——
+  // 与 bytes_scanned 用 optional 是同一条理由。
+  optional string    model_version = 9;
 }
 
 message SubmitRequest {
@@ -173,6 +189,11 @@ message ExplainResponse {
   optional int64   estimated_elapsed_ms     = 5;
 
   string           query_hash               = 6;
+
+  // 与 QueryResponse.model_version 同一条：调用方拿 (query_hash, model_version)
+  // 做缓存键，那么 explain 也得给得出这一对 —— 否则「先 explain 看看贵不贵、
+  // 再决定跑不跑」这条路上，前半段查不了缓存。
+  optional string  model_version            = 7;
 }
 
 message ListModelsRequest  {}

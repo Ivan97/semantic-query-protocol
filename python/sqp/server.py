@@ -173,6 +173,13 @@ class QueryService(service_pb2_grpc.QueryServiceServicer):
         qid = _new_id()
         resp = self.executor.execute(ast_query, model, qid)
         resp.query_hash = qhash
+        # model_version 【刻意不设】。这个实现的模型来自文件，没有版本 ——
+        # optional 字段不存在，意思正是「说不出模型是哪一版」，于是调用方
+        # 不能按模型版本给结果分键。
+        #
+        # 填个假的（""、"1"、文件 mtime）会让缓存以为自己是安全的 ——
+        # 与这里曾经写死 estimated_bytes_scanned=4_200_000_000 是同一类错。
+        # 要填就得先有一个 ModelStore，见 docs/design/semantic-layer.md。
         resp.warnings.extend(warnings)
 
         self._store[qid] = resp

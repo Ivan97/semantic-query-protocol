@@ -16,6 +16,15 @@ import java.util.Optional;
  *
  * @param queryHash  规范形式的确定性指纹。用于结果缓存、并发查询合并、
  *                   以及审计时快速判定「这两次查询是不是同一个」。
+ *                   <b>它单独不是一个安全的缓存键</b> —— 见 {@code modelVersion}。
+ * @param modelVersion 这次结果是<b>按哪一版模型</b>算出来的，可能为 null。
+ *                   指纹覆盖的是<b>请求</b>：模型改了关系声明、换了物理绑定，
+ *                   同一个请求还是同一个请求，{@code queryHash} 不变 ——
+ *                   而结果会变。所以缓存键是 {@code (queryHash, modelVersion)}。
+ *                   <p><b>null 必须看得见。</b> 模型从文件加载时它就是 null，
+ *                   意思是「这个部署说不出模型是哪一版」，于是<b>不能按模型版本
+ *                   分键</b>。编一个（""、"1"、时间戳）会让缓存以为自己安全 ——
+ *                   与 {@code bytesScanned} 恒为 0 是同一类谎。
  * @param error      头条错误。引擎故障（超时、SQL 被拒）天然只有一条。
  * @param violations 校验失败时的<b>全部</b>问题；引擎故障时为空。
  *                   <b>不变量：非空时 {@code violations.get(0)} 必须就是
@@ -24,6 +33,7 @@ import java.util.Optional;
 public record QueryResponse(
         String queryId,
         String queryHash,
+        String modelVersion,
         QueryStatus status,
         QueryResult result,
         QueryStats stats,
@@ -58,22 +68,42 @@ public record QueryResponse(
 
     public boolean succeeded() { return status == QueryStatus.SUCCEEDED; }
 
+    /**
+     * 盖上模型版本。
+     *
+     * <p>执行器不知道版本 —— 它拿到的是一个 {@code ModelSpec}，
+     * 而版本属于<b>快照</b>。所以由持有快照的那一层来盖，
+     * 也就是 {@code ValidatingQueryService}。
+     *
+     * <p>做成拷贝而不是让执行器多收一个参数：执行器接口是给别人实现的，
+     * 每加一个它不需要知道的参数，就多一处可以填错的地方。
+     */
+    public QueryResponse withModelVersion(String version) {
+        if (Objects.equals(version, modelVersion)) return this;
+        return new QueryResponse(queryId, queryHash, version, status, result, stats,
+                                 warnings, error, violations);
+    }
+
+    /** 说不出模型版本的部署会返回空 —— 那时缓存不能按模型版本分键。 */
+    public Optional<String> modelVersionOpt() { return Optional.ofNullable(modelVersion); }
+
     public Optional<QueryResult> resultOpt() { return Optional.ofNullable(result); }
     public Optional<SqpError> errorOpt()     { return Optional.ofNullable(error); }
 
     public static QueryResponse running(String queryId, String hash) {
-        return new QueryResponse(queryId, hash, QueryStatus.RUNNING, null, QueryStats.EMPTY,
+        return new QueryResponse(queryId, hash, null, QueryStatus.RUNNING, null, QueryStats.EMPTY,
                                  List.of(), null, List.of());
     }
 
     public static QueryResponse succeeded(String queryId, String hash, QueryResult r,
                                           QueryStats s, List<Warning> w) {
-        return new QueryResponse(queryId, hash, QueryStatus.SUCCEEDED, r, s, w, null, List.of());
+        return new QueryResponse(queryId, hash, null, QueryStatus.SUCCEEDED, r, s, w,
+                                 null, List.of());
     }
 
     /** 单条失败 —— 引擎故障走这条：超时、SQL 被拒、连不上，都只有一条。 */
     public static QueryResponse failed(String queryId, String hash, SqpError e) {
-        return new QueryResponse(queryId, hash, QueryStatus.FAILED, null, QueryStats.EMPTY,
+        return new QueryResponse(queryId, hash, null, QueryStatus.FAILED, null, QueryStats.EMPTY,
                                  List.of(), e, List.of());
     }
 
@@ -86,7 +116,7 @@ public record QueryResponse(
         if (violations == null || violations.isEmpty()) {
             throw new IllegalArgumentException("invalid() 至少要有一条 violation");
         }
-        return new QueryResponse(queryId, hash, QueryStatus.FAILED, null, QueryStats.EMPTY,
+        return new QueryResponse(queryId, hash, null, QueryStatus.FAILED, null, QueryStats.EMPTY,
                                  List.of(), violations.get(0), violations);
     }
 }

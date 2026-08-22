@@ -50,7 +50,7 @@ class CompactConformanceTest {
     }
 
     private static ModelRegistry registry() throws Exception {
-        return new ModelRegistry().register(
+        return new ModelRegistry().with(
                 ModelSpecReader.fromPath(conformanceDir().resolve("model.hotel_trade.json")));
     }
 

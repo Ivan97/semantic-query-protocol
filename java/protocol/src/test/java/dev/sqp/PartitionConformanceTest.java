@@ -38,8 +38,8 @@ class PartitionConformanceTest {
     private static QueryValidator validator() throws Exception {
         Path cd = conformanceDir();
         return new QueryValidator(new ModelRegistry()
-                .register(ModelSpecReader.fromPath(cd.resolve("model.hotel_trade.json")))
-                .register(ModelSpecReader.fromPath(cd.resolve("model.hotel_trade_part.json"))));
+                .with(ModelSpecReader.fromPath(cd.resolve("model.hotel_trade.json")))
+                .with(ModelSpecReader.fromPath(cd.resolve("model.hotel_trade_part.json"))));
     }
 
     record Case(String name, JsonNode query, boolean expectValid, List<String> expected) {

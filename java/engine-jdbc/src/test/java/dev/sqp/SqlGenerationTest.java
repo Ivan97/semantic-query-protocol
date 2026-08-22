@@ -47,7 +47,7 @@ class SqlGenerationTest {
     }
 
     private static Query parse(ModelSpec model, String json) throws Exception {
-        ModelRegistry reg = new ModelRegistry().register(model);
+        ModelRegistry reg = new ModelRegistry().with(model);
         ValidationResult r = new QueryValidator(reg).validate(M.readTree(json));
         assertTrue(r.valid(), () -> "查询未通过校验: " + r.violations());
         return r.query();
@@ -165,7 +165,7 @@ class SqlGenerationTest {
                     """, "scope=all needs window functions"))) {
 
             // 校验期确实放行了 —— 这正是问题所在
-            ModelRegistry reg = new ModelRegistry().register(bare);
+            ModelRegistry reg = new ModelRegistry().with(bare);
             ValidationResult vr = new QueryValidator(reg).validate(M.readTree(c.json()));
             assertTrue(vr.valid(),
                     () -> c.name() + " 没有引擎画像时校验期本就放行: " + vr.violations());
@@ -391,7 +391,7 @@ class SqlGenerationTest {
                     d.engineSpec().support(Capability.COMPARE_PERIOD), d.family());
 
             ModelSpec model = modelFor(d, false);
-            ValidationResult r = new QueryValidator(new ModelRegistry().register(model))
+            ValidationResult r = new QueryValidator(new ModelRegistry().with(model))
                     .validate(M.readTree("""
                         { "model": "hotel_trade",
                           "select": [ { "kind": "measure", "measure": "gmv",
@@ -407,7 +407,7 @@ class SqlGenerationTest {
     void emulatedCapabilityProducesAWarningAndStillBuilds() throws Exception {
         Dialect mysql = new MySqlDialect();
         ModelSpec model = modelFor(mysql, false);
-        ValidationResult r = new QueryValidator(new ModelRegistry().register(model))
+        ValidationResult r = new QueryValidator(new ModelRegistry().with(model))
                 .validate(M.readTree("""
                     { "model": "hotel_trade",
                       "select": [ { "kind": "measure", "measure": "gmv", "as": "g" } ],

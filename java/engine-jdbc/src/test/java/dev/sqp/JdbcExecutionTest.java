@@ -222,7 +222,7 @@ class JdbcExecutionTest {
         ObjectNode queryJson = (ObjectNode) c.get("query").deepCopy();
         queryJson.set("context", fileContext.deepCopy());
 
-        ValidationResult vr = new QueryValidator(new ModelRegistry().register(model))
+        ValidationResult vr = new QueryValidator(new ModelRegistry().with(model))
                 .validate(queryJson);
         assertTrue(vr.valid(), () -> name + " 的查询没通过校验（用例本身写错了）: " + vr.violations());
         Query query = vr.query();
@@ -277,7 +277,7 @@ class JdbcExecutionTest {
                           { "kind": "measure", "measure": "gmv", "as": "gmv" } ],
               "context": { "tenant": "fliggy", "actor": "console", "purpose": "cap-test" } }
             """;
-        ValidationResult vr = new QueryValidator(new ModelRegistry().register(capped))
+        ValidationResult vr = new QueryValidator(new ModelRegistry().with(capped))
                 .validate(M.readTree(json));
         assertTrue(vr.valid(), () -> "用例本身没通过校验: " + vr.violations());
 
@@ -411,7 +411,7 @@ class JdbcExecutionTest {
                   "page": { "limit": 10 },
                   "context": { "tenant": "t", "actor": "a", "purpose": "cost" } }
                 """;
-            ValidationResult vr = new QueryValidator(new ModelRegistry().register(model))
+            ValidationResult vr = new QueryValidator(new ModelRegistry().with(model))
                     .validate(M.readTree(json));
             assertTrue(vr.valid(), () -> "用例本身没通过校验: " + vr.violations());
 
@@ -450,7 +450,7 @@ class JdbcExecutionTest {
         // ① 不带 ORDER BY：协议放行，Postgres 截成两个同名列，
         //    但按下标读所以值仍然是对的 —— 契约没有被破坏
         String plain = template.formatted(prefix, prefix, "");
-        ValidationResult vr = new QueryValidator(new ModelRegistry().register(model))
+        ValidationResult vr = new QueryValidator(new ModelRegistry().with(model))
                 .validate(M.readTree(plain));
         assertTrue(vr.valid(),
                 () -> "协议只比精确字符串，这两个别名不算重复: " + vr.violations());
@@ -470,7 +470,7 @@ class JdbcExecutionTest {
         //    要点是它【报错】而不是悄悄挑一列
         String ordered = template.formatted(prefix, prefix,
                 "\"orderBy\": [{ \"ref\": \"" + prefix + "1\", \"direction\": \"desc\" }],");
-        ValidationResult vr2 = new QueryValidator(new ModelRegistry().register(model))
+        ValidationResult vr2 = new QueryValidator(new ModelRegistry().with(model))
                 .validate(M.readTree(ordered));
         assertTrue(vr2.valid(), () -> "用例本身没通过校验: " + vr2.violations());
 
@@ -495,7 +495,7 @@ class JdbcExecutionTest {
               "page": { "limit": 10 },
               "context": { "tenant": "t", "actor": "a", "purpose": "ambiguity" } }
             """;
-        ValidationResult vr = new QueryValidator(new ModelRegistry().register(model))
+        ValidationResult vr = new QueryValidator(new ModelRegistry().with(model))
                 .validate(M.readTree(json));
         assertTrue(vr.valid(), () -> "用例本身没通过校验: " + vr.violations());
 
@@ -532,7 +532,7 @@ class JdbcExecutionTest {
                 base.engine(), base.weekStart(), base.physical(), base.grain());
 
         ValidatingQueryService service = new ValidatingQueryService(
-                new ModelRegistry().register(guarded),
+                new ModelRegistry().with(guarded),
                 JdbcExecutor.forUrl(URL, USER, PASSWORD, dialect),
                 (m, actor) -> new Predicate.Comparison(
                         "seller_nick", CompareOp.EQ, new Literal.Str("亚朵酒店")));
@@ -543,7 +543,7 @@ class JdbcExecutionTest {
               "page": { "limit": 10 },
               "context": { "tenant": "t", "actor": "seller:亚朵酒店", "purpose": "rls" } }
             """;
-        ValidationResult vr = new QueryValidator(new ModelRegistry().register(guarded))
+        ValidationResult vr = new QueryValidator(new ModelRegistry().with(guarded))
                 .validate(M.readTree(json));
         assertTrue(vr.valid(), () -> "用例本身没通过校验: " + vr.violations());
 
@@ -570,7 +570,7 @@ class JdbcExecutionTest {
 
         Dialect dialect = new MySqlDialect();
         ModelSpec model = modelFor("hotel_trade", dialect);
-        ModelRegistry registry = new ModelRegistry().register(model);
+        ModelRegistry registry = new ModelRegistry().with(model);
         ValidatingQueryService service = new ValidatingQueryService(
                 registry, JdbcExecutor.forUrl(URL, USER, PASSWORD, dialect), null);
 
@@ -639,7 +639,7 @@ class JdbcExecutionTest {
               "options": { "hints": { "maxExecutionMs": 5000 } },
               "context": { "tenant": "t", "actor": "a", "purpose": "preamble" } }
             """;
-        ValidationResult vr = new QueryValidator(new ModelRegistry().register(model))
+        ValidationResult vr = new QueryValidator(new ModelRegistry().with(model))
                 .validate(M.readTree(json));
         assertTrue(vr.valid(), () -> "用例本身没通过校验: " + vr.violations());
 
