@@ -239,8 +239,10 @@ left 7500 元 —— 差 1500 元」。
 
 **这里最容易静默错的**：`grain` 声明错了。维表里一个商家两行（比如带了生效时间），
 声明成 `["seller_id"]` 就成了假的一对一，关联后成交额翻倍。
-**这条今天没人验** —— 见[接入方案的关系体检](onboarding.md#relations)，
-一条 `COUNT(*) vs COUNT(DISTINCT ...)` 就能证伪。
+lint 拦不住它 —— `["seller_id"]` 是一个合法的列名数组。
+**现在有 [`ModelCheckup`](onboarding.md#relations) 用数据证伪它**：
+报 `RELATION_GRAIN_NOT_UNIQUE`，并给出「最多的一组有几行」——
+那个数字就是度量被放大的倍数。
 
 <!-- covers: physical:relations, physical:table, relation:grain, relation:on, relation:kind, relation:table, relKind:inner, relKind:left, field:from -->
 
