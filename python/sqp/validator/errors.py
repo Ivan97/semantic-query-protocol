@@ -176,6 +176,16 @@ class ErrorCode:
     EXTENSION_ARITY_MISMATCH = "EXTENSION_ARITY_MISMATCH"
     RESERVED_OP_NAME = "RESERVED_OP_NAME"
 
+    #: scope=all 配了一个**合不起来**的聚合（avg / countDistinct）。
+    #:
+    #: 全量合计的算法是「分组算一遍，再把各组的结果合一次」：SUM(SUM(gmv)) OVER ()。
+    #: 而 avg 合不了 —— 各组平均的平均不是总体平均（750 vs 666.67）；
+    #: countDistinct 同理（3 vs 9）。
+    #:
+    #: **刻意不复用 CAPABILITY_NOT_SUPPORTED**：那个码的含义是「这个引擎做不到」，
+    #: 会让调用方去换个引擎试 —— 而换哪个引擎都一样，是这个组合本身算不出来。
+    SCOPE_ALL_AGG_NOT_COMPOSABLE = "SCOPE_ALL_AGG_NOT_COMPOSABLE"
+
     # —— 预聚合表（rollup）——
 
     #: 预聚合表缺了必需的东西：表名、grain、或 measures。

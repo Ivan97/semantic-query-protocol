@@ -25,9 +25,9 @@ gRPC 服务端 + HTTP 网关 + SQL 方言层 + 跨语言一致性套件。
 ## 2. 当前状态
 
 ```
-Java   792 项测试   Python 482 项测试   全绿
-286 条一致性用例（212 条跨语言 + 74 条执行，执行侧跑两个引擎）
-91 个错误码 / 7 个告警码，90 个被用例覆盖（未覆盖的只有 OFFSET_EXCEEDS_MAX，见 §8）
+Java   805 项测试   Python 486 项测试   全绿
+292 条一致性用例（214 条跨语言 + 78 条执行，执行侧跑两个引擎）
+92 个错误码 / 7 个告警码，91 个被用例覆盖（未覆盖的只有 OFFSET_EXCEEDS_MAX，见 §8）
 Java 拆成四个 Maven 模块，依赖单向
 ```
 
@@ -43,7 +43,7 @@ Java 拆成四个 Maven 模块，依赖单向
 | 分区裁剪约束 | ✅ |
 | 模型定义 lint | ✅ 双语言 |
 | SQL 方言层 | ✅ **仅 Java**（MySQL / Postgres / MaxCompute） |
-| **JDBC 执行器** | ✅ 接 MySQL 与 Postgres 两个引擎，74 条用例各跑两遍 |
+| **JDBC 执行器** | ✅ 接 MySQL 与 Postgres 两个引擎，78 条用例各跑两遍 |
 | **计算字段（`expr`）** | ✅ 双语言。列别名 + 中性函数闭集 7 个 + 逐方言原生绑定逃生口 + 7 条装载期 lint |
 | **控制台服务端** | ✅ 开发用，非生产组件（无鉴权、无限流、只绑回环） |
 | **React 前端** | ✅ 构建通过、契约对齐、端点逐个验证过，界面也被人眼看过一遍（见下） |
@@ -163,7 +163,7 @@ python3 scripts/check-docs.py     # 数字 + 全部 md 的相对链接与锚点
 schema/          JSON Schema —— 可执行契约，不是文档摆设
 engines/         引擎画像，由 Java Dialect 导出
 proto/sqp/v1/    protobuf 定义 + gRPC 服务
-conformance/     212 条跨语言用例 + 74 条执行用例 + 8 个模型 fixture   ← 核心资产
+conformance/     214 条跨语言用例 + 78 条执行用例 + 8 个模型 fixture   ← 核心资产
 java/            四个 Maven 模块（见 §2）
   protocol/        协议层。不知道任何引擎的存在
   sdk/             接口与信封 DTO
@@ -1062,6 +1062,55 @@ Submit    → IllegalArgumentException
 `weekStart` 是<b>模型级</b>声明、不出现在查询里，所以上一轮按「查询里的闭集」
 清点时漏掉了它 —— 与第十五轮那条同源：<b>按类型清点会漏掉伪装成别的类型的那个</b>。
 
+### 第二十二轮：一句照抄来的话，把三件事说成了一件
+
+上一轮修 `scopeAll` 时我写下「三条同因：都要窗口函数」，
+依据是 `SqlBuilder` 里那三条报错文案。**其中一条是错的。**
+
+| | 真正要的是 |
+|---|---|
+| `scopeAll` | 窗口函数 `SUM(SUM(x)) OVER ()` |
+| `comparePeriod` | 窗口函数（`LAG` 或自连接） |
+| `timeFill` | <b>造出不存在的行</b> —— `generate_series` / 递归 CTE |
+
+`fill` 要的根本不是窗口函数。那句报错文案写得不准，而我照抄了它，
+于是「一件事解锁三条能力」的估算直接大了一半。
+
+> <b>照抄一句现成的话，等于把它的错误一起继承过来。</b>
+> 这一轮只做了 `scopeAll`。
+
+### 合并算子只写一处，两个地方读
+
+`scope=all` 的算法是「分组算一遍，再把各组的结果<b>合一次</b>」——
+这和[预聚合上卷](docs/design/semantic-layer.md#multi-binding)是<b>同一个问题</b>：
+已经聚合过一次的值，怎么再聚一次。
+
+所以 `Agg.rollupAgg()` 被两处共用，`count → SUM` 这个反直觉的映射也就只写了一次。
+Python 侧顺手把那张本地的 `_ROLLS_UP` 表挪到了 `Agg` 枚举上 ——
+它原来在 `lint.py` 里，而 `core.py` 也要用，<b>两份表迟早会漂</b>。
+
+### 部分支持：三态表达不了，就换一个码
+
+`avg` / `countDistinct` 配 `scope=all` 算不出来，而引擎的窗口函数好好的。
+如果报 `CAPABILITY_NOT_SUPPORTED`，调用方会去<b>换个引擎试</b> ——
+而换哪个引擎都一样。所以给了专用码 `SCOPE_ALL_AGG_NOT_COMPOSABLE`。
+
+> 三态说的是<b>引擎能不能</b>，说不了<b>这个组合能不能</b>。
+> 硬塞进三态会让错误码指向错误的方向。
+
+（我当初把这件事问成了「给新码 vs 只支持四个」的二选一 —— <b>那是个假的二选一</b>：
+只支持四个，剩下两个照样得有个说法，否则就是静默算错。）
+
+### 「产得出来就别抛」也要有人守
+
+`SqlGenerationTest` 里有一条用例断言 `fill` / `compare` / `scope=all`
+一律被拒。做完之后它红了 —— 这是对的，但值得注意的是：
+如果只是把 `scope=all` 从那条用例里删掉，那么<b>把实现改回「一律拒绝」也会全绿</b>。
+
+所以补了一条正面的：没有引擎画像的裸模型上，`scope=all` 必须<b>产得出来</b>，
+且 SQL 里有 `SUM(SUM(\`gmv\`)) OVER ()`。
+<b>一条不变量有正反两面时，删掉反面那一半不等于换成了正面那一半。</b>
+
 ---
 
 ## 7. 已知的坑（我踩过的）
@@ -1073,6 +1122,7 @@ Submit    → IllegalArgumentException
 | MySQL 8.4 移除了 `--skip-character-set-client-handshake` | 连变量形态也没了，服务端堵不住，只能在 init 脚本里 `SET NAMES utf8mb4` |
 | `mvn exec:java` 用的是本地仓库的 jar | 改完 engine-jdbc 后不 `install` 就起 console，跑的还是旧代码。现象是「代码明明改了但行为没变」。`scripts/console.sh` 里已经带上 install |
 | 字符串断言证明不了 SQL 是对的 | 三个此前全绿的缺陷都是执行用例抓出来的，见 §6 末尾 |
+| **照抄一句现成的报错文案，等于继承它的错误** | `SqlBuilder` 说 `fill` 「needs window functions」，我照抄进了设计判断，于是把「一件事解锁三条能力」估算大了一半 —— `fill` 要的是造出不存在的行，不是窗口函数 |
 | **一致性用例可能祝福一个执行不了的东西** | `cap/filtered-measure-and-scope-all-are-native` 断言 `scope=all` 合法，而生成器根本产不出来 —— 那组用例只考校验器。**校验通过 ≠ 执行得了** |
 | **一条用例可能连自己考的是什么都没考** | `endsWith` 用「早餐」写的用例全绿，而这份数据里每个 note 的前缀后缀匹配同一批行 —— 翻译成 `startsWith` 也绿。写完要问：<b>哪种错法能让它照样绿？</b> |
 | **读取器会填默认值，判 `!= null` 就等于全拒** | `Projection.Measure.scope` 缺省被填成 `PAGE`，而预聚合选表判的是 `scope != null` —— 于是它一次都没生效，128 条执行用例照样全绿。判默认值要判<b>具体的值</b>，不是判空 |
@@ -1367,22 +1417,29 @@ bash scripts/console.sh
    会 `DROP TABLE`，跑测试时控制台正开着的话，它的模型会消失到下次重启。
    开发机上的小坑，不是设计问题。
 
-### 窗口函数：一件事解锁三条能力
+### 窗口函数：`scope=all` 已做，另两条各自不同
 
 <a id="window"></a>
 
-`scopeAll` / `timeFill` / `comparePeriod` 三条现在**都声明为 `unsupported`**，
-理由**完全相同**：都要窗口函数，而 `SqlBuilder` 不产出。
-补上这一块会一次性把三条都变成可声明的能力。
+**`scopeAll` ✅ 已实现** —— `SUM(SUM(x)) OVER ()`，三个方言重新声明 `native`
+（这次是真的，`CapabilityHonestyTest` 盯着）。`sum`/`min`/`max`/`count` 支持，
+`avg`/`countDistinct` 在校验期被拒（`SCOPE_ALL_AGG_NOT_COMPOSABLE`）。
 
-范围清楚，但有一个已知的坑值得先说：**`scope=all` 的上卷和预聚合是同一个问题**。
-分组之后再求全量合计写作 `SUM(SUM(gmv)) OVER ()`，而 `avg` / `countDistinct`
-**组合不出来** —— 与[预聚合表](docs/design/semantic-layer.md#multi-binding)那一轮
-撞的是同一堵墙，`Agg.rollupAgg()` 可以直接复用。
+**上一轮记的「三条同因」是错的**，纠正在 §6 第二十二轮：
 
-也就是说这条能力天然是**部分支持**的：`sum`/`min`/`max`/`count` 可以，
-`avg`/`countDistinct` 不行。三态表达不了「按聚合分」，所以做之前要拍一件事：
-**是给一个新的拒绝码（`scope=all` + 不可组合的聚合），还是干脆只支持前四种**。
+| | 真正要的是 | 状态 |
+|---|---|---|
+| `scopeAll` | 窗口函数 | ✅ |
+| `comparePeriod` | 窗口函数（`LAG` 或自连接） | 未做 |
+| `timeFill` | **造出不存在的行**（`generate_series` / 递归 CTE） | 未做，且**是另一套机制** |
+
+`comparePeriod` 的范围：偏移量算术（`P1Y` / `P7D`）、两种输出（`ratio` / `delta`）、
+以及时间窗对齐。比 `scopeAll` 大得多，而且**要先拍**：偏移之后落在数据范围外时
+是给 NULL 还是拒绝。
+
+`timeFill` 要先有一个日历序列。MySQL 8 有递归 CTE、Postgres 有 `generate_series`、
+MaxCompute 两个都没有 —— 这条天然是**逐方言分歧最大的**，
+做之前值得先量一遍三个引擎各自能给什么。
 
 ### 一条不变量的已知盲区
 

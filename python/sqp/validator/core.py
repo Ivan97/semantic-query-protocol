@@ -359,6 +359,21 @@ class QueryValidator:
             allowed = sorted(a.value for a in f.allowed_aggs)
             v.add(ErrorCode.AGG_NOT_ALLOWED, ptr(p, "agg"),
                   f'Aggregation "{m.agg.value}" is not allowed on measure "{f.name}". Allowed: {allowed}.')
+        # 全量合计要把【各组已经聚合过的结果】再合一次，而 avg / countDistinct 合不了。
+        #
+        # 这【不是】引擎能力问题（引擎的窗口函数好好的），所以不复用
+        # CAPABILITY_NOT_SUPPORTED —— 那个码会让调用方去换个引擎试，
+        # 而换哪个引擎都一样。判据与预聚合的上卷共用同一张表。
+        if m.scope is Scope.ALL:
+            eff = m.agg or f.default_agg or Agg.SUM
+            if not eff.rolls_up():
+                v.add(ErrorCode.SCOPE_ALL_AGG_NOT_COMPOSABLE, ptr(p, "scope"),
+                      "scope=all computes a grand total by combining the per-group results, "
+                      f'and "{eff.value}" cannot be combined that way: the average of '
+                      "per-group averages is not the overall average, and summing per-group "
+                      "distinct counts is not the overall distinct count. "
+                      "sum, min, max and count can.")
+
         # filtered measure 的内层条件同样受字段能力约束
         if m.where is not None:
             self._predicate(m.where, model, ptr(p, "where"), v)

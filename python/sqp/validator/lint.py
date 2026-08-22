@@ -46,24 +46,6 @@ _JSON_PATH = re.compile(r"^\$(\.[A-Za-z_][A-Za-z0-9_]*)+$")
 #: 与 ``JoinKind`` 不给默认值是同一条思路。
 _MODEL_NAME = re.compile(r"^[a-z][a-z0-9_]{0,63}$")
 
-#: 哪些聚合能从「已经聚合过一次的值」再算出来。
-#:
-#: **推导出来的，不是声明的** —— 「能不能上卷」是聚合本身的性质，不是某张表的。
-#: 让模型作者逐表声明就等于给他一个写错就静默算错的地方。
-#:
-#: 实测（hotel_trade 10 行 → 按 (city, order_time) 预聚合 8 组）::
-#:
-#:     sum            SUM      7500          —
-#:     max            MAX      1200          —
-#:     count          【SUM】  10            再 COUNT 一次得到 8（数的是组数）
-#:     avg            不能     北京 750      对平均再平均得到 666.67
-#:     countDistinct  不能     3             把各组去重数加起来得到 9
-#:
-#: count 那一行值得单看：它**能**上卷，但**不是用它自己**。
-_ROLLS_UP = {
-    Agg.SUM: True, Agg.MIN: True, Agg.MAX: True, Agg.COUNT: True,
-    Agg.AVG: False, Agg.COUNT_DISTINCT: False,
-}
 
 _MODEL_NAME_RULE = ("lowercase ASCII letters, digits and underscore, "
                     "starting with a letter, at most 64 characters")
@@ -220,7 +202,7 @@ def _rollups(model: ModelSpec, v: Violations) -> None:
                       "is something only the author knows, and guessing wrong is "
                       "silently wrong.")
                 continue
-            if not _ROLLS_UP.get(rm.agg):
+            if not rm.agg.rolls_up():
                 v.add(ErrorCode.MODEL_ROLLUP_AGG_NOT_ROLLABLE, f"{ptr}/agg",
                       f'Rollup "{r.table}" declares "{rm.agg.value}", which cannot be '
                       "rolled up: averaging averages is not the overall average, and "

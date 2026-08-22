@@ -34,6 +34,35 @@ class Agg(str, Enum):
     COUNT = "count"
     COUNT_DISTINCT = "countDistinct"
 
+    def rollup_agg(self) -> "Agg | None":
+        """把**已经聚合过一次**的值再聚一次，用哪个算子。``None`` 表示**聚不了**。
+
+        两处读它：预聚合选表（这张表存的和能不能再合）与 ``scope=all``
+        （各组的结果能不能合成全量合计）—— 两处解决的是同一个问题。
+
+        实测（``hotel_trade`` 10 行 → 按 (city, order_time) 预聚合 8 组）::
+
+            sum            SUM      7500          —
+            max            MAX      1200          —
+            count          【SUM】  10            再 COUNT 一次得到 8（数的是组数）
+            avg            不能     北京 750      对平均再平均得到 666.67
+            countDistinct  不能     3             把各组去重数加起来得到 9
+
+        ``count`` 那一行值得单看：它**能**上卷，但**不是用它自己**。
+        「上卷算子等于原算子」这个想当然的写法，六个里只有这一个会翻车。
+        """
+        if self in (Agg.SUM, Agg.COUNT):
+            return Agg.SUM
+        if self is Agg.MIN:
+            return Agg.MIN
+        if self is Agg.MAX:
+            return Agg.MAX
+        return None
+
+    def rolls_up(self) -> bool:
+        """能不能从「已经聚合过一次的值」再算出来。"""
+        return self.rollup_agg() is not None
+
 
 class Ret(str, Enum):
     """返回类型的求法。多态只此一种，不做泛化 —— 泛化的代价是两边校验器都要跟着长。"""

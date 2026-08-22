@@ -12,7 +12,7 @@
       "orPredicate": "native",
       "notPredicate": "native",
       "filteredMeasure": "native",
-      "scopeAll": "unsupported",
+      "scopeAll": "native",
       "cursorPagination": "native",
       "caseInsensitiveMatch": "unsupported",
       "comparePeriod": "unsupported"

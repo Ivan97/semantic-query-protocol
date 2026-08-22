@@ -685,6 +685,7 @@ sqp-grpc-equivalent  INVALID_ARGUMENT
 | `MODEL_FUNCTION_ARG_INVALID` | 实参形态不对：未知字段、引用了另一个计算字段、该给常量却给了字段、JSON 路径超出中性子集、`coalesce` 各分支类型不一、字符常量含引号或反斜杠 |
 | `MODEL_EXPR_TYPE_MISMATCH` | `expr` 算出来的类型与字段声明的 `type` 不符 |
 | `MODEL_EXPR_BINDING_MISSING` | 逐方言原生绑定里没有当前引擎那一份 —— 这个模型装不到该引擎上 |
+| `SCOPE_ALL_AGG_NOT_COMPOSABLE` | `scope=all` 配了 `avg` / `countDistinct`。全量合计是「分组算一遍，再把各组的结果合一次」，而这两个**合不起来**（各组平均的平均不是总体平均，750 vs 666.67）。**刻意不复用 `CAPABILITY_NOT_SUPPORTED`** —— 那个码会让调用方去换个引擎试，而换哪个引擎都一样 |
 | `MODEL_ROLLUP_INCOMPLETE` | 预聚合表缺了表名 / grain / measures。三者缺一它就永远选不中，而**一个不生效的声明比没有声明更糟** —— 作者会以为它在起作用 |
 | `MODEL_ROLLUP_GRAIN_FIELD_UNKNOWN` | 预聚合表按一个不存在的字段分组 |
 | `MODEL_ROLLUP_GRAIN_NOT_A_DIMENSION` | 预聚合表按一个指标分组 |

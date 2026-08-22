@@ -438,6 +438,22 @@ public final class QueryValidator {
                   "Aggregation \"" + m.agg().wire() + "\" is not allowed on measure \"" + f.name()
                   + "\". Allowed: " + wireAggs(f) + ".");
         }
+        // 全量合计要把【各组已经聚合过的结果】再合一次，而 avg / countDistinct 合不了。
+        //
+        // 这【不是】引擎能力问题（引擎的窗口函数好好的），所以不复用
+        // CAPABILITY_NOT_SUPPORTED —— 那个码会让调用方去换个引擎试，
+        // 而换哪个引擎都一样。判据与预聚合选表共用 Agg.rollupAgg()。
+        if (m.scope() == Scope.ALL) {
+            Agg eff = Measures.aggOf(m, model);
+            if (eff != null && !eff.rollsUp()) {
+                v.add(ErrorCode.SCOPE_ALL_AGG_NOT_COMPOSABLE, Ptr.key(ptr, "scope"),
+                      "scope=all computes a grand total by combining the per-group results, "
+                      + "and \"" + eff.wire() + "\" cannot be combined that way: the average of "
+                      + "per-group averages is not the overall average, and summing per-group "
+                      + "distinct counts is not the overall distinct count. "
+                      + "sum, min, max and count can.");
+            }
+        }
         // filtered measure 的内层条件同样受字段能力约束
         if (m.where() != null) checkPredicate(m.where(), model, Ptr.key(ptr, "where"), v);
     }

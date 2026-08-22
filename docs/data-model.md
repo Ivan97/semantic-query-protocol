@@ -226,11 +226,24 @@ message Projection {
 | `agg` | 覆盖模型默认聚合 | 外挂的 measureConfig Map |
 | `where` | filtered measure，对应 `SUM(CASE WHEN ... END)` | 条件节点上的 `isMeasure` 布尔标记 |
 | `compare` | 同环比修饰符 | 另开一个「同环比查询」接口和参数类 |
-| `scope` | `ALL` 表示全量汇总，不受分页影响 | `String[]` 入、`Number[]` 出的下标耦合 |
+| `scope` | `ALL` 表示全量汇总，**不受分页影响**（但受过滤影响，见下） | `String[]` 入、`Number[]` 出的下标耦合 |
 
 `scope: ALL` 就是列表底部那一行「合计」。把汇总收编成投影的一种 scope，
 它自动获得了别名、类型、顺序，以及和普通列完全一致的结果结构。少一个概念，
 少一处耦合。
+
+**「不受分页影响」指的是分页，不是过滤。** 它生成 `SUM(SUM(x)) OVER ()`，
+窗口在 `GROUP BY` 与 `HAVING` **之后**、`LIMIT` **之前**求值 ——
+所以它是**结果集的合计**：翻页不影响它，而被条件滤掉的组不算在内。
+实测（两个引擎逐值相同）：三个城市合计 7500；加上 `HAVING SUM(gmv) >= 2500`
+滤掉杭州之后是 **5500**；只取前两行仍然是 **7500**（本页合计会是 5500）。
+
+**`avg` 与 `countDistinct` 不能配 `scope: all`。** 全量合计要把各组的结果
+再合一次，而这两个合不起来 —— 各组平均的平均不是总体平均。
+校验期就拒（[`SCOPE_ALL_AGG_NOT_COMPOSABLE`](api.md)），不是执行期给个错数。
+能合的四个是 `sum` / `min` / `max` / `count`，其中 **`count` 的合并算子是
+`SUM`** 而不是再 `COUNT` 一次 —— 再数一次数的是组数不是行数。
+判据与[预聚合上卷](design/semantic-layer.md#multi-binding)共用同一份。
 
 ### alias 字段名的绑定差异
 

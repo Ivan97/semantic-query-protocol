@@ -184,12 +184,7 @@ public final class SqlBuilder {
                             + m.as() + "\" asked for a period comparison. Dropping it would leave "
                             + "a column that the schema still advertises.");
                 }
-                if (m.scope() == Scope.ALL) {
-                    throw new IllegalArgumentException(
-                            "scope=all needs window functions this builder does not emit; projection \""
-                            + m.as() + "\" asked for a grand total. Dropping it would silently turn "
-                            + "it into a page total — a smaller number that still looks right.");
-                }
+
             }
         }
     }
@@ -226,7 +221,41 @@ public final class SqlBuilder {
             inner = "CASE WHEN " + predicate(m.where(), model, params, Map.of(), false)
                     + " THEN " + inner + " END";
         }
-        return dialect.aggregate(aggOf(m, model), inner);
+        String agg = dialect.aggregate(aggOf(m, model), inner);
+        return m.scope() == Scope.ALL ? grandTotal(agg, aggOf(m, model)) : agg;
+    }
+
+    /**
+     * 全量合计：把<b>各组已经聚合过的结果</b>再合一次。
+     *
+     * <pre>{@code
+     *   SUM(gmv)              →  SUM(SUM(gmv)) OVER ()
+     *   COUNT(gmv)            →  SUM(COUNT(gmv)) OVER ()      ← 不是再 COUNT 一次
+     *   MAX(gmv)              →  MAX(MAX(gmv)) OVER ()
+     * }</pre>
+     *
+     * <p><b>合并算子与预聚合上卷是同一个</b>（{@link Agg#rollupAgg()}）——
+     * 两处解决的是同一个问题：「已经聚合过一次的值，怎么再聚一次」。
+     * {@code count} 那一条尤其要紧：再 {@code COUNT} 一次数的是<b>组数</b>不是行数。
+     *
+     * <p>{@code avg} / {@code countDistinct} 合不起来，校验器已经拒了
+     * （{@code SCOPE_ALL_AGG_NOT_COMPOSABLE}）。走到这里说明模型绕过了校验，
+     * 大声报错好过悄悄给一个错数 —— 与 {@code relation.kind == null} 同一条。
+     *
+     * <p><b>「不受分页影响」指的是分页，不是过滤。</b> 窗口在 GROUP BY 与 HAVING
+     * 【之后】、LIMIT 【之前】求值，所以它是「结果集的合计」：
+     * HAVING 滤掉的组不算在内，而翻页不影响它。这正是「列表底部的合计行」要的语义。
+     */
+    private String grandTotal(String aggregated, Agg agg) {
+        Agg combine = agg == null ? null : agg.rollupAgg();
+        if (combine == null) {
+            throw new IllegalArgumentException(
+                    "scope=all cannot combine \"" + (agg == null ? "null" : agg.wire())
+                    + "\": the average of per-group averages is not the overall average. "
+                    + "The validator refuses this (SCOPE_ALL_AGG_NOT_COMPOSABLE); reaching here "
+                    + "means it was bypassed, and this builder will not invent a number.");
+        }
+        return dialect.aggregate(combine, aggregated) + " OVER ()";
     }
 
     /**

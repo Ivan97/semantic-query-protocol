@@ -212,6 +212,23 @@ public final class ErrorCode {
     public static final String EXTENSION_ARITY_MISMATCH  = "EXTENSION_ARITY_MISMATCH";
     public static final String RESERVED_OP_NAME          = "RESERVED_OP_NAME";
 
+    /**
+     * {@code scope=all} 配了一个<b>合不起来</b>的聚合（{@code avg} / {@code countDistinct}）。
+     *
+     * <p>全量合计的算法是「分组算一遍，再把各组的结果合一次」：
+     * {@code SUM(SUM(gmv)) OVER ()}。而 avg 合不了 —— 各组平均的平均不是总体平均；
+     * countDistinct 同理，把各组的去重数加起来不是总体去重数。
+     * 实测差距是 750 vs 666.67、3 vs 9。
+     *
+     * <p><b>刻意不复用 {@code CAPABILITY_NOT_SUPPORTED}</b>：那个码的含义是
+     * 「这个引擎做不到」，会让调用方去换个引擎试 —— 而换哪个引擎都一样，
+     * 是这个组合本身算不出来。能上卷的四个（sum/min/max/count）照常放行。
+     *
+     * <p>判据与预聚合选表共用 {@link dev.sqp.model.Agg#rollupAgg()} ——
+     * 「哪些聚合合得起来」只写一处。
+     */
+    public static final String SCOPE_ALL_AGG_NOT_COMPOSABLE = "SCOPE_ALL_AGG_NOT_COMPOSABLE";
+
     // —— 预聚合表（rollup）——
 
     /** 预聚合表缺了必需的东西：表名、grain、或 measures。 */

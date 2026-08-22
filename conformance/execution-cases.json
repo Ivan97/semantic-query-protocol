@@ -4774,6 +4774,305 @@
           ]
         ]
       }
+    },
+    {
+      "name": "scope/grand-total-repeats-on-every-row",
+      "why": "scope=all 生成 SUM(SUM(gmv)) OVER () —— 分组之后把各组的结果再合一次。每一行都带同一个 7500，与不分组的合计一致。",
+      "model": "hotel_trade",
+      "dialects": [
+        "mysql",
+        "postgres"
+      ],
+      "query": {
+        "model": "hotel_trade",
+        "select": [
+          {
+            "kind": "dimension",
+            "field": "city",
+            "as": "city"
+          },
+          {
+            "kind": "measure",
+            "measure": "gmv",
+            "as": "g"
+          },
+          {
+            "kind": "measure",
+            "measure": "gmv",
+            "scope": "all",
+            "as": "total"
+          }
+        ],
+        "orderBy": [
+          {
+            "ref": "g",
+            "direction": "desc"
+          }
+        ],
+        "page": {
+          "limit": 10
+        }
+      },
+      "expect": {
+        "schema": [
+          {
+            "name": "city",
+            "kind": "dimension",
+            "type": "string"
+          },
+          {
+            "name": "g",
+            "kind": "measure",
+            "type": "decimal",
+            "unit": "CNY",
+            "displayName": "成交金额"
+          },
+          {
+            "name": "total",
+            "kind": "measure",
+            "type": "decimal",
+            "unit": "CNY",
+            "displayName": "成交金额"
+          }
+        ],
+        "rows": [
+          [
+            "北京",
+            "3000.00",
+            "7500.00"
+          ],
+          [
+            "上海",
+            "2500.00",
+            "7500.00"
+          ],
+          [
+            "杭州",
+            "2000.00",
+            "7500.00"
+          ]
+        ]
+      }
+    },
+    {
+      "name": "scope/grand-total-survives-pagination",
+      "why": "【这条是 scope=all 存在的理由】：同一条查询只取前两行，合计仍然是 7500 而不是 5500。窗口在 LIMIT【之前】求值 —— 这正是「列表底部的合计行」要的语义。\n\n5500 是本页合计（3000+2500）。scope 被忽略的话就会得到它 —— 一个小一截而且完全说得通的数字，没有任何东西提示它错了。",
+      "model": "hotel_trade",
+      "dialects": [
+        "mysql",
+        "postgres"
+      ],
+      "query": {
+        "model": "hotel_trade",
+        "select": [
+          {
+            "kind": "dimension",
+            "field": "city",
+            "as": "city"
+          },
+          {
+            "kind": "measure",
+            "measure": "gmv",
+            "as": "g"
+          },
+          {
+            "kind": "measure",
+            "measure": "gmv",
+            "scope": "all",
+            "as": "total"
+          }
+        ],
+        "orderBy": [
+          {
+            "ref": "g",
+            "direction": "desc"
+          }
+        ],
+        "page": {
+          "limit": 2
+        }
+      },
+      "expect": {
+        "schema": [
+          {
+            "name": "city",
+            "kind": "dimension",
+            "type": "string"
+          },
+          {
+            "name": "g",
+            "kind": "measure",
+            "type": "decimal",
+            "unit": "CNY",
+            "displayName": "成交金额"
+          },
+          {
+            "name": "total",
+            "kind": "measure",
+            "type": "decimal",
+            "unit": "CNY",
+            "displayName": "成交金额"
+          }
+        ],
+        "rows": [
+          [
+            "北京",
+            "3000.00",
+            "7500.00"
+          ],
+          [
+            "上海",
+            "2500.00",
+            "7500.00"
+          ]
+        ]
+      }
+    },
+    {
+      "name": "scope/having-filters-the-total-but-paging-does-not",
+      "why": "「不受分页影响」指的是【分页】，不是过滤。窗口在 GROUP BY 与 HAVING 之后、LIMIT 之前求值，所以它是【结果集的合计】：HAVING 滤掉杭州的 2000 之后，合计是 5500 而不是 7500。\n\n两个引擎逐值相同。与上一条配对 —— 只有上一条的话，「窗口在 HAVING 之前求值」这种实现也会全绿。",
+      "model": "hotel_trade",
+      "dialects": [
+        "mysql",
+        "postgres"
+      ],
+      "query": {
+        "model": "hotel_trade",
+        "select": [
+          {
+            "kind": "dimension",
+            "field": "city",
+            "as": "city"
+          },
+          {
+            "kind": "measure",
+            "measure": "gmv",
+            "as": "g"
+          },
+          {
+            "kind": "measure",
+            "measure": "gmv",
+            "scope": "all",
+            "as": "total"
+          }
+        ],
+        "where": {
+          "type": "gte",
+          "field": "gmv",
+          "value": {
+            "t": "decimal",
+            "v": "2500"
+          }
+        },
+        "orderBy": [
+          {
+            "ref": "g",
+            "direction": "desc"
+          }
+        ],
+        "page": {
+          "limit": 10
+        }
+      },
+      "expect": {
+        "schema": [
+          {
+            "name": "city",
+            "kind": "dimension",
+            "type": "string"
+          },
+          {
+            "name": "g",
+            "kind": "measure",
+            "type": "decimal",
+            "unit": "CNY",
+            "displayName": "成交金额"
+          },
+          {
+            "name": "total",
+            "kind": "measure",
+            "type": "decimal",
+            "unit": "CNY",
+            "displayName": "成交金额"
+          }
+        ],
+        "rows": [
+          [
+            "北京",
+            "3000.00",
+            "5500.00"
+          ],
+          [
+            "上海",
+            "2500.00",
+            "5500.00"
+          ]
+        ]
+      }
+    },
+    {
+      "name": "scope/count-combines-as-sum-not-count",
+      "why": "count 的合并算子是【SUM】不是再 COUNT 一次 —— 再 COUNT 一次数的是【组数】（3）不是行数（10）。与预聚合上卷共用 Agg.rollupAgg()，六个聚合里只有这一个会在这里翻车。",
+      "model": "hotel_trade_agg",
+      "dialects": [
+        "mysql",
+        "postgres"
+      ],
+      "query": {
+        "model": "hotel_trade_agg",
+        "select": [
+          {
+            "kind": "dimension",
+            "field": "city",
+            "as": "city"
+          },
+          {
+            "kind": "measure",
+            "measure": "gmv",
+            "agg": "count",
+            "scope": "all",
+            "as": "n"
+          }
+        ],
+        "orderBy": [
+          {
+            "ref": "city",
+            "direction": "asc"
+          }
+        ],
+        "page": {
+          "limit": 10
+        }
+      },
+      "expect": {
+        "schema": [
+          {
+            "name": "city",
+            "kind": "dimension",
+            "type": "string"
+          },
+          {
+            "name": "n",
+            "kind": "measure",
+            "type": "int",
+            "displayName": "成交金额"
+          }
+        ],
+        "rows": [
+          [
+            "上海",
+            "10"
+          ],
+          [
+            "北京",
+            "10"
+          ],
+          [
+            "杭州",
+            "10"
+          ]
+        ]
+      }
     }
   ]
 }

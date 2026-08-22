@@ -287,9 +287,14 @@ Submit    → 翻译失败
 > 现在三条一致，并且有 `CapabilityHonestyTest` 盯着：
 > **凡是声明为 `native`/`emulated` 的，生成器必须真的产得出来。**
 
-参考实现当前把 `scopeAll` / `timeFill` / `comparePeriod` 三条都声明为
-`unsupported`。补上窗口函数会一次解锁这三条 —— 那是实现的事，不是协议的事：
-协议这一层要的只是**声明与实现一致**。
+`scopeAll` 后来把窗口函数补上了（`SUM(SUM(x)) OVER ()`），
+所以它的声明重新变回 `native` —— **这次是真的**，`CapabilityHonestyTest` 盯着。
+
+`timeFill` / `comparePeriod` 仍是 `unsupported`。**它们和 `scopeAll` 并不同因**，
+这一点之前记错过：`comparePeriod` 确实是窗口函数，而 `timeFill` 要的是
+**造出不存在的行**（`generate_series` / 递归 CTE），是另一套机制。
+
+协议这一层要的只是**声明与实现一致**，至于实现到哪一步，是实现的事。
 
 ### 两个默认值
 

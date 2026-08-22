@@ -5,7 +5,7 @@
     "caseInsensitiveMatch": "unsupported",
     "filteredMeasure": "native",
     "comparePeriod": "unsupported",
-    "scopeAll": "unsupported",
+    "scopeAll": "native",
     "timeFill": "unsupported",
     "orPredicate": "native",
     "notPredicate": "native",

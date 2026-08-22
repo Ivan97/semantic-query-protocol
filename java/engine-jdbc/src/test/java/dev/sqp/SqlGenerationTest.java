@@ -131,9 +131,13 @@ class SqlGenerationTest {
      * {@code Catalog.withEngine} 注入画像所以碰不到，但直接用 SDK 注册一个
      * 裸模型的人会碰到 —— Python 那边根本没有方言层，模型永远是裸的。
      *
-     * <p>丢掉它们的后果是<b>看着完全正常的错结果</b>，三种各不相同：
-     * 时间序列带着窟窿返回、schema 里写着的同环比列不存在、
-     * 「全量合计」悄悄变成「本页合计」。所以现在一律抛。
+     * <p>丢掉它们的后果是<b>看着完全正常的错结果</b>：时间序列带着窟窿返回、
+     * schema 里写着的同环比列不存在。所以一律抛。
+     *
+     * <p><b>{@code scope=all} 曾经也在这张名单上</b>，因为它同样要窗口函数。
+     * 现在生成器产得出来了（{@code SUM(SUM(x)) OVER ()}），所以它移到了下面那条
+     * 正面用例里 —— 而 {@code fill} 要的是<b>造出不存在的行</b>
+     * （{@code generate_series} / 递归 CTE），不是窗口函数，那是另一套机制。
      */
     @Test
     void whatThisBuilderCannotExpressIsRefusedNotDropped() throws Exception {
@@ -157,12 +161,12 @@ class SqlGenerationTest {
                                     "compare": { "offset": "P7D" } } ],
                       "context": { "tenant": "t", "actor": "a", "purpose": "p" } }
                     """, "compare needs window functions"),
-                new Case("scope=all", """
+                new Case("compare-ratio", """
                     { "model": "hotel_trade",
                       "select": [ { "kind": "measure", "measure": "gmv", "as": "g",
-                                    "scope": "all" } ],
+                                    "compare": { "offset": "P1Y", "output": "ratio" } } ],
                       "context": { "tenant": "t", "actor": "a", "purpose": "p" } }
-                    """, "scope=all needs window functions"))) {
+                    """, "compare needs window functions"))) {
 
             // 校验期确实放行了 —— 这正是问题所在
             ModelRegistry reg = new ModelRegistry().with(bare);
@@ -176,6 +180,34 @@ class SqlGenerationTest {
             assertTrue(e.getMessage().contains(c.expected()),
                     () -> c.name() + " 的报错要说清是哪一样东西: " + e.getMessage());
         }
+    }
+
+    /**
+     * {@code scope=all} 在<b>没有引擎画像</b>的模型上也产得出来。
+     *
+     * <p>与上一条配对：那条守的是「产不出来就抛」，这条守的是
+     * <b>「产得出来就别抛」</b>。少了这条，把 {@code scope=all} 改回「一律拒绝」
+     * 也会全绿 —— 而那正是它之前的状态。
+     *
+     * <p>没有画像这个前提要紧：能力检查在没有画像时整体跳过，
+     * 所以这条路径上<b>只有生成器</b>能决定行不行。
+     */
+    @Test
+    void scopeAllIsProducibleEvenWithoutAnEngineProfile() throws Exception {
+        ModelSpec bare = ModelSpecReader.fromPath(
+                conformanceDir().resolve("model.hotel_trade.json"));
+        assertFalse(bare.hasEngine(), "这条用例的前提是模型没有引擎画像");
+
+        Query q = parse(bare, """
+            { "model": "hotel_trade",
+              "select": [ { "kind": "dimension", "field": "city", "as": "c" },
+                          { "kind": "measure", "measure": "gmv", "as": "g",
+                            "scope": "all" } ],
+              "context": { "tenant": "t", "actor": "a", "purpose": "p" } }
+            """);
+        String sql = new SqlBuilder(new MySqlDialect()).build(q, bare).sql();
+        assertTrue(sql.contains("SUM(SUM(`gmv`)) OVER ()"),
+                "全量合计要把各组的结果再合一次：\n" + sql);
     }
 
     // -------------------------------------------------------------- 别名转义

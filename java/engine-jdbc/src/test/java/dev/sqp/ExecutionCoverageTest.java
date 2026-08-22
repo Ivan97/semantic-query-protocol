@@ -60,12 +60,7 @@ class ExecutionCoverageTest {
      *
      * <p>空着比装满好：这张表长了就说明「没验过的翻译」在变多。
      */
-    private static final Map<String, String> EXEMPT = Map.of(
-            "Scope.all",
-            "三个方言都把 scopeAll 声明为 unsupported —— 它要窗口函数，而这个生成器"
-            + "不产出（timeFill / comparePeriod 同因）。于是校验器会拒，执行不到。"
-            + "补上窗口函数会一次解锁这三条，见 HANDOFF §10。"
-            + "守着这条声明是真的那件事，是 CapabilityHonestyTest。");
+    private static final Map<String, String> EXEMPT = Map.of();
 
     private record Closed(String name, List<String> values) {}
 
