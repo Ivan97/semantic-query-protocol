@@ -175,7 +175,7 @@ class CapabilityHonestyTest {
         ModelSpec b = ModelSpecReader.fromPath(
                 conformanceDir().resolve("model.hotel_trade.json"));
         return new ModelSpec(b.name(), b.displayName(), b.fields(), b.operators(), b.limits(),
-                null, d.engineSpec(), b.weekStart(), b.physical(), b.grain());
+                null, d.engineSpec(), b.weekStart(), b.physical(), b.grain(), b.comparePolicy());
     }
 
     private static String query(Capability c) {

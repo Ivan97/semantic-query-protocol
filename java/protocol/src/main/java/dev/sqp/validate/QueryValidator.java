@@ -69,6 +69,7 @@ public final class QueryValidator {
         checkLimits(q, model, v);
 
         // 引擎能力检查。模型未声明 engine 时整体跳过 —— 存量模型不受影响。
+        checkCompare(q, model, v);
         if (model.hasEngine()) checkCapabilities(q, model.engine(), v, warnings);
 
         checkFanout(q, model, warnings);
@@ -217,6 +218,65 @@ public final class QueryValidator {
             case Predicate.Not n -> false;
             case Predicate.Leaf l -> l.field().equals(field) && PRUNING_OPS.contains(l.opName());
         };
+    }
+
+    // ------------------------------------------------------------- 同环比
+
+    /**
+     * 同环比必须有一个<b>可平移的时间边界</b>，而且只能有一个。
+     *
+     * <h2>为什么这是校验期的事</h2>
+     *
+     * <p>同环比的做法是把查询的时间过滤按 offset 平移一份再扫一遍。
+     * 查询里没有任何时间边界时，平移的是空气 —— 两期扫的<b>是同一批行</b>，
+     * {@code ratio} 恒等于 1、{@code delta} 恒等于 0。
+     *
+     * <p>那不是「算不出来」，是<b>算出了一个看着完全正常的错答案</b> ——
+     * 这个仓库反复对付的正是这一类。所以在校验期拒，不留到执行期。
+     *
+     * <h2>为什么多个时间字段也要拒</h2>
+     *
+     * <p>「下单时间」和「入住时间」都被限定时，平移哪一个是<b>两个不同的问题</b>。
+     * 挑一个是在替调用方做决定，而挑错的代价同样是一份看着正常的错结果。
+     *
+     * <p>与 {@code AmbiguousMeasureException} 同一条裁决：说不清就报错，别猜。
+     *
+     * <h2>复用分区裁剪那份判定</h2>
+     *
+     * <p>「谓词树有没有限定这个字段」这个问题，分区约束已经回答过一次
+     * （{@link #covers}）。<b>在这里重写一遍就等于给自己埋一个两处规则漂移的洞</b> ——
+     * 比如 OR 那条（有一支不限定就不算覆盖）写错一处，两个检查的结论就不一样。
+     */
+    private void checkCompare(Query q, ModelSpec model, Violations v) {
+        String selBase = Ptr.key(Ptr.ROOT, "select");
+        List<String> bounded = boundedTemporalFields(q, model);
+
+        for (int i = 0; i < q.select().size(); i++) {
+            if (!(q.select().get(i) instanceof Projection.Measure m) || m.compare() == null) {
+                continue;
+            }
+            String target = Ptr.key(Ptr.idx(selBase, i), "compare");
+            if (bounded.isEmpty()) {
+                v.add(ErrorCode.COMPARE_REQUIRES_TIME_BOUND, target,
+                      "compare needs a time bound to shift: no temporal field of model \""
+                      + model.name() + "\" is constrained by the filter. "
+                      + "Without one, both periods scan the same rows and the comparison "
+                      + "is meaningless (ratio would always be 1).");
+            } else if (bounded.size() > 1) {
+                v.add(ErrorCode.COMPARE_TIME_AXIS_AMBIGUOUS, target,
+                      "compare cannot tell which time axis to shift: " + bounded
+                      + " are all constrained by the filter. Constrain exactly one.");
+            }
+        }
+    }
+
+    /** 被过滤限定住的时间字段。顺序按模型里的字段顺序，好让报错信息稳定。 */
+    private static List<String> boundedTemporalFields(Query q, ModelSpec model) {
+        List<String> out = new ArrayList<>();
+        for (FieldSpec f : model.fields()) {
+            if (f.temporal() && covers(q.where(), f.name())) out.add(f.name());
+        }
+        return out;
     }
 
     // ----------------------------------------------------------- 引擎能力

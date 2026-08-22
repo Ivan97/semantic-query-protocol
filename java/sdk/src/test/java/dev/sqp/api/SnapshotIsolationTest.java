@@ -197,6 +197,6 @@ class SnapshotIsolationTest {
 
     private static ModelSpec renamed(ModelSpec m, String displayName) {
         return new ModelSpec(m.name(), displayName, m.fields(), m.operators(), m.limits(),
-                m.rowFilter(), m.engine(), m.weekStart(), m.physical(), m.grain());
+                m.rowFilter(), m.engine(), m.weekStart(), m.physical(), m.grain(), m.comparePolicy());
     }
 }

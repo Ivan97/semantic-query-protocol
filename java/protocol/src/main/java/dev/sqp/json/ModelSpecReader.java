@@ -226,7 +226,8 @@ public final class ModelSpecReader {
         return new ModelSpec(text(n, "name", ""), text(n, "displayName", null),
                              fields, ops, limits, null, engine,
                              WeekStart.fromWire(text(n, "weekStart", "monday")), physical,
-                             grain);
+                             grain,
+                             ComparePolicy.fromWire(text(n, "comparePolicy", "strict")));
     }
 
     private static FieldSpec field(JsonNode f) {

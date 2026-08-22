@@ -151,7 +151,7 @@ class JdbcExecutionTest {
                 conformanceDir().resolve("model." + name + ".json"));
         return new ModelSpec(base.name(), base.displayName(), base.fields(), base.operators(),
                 base.limits(), null, d.engineSpec(), base.weekStart(), base.physical(),
-                base.grain());
+                base.grain(), base.comparePolicy());
     }
 
     @TestFactory
@@ -269,7 +269,7 @@ class JdbcExecutionTest {
         // 把上限压到 2，而 city 分组有 3 组 —— 这样才撞得上
         ModelSpec capped = new ModelSpec(base.name(), base.displayName(), base.fields(),
                 base.operators(), new dev.sqp.meta.Limits(2, 100000, 120000, 500000000000L),
-                null, base.engine(), base.weekStart(), base.physical(), base.grain());
+                null, base.engine(), base.weekStart(), base.physical(), base.grain(), base.comparePolicy());
 
         String json = """
             { "model": "hotel_trade",
@@ -529,7 +529,7 @@ class JdbcExecutionTest {
         ModelSpec guarded = new ModelSpec(base.name(), base.displayName(), base.fields(),
                 base.operators(), base.limits(),
                 new Predicate.Comparison("member_level", CompareOp.NE, new Literal.Str("bronze")),
-                base.engine(), base.weekStart(), base.physical(), base.grain());
+                base.engine(), base.weekStart(), base.physical(), base.grain(), base.comparePolicy());
 
         ValidatingQueryService service = new ValidatingQueryService(
                 new ModelRegistry().with(guarded),

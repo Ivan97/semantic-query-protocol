@@ -25,9 +25,9 @@ gRPC 服务端 + HTTP 网关 + SQL 方言层 + 跨语言一致性套件。
 ## 2. 当前状态
 
 ```
-Java   832 项测试   Python 509 项测试   全绿
-302 条一致性用例（224 条跨语言 + 78 条执行，执行侧跑两个引擎）
-92 个错误码 / 7 个告警码，91 个被用例覆盖（未覆盖的只有 OFFSET_EXCEEDS_MAX，见 §8）
+Java   850 项测试   Python 527 项测试   全绿
+309 条一致性用例（231 条跨语言 + 78 条执行，执行侧跑两个引擎）
+94 个错误码 / 7 个告警码，93 个被用例覆盖（未覆盖的只有 OFFSET_EXCEEDS_MAX，见 §8）
 Java 拆成四个 Maven 模块，依赖单向
 ```
 
@@ -165,7 +165,7 @@ python3 scripts/check-usecases.py # 用例目录对 schema 推导出的协议面
 schema/          JSON Schema —— 可执行契约，不是文档摆设
 engines/         引擎画像，由 Java Dialect 导出
 proto/sqp/v1/    protobuf 定义 + gRPC 服务
-conformance/     224 条跨语言用例 + 78 条执行用例 + 10 个模型 fixture   ← 核心资产
+conformance/     231 条跨语言用例 + 78 条执行用例 + 10 个模型 fixture   ← 核心资产
 java/            四个 Maven 模块（见 §2）
   protocol/        协议层。不知道任何引擎的存在
   sdk/             接口与信封 DTO
@@ -1237,6 +1237,79 @@ schema 自己的注释早就写着「校验器只能查结构」——
 选了 WARNING，<b>代价是这一类声明确实没被验过</b>，而报告上说了这件事。
 默默跳过才是不能接受的：报告上少一条，读的人不会发现少了。
 
+### 第二十五轮：平移空气的同环比，恒等于 1
+
+同环比的做法是<b>把查询的时间过滤按 offset 平移一份再扫一遍</b>。
+那么查询里一个时间边界都没有的时候，平移的是什么？
+
+<b>空气。</b>两期扫的是同一批行 —— `ratio` 恒等于 1、`delta` 恒等于 0，
+而查询成功、图表正常、没有任何报错。这不是「算不出来」，
+是<b>算出了一个看着完全正常的错答案</b>，所以在校验期就拒
+（`COMPARE_REQUIRES_TIME_BOUND`）。
+
+多个时间字段都被限定时同样拒：平移「下单时间」还是「入住时间」
+是<b>两个不同的问题</b>，挑一个是在替调用方做决定
+（`COMPARE_TIME_AXIS_AMBIGUOUS`）。与 `AmbiguousMeasureException` 同一条裁决。
+
+### 判定复用分区裁剪那一份
+
+「谓词树有没有限定这个字段」这个问题，分区约束已经回答过一次
+（`QueryValidator.covers`）。在同环比这里重写一遍就等于埋一个两处规则漂移的洞 ——
+比如 OR 那条（有一支不限定就不算覆盖）改错一处，两个检查的结论就不一样。
+
+用例里专门有两条盯着这个复用：`compare/or-with-one-unbounded-branch-does-not-count`
+与 `compare/not-does-not-count-as-a-bound`。
+
+### 为什么不用 LAG
+
+`LAG` 取的是<b>上一行</b>，不是<b>上一期</b>。中间有空洞时它静默给错答案 ——
+二月没数据，三月的「上期」就成了一月。所以走自连接（把过滤平移一份再扫）。
+
+（顺带纠正一个更早的措辞：`comparePeriod` 确实要窗口函数，
+但<b>不是</b>因为它和 `scopeAll` 同一套机制 —— 见第二十二轮。）
+
+### 策略开在模型上，理由比 weekStart 多一条
+
+`comparePolicy: strict | lenient`，默认 `strict`。它拦的<b>不是</b>
+「某个分组的上期没数据」（那是真实答案，该给 NULL），而是
+<b>整个对比期一行都没有</b> —— 业务 2025 年才开张却问 2025 各月同比，
+一整列 NULL 被前端当成「0% 增长」画出来。
+
+开在模型上除了 `weekStart` 那条通用理由（不能随请求变），这里还多一层：
+
+> <b>放进请求参数的话，调用方永远可以自己选宽松，那这条保护就等于不存在。
+> 能放松的保护不是保护。</b>
+
+### 三次同一类错：验证脚本的失败判定
+
+这一轮的证伪脚本第一版又报了「Java 全绿」。原因是我按 `mismatch: (\S+) ==>`
+写正则，而各套件的失败文案不一样：
+
+```
+CapabilityConformanceTest   violations mismatch: cap/xxx ==>
+ConformanceTest             violation set mismatch for case: compare/xxx ==>
+```
+
+跟着前缀写正则，换个套件就漏报。现在只认用例名，不认前缀。
+
+> 这是第三次栽在同一个地方了（第十九、二十三轮各一次）。
+> 三次的<b>失败方向都是漏报</b> —— 漏报比误报危险，
+> 因为误报会逼你去看，漏报让你直接收工。
+
+### 还有一次自伤：脏工作区里 `git checkout <file>`
+
+证伪脚本恢复文件时我用了 `git checkout` 去还原 `QueryValidator.java` ——
+而那个文件的改动<b>还没提交</b>，于是我把自己刚写的 `checkCompare` 一起还原掉了。
+
+> 恢复文件要用脚本里存下来的原始内容，不要用 `git checkout` ——
+> 后者的「原始」是索引里的版本，不是你开始改之前的版本。
+
+### 这一刀做到哪
+
+<b>校验侧完整、两个语言对称、四条变异逐条证伪。</b>
+SQL 生成还没做 —— `comparePeriod` 三个方言仍然声明 `unsupported`，
+`CapabilityHonestyTest` 与 `cap/none/*` 继续盯着这句话是真的。
+
 ---
 
 ## 7. 已知的坑（我踩过的）
@@ -1248,6 +1321,8 @@ schema 自己的注释早就写着「校验器只能查结构」——
 | MySQL 8.4 移除了 `--skip-character-set-client-handshake` | 连变量形态也没了，服务端堵不住，只能在 init 脚本里 `SET NAMES utf8mb4` |
 | `mvn exec:java` 用的是本地仓库的 jar | 改完 engine-jdbc 后不 `install` 就起 console，跑的还是旧代码。现象是「代码明明改了但行为没变」。`scripts/console.sh` 里已经带上 install |
 | 字符串断言证明不了 SQL 是对的 | 三个此前全绿的缺陷都是执行用例抓出来的，见 §6 末尾 |
+| **脏工作区里 `git checkout <file>` 会还原掉未提交的改动** | 证伪脚本用它恢复文件，把我刚写完还没提交的检查一起抹了。恢复要用脚本存下的原文 |
+| **失败判定的正则跟着套件走** | 各套件的断言文案不一样，跟着前缀写正则换个套件就<b>漏报</b>。只认用例名 |
 | **「对的模型全绿」证明不了体检器在工作** | 一个把什么都放行的体检器也全绿。必须有一个<b>故意写错且 lint 通过</b>的 fixture |
 | **变异脚本报「全绿」，可能是它自己没跑起来** | 编译失败 → 无测试输出 → 脚本找不到红 → 报通过。判定「没红」之前必须先断言「真的跑了」 |
 | **同一个变异，换个套件量，结论会不一样** | `nullsOrdering` 在 `CapabilityHonestyTest` 里删掉 require 是绿的（那个类不看 warning），在整个套件里是红的。说「量过了」得说清<b>量的是哪个范围</b> |
@@ -1512,7 +1587,7 @@ MaxCompute 那一份仍然只有字符串断言 —— 这是 §8 里那个已�
 |---|---|---|---|
 | 1 | [编目反射器](docs/design/onboarding.md#phases) | ✅ 直接做。验收标准很硬：反射出的草稿必须过现有 lint | 中 |
 | 2 | [控制面重载通知](#owed) | ✅ 直接做（多进程下 A 写完 B 不知道） | 小 |
-| 3 | [`comparePeriod`（同环比）](#window) | ✅ **已拍板**：做成策略，严格=拒绝 / 宽松=NULL | 中 |
+| 3 | [`comparePeriod` 的 SQL 生成](#window) | ✅ 校验侧已完成（§6 第二十五轮），**只差自连接的生成** | 中 |
 | 4 | [异步生命周期](#async) | ✅ **已拍板**：照抄 `ModelStore` —— 接口 + MySQL + Postgres 两个实现 | 中 |
 | 5 | ~~关系体检~~ | ✅ **已做**（§6 第二十四轮） | — |
 | 6 | [`timeFill`（补空洞）](#window) | ✅ 但**先量三个引擎**：日历序列各家机制不同，这条方言分歧最大 | 大 |

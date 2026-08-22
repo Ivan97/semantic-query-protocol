@@ -685,6 +685,8 @@ sqp-grpc-equivalent  INVALID_ARGUMENT
 | `MODEL_FUNCTION_ARG_INVALID` | 实参形态不对：未知字段、引用了另一个计算字段、该给常量却给了字段、JSON 路径超出中性子集、`coalesce` 各分支类型不一、字符常量含引号或反斜杠 |
 | `MODEL_EXPR_TYPE_MISMATCH` | `expr` 算出来的类型与字段声明的 `type` 不符 |
 | `MODEL_EXPR_BINDING_MISSING` | 逐方言原生绑定里没有当前引擎那一份 —— 这个模型装不到该引擎上 |
+| `COMPARE_REQUIRES_TIME_BOUND` | `compare` 没有可平移的时间边界。同环比的做法是把查询的时间过滤按 offset 平移一份再扫一遍 —— 没有时间边界时**平移的是空气**，两期扫的是同一批行，`ratio` 恒等于 1、`delta` 恒等于 0。那不是「算不出来」，是**算出了一个看着完全正常的错答案**，所以校验期就拒 |
+| `COMPARE_TIME_AXIS_AMBIGUOUS` | 模型里多个时间字段都被过滤限定，说不清该平移哪一个。「下单时间」和「入住时间」都被限定时，平移哪一个是**两个不同的问题** —— 挑一个是在替调用方做决定。与 `AmbiguousMeasureException` 同一条裁决：说不清就报错，别猜 |
 | `SCOPE_ALL_AGG_NOT_COMPOSABLE` | `scope=all` 配了 `avg` / `countDistinct`。全量合计是「分组算一遍，再把各组的结果合一次」，而这两个**合不起来**（各组平均的平均不是总体平均，750 vs 666.67）。**刻意不复用 `CAPABILITY_NOT_SUPPORTED`** —— 那个码会让调用方去换个引擎试，而换哪个引擎都一样 |
 | `MODEL_ROLLUP_INCOMPLETE` | 预聚合表缺了表名 / grain / measures。三者缺一它就永远选不中，而**一个不生效的声明比没有声明更糟** —— 作者会以为它在起作用 |
 | `MODEL_ROLLUP_GRAIN_FIELD_UNKNOWN` | 预聚合表按一个不存在的字段分组 |

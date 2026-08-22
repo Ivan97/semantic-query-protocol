@@ -43,7 +43,7 @@ class SqlGenerationTest {
         ModelSpec base = ModelSpecReader.fromPath(conformanceDir().resolve(file));
         return new ModelSpec(base.name(), base.displayName(), base.fields(), base.operators(),
                 base.limits(), null, d.engineSpec(), base.weekStart(), base.physical(),
-                base.grain());
+                base.grain(), base.comparePolicy());
     }
 
     private static Query parse(ModelSpec model, String json) throws Exception {
@@ -159,15 +159,28 @@ class SqlGenerationTest {
                     { "model": "hotel_trade",
                       "select": [ { "kind": "measure", "measure": "gmv", "as": "g",
                                     "compare": { "offset": "P7D" } } ],
+                      "where": { "type": "between", "field": "order_time",
+                                 "lower": { "t": "date", "v": "2026-01-01" },
+                                 "upper": { "t": "date", "v": "2026-12-31" },
+                                 "lowerInclusive": true, "upperInclusive": true },
                       "context": { "tenant": "t", "actor": "a", "purpose": "p" } }
                     """, "compare needs window functions"),
                 new Case("compare-ratio", """
                     { "model": "hotel_trade",
                       "select": [ { "kind": "measure", "measure": "gmv", "as": "g",
                                     "compare": { "offset": "P1Y", "output": "ratio" } } ],
+                      "where": { "type": "between", "field": "order_time",
+                                 "lower": { "t": "date", "v": "2026-01-01" },
+                                 "upper": { "t": "date", "v": "2026-12-31" },
+                                 "lowerInclusive": true, "upperInclusive": true },
                       "context": { "tenant": "t", "actor": "a", "purpose": "p" } }
                     """, "compare needs window functions"))) {
 
+            // 这几条都带了 order_time 的时间边界 —— 不是装饰：
+            // 同环比要求有一个可平移的时间边界（COMPARE_REQUIRES_TIME_BOUND），
+            // 不带的话红的是那条规则，而这几条用例考的是【生成器产不出来就该拒绝】。
+            // 一条用例只考一件事。
+            //
             // 校验期确实放行了 —— 这正是问题所在
             ModelRegistry reg = new ModelRegistry().with(bare);
             ValidationResult vr = new QueryValidator(reg).validate(M.readTree(c.json()));
@@ -428,6 +441,10 @@ class SqlGenerationTest {
                         { "model": "hotel_trade",
                           "select": [ { "kind": "measure", "measure": "gmv",
                                         "compare": { "offset": "P1Y" }, "as": "yoy" } ],
+                          "where": { "type": "between", "field": "order_time",
+                                     "lower": { "t": "date", "v": "2026-01-01" },
+                                     "upper": { "t": "date", "v": "2026-12-31" },
+                                     "lowerInclusive": true, "upperInclusive": true },
                           "context": { "tenant": "t", "actor": "a", "purpose": "p" } }
                         """));
             assertFalse(r.valid(), d.family());

@@ -1892,7 +1892,8 @@
             "target": "/where/operands/0/field"
           }
         ]
-      }    },
+      }
+    },
     {
       "name": "predicate/or-mixed-is-fine-when-the-dimension-is-grouped",
       "query": {
@@ -1939,7 +1940,8 @@
       "expect": {
         "valid": true,
         "violations": []
-      }    },
+      }
+    },
     {
       "name": "predicate/or-mixed-rejected-when-grouped-by-another-dimension",
       "query": {
@@ -2340,7 +2342,7 @@
         ]
       }
     },
-{
+    {
       "name": "valid/fanout-warns-when-a-to-many-dimension-is-projected",
       "note": "投影一个来自一对多关系的维度：必须 join 才取得到那一列，于是事实行被按匹配数复制。每一行单看都对（business 3000 / late 1900 / coupon 1600），但它们的和是 6500，而打过标签的订单去重后只有 4300 —— 结果不是【错的】，是【不可加的】。所以是告警不是拒绝：调用方要的那些行本身没问题。",
       "query": {
@@ -2516,6 +2518,314 @@
       "expect": {
         "valid": true,
         "violations": [],
+        "warnings": []
+      }
+    },
+    {
+      "name": "compare/needs-a-time-bound",
+      "note": "没有任何时间过滤时，两期扫的是同一批行 —— ratio 恒等于 1。那不是算不出来，是算出了一个看着完全正常的错答案，所以校验期就拒",
+      "query": {
+        "model": "hotel_trade",
+        "select": [
+          {
+            "kind": "measure",
+            "measure": "gmv",
+            "compare": {
+              "offset": "P1Y",
+              "output": "ratio"
+            },
+            "as": "yoy"
+          }
+        ],
+        "context": {
+          "tenant": "t",
+          "actor": "a",
+          "purpose": "p"
+        }
+      },
+      "expect": {
+        "valid": false,
+        "violations": [
+          {
+            "code": "COMPARE_REQUIRES_TIME_BOUND",
+            "target": "/select/0/compare"
+          }
+        ],
+        "warnings": []
+      }
+    },
+    {
+      "name": "compare/a-bounded-time-field-is-enough",
+      "note": "有一个时间边界可平移就放行。hotel_trade 没有 engine 块，所以这条只考同环比自己的规则，不掺能力检查",
+      "query": {
+        "model": "hotel_trade",
+        "select": [
+          {
+            "kind": "measure",
+            "measure": "gmv",
+            "compare": {
+              "offset": "P1Y",
+              "output": "ratio"
+            },
+            "as": "yoy"
+          }
+        ],
+        "where": {
+          "type": "between",
+          "field": "order_time",
+          "lower": {
+            "t": "date",
+            "v": "2026-01-01"
+          },
+          "upper": {
+            "t": "date",
+            "v": "2026-12-31"
+          },
+          "lowerInclusive": true,
+          "upperInclusive": true
+        },
+        "context": {
+          "tenant": "t",
+          "actor": "a",
+          "purpose": "p"
+        }
+      },
+      "expect": {
+        "valid": true,
+        "violations": [],
+        "warnings": []
+      }
+    },
+    {
+      "name": "compare/an-equality-bound-also-works",
+      "note": "eq 同样可平移（order_time = 某日 平移后是 = 前一年同日）。判定复用分区裁剪那份 covers()，接受的算子集合是同一个",
+      "query": {
+        "model": "hotel_trade",
+        "select": [
+          {
+            "kind": "measure",
+            "measure": "gmv",
+            "compare": {
+              "offset": "P1D",
+              "output": "delta"
+            },
+            "as": "dod"
+          }
+        ],
+        "where": {
+          "type": "eq",
+          "field": "order_time",
+          "value": {
+            "t": "date",
+            "v": "2026-03-31"
+          }
+        },
+        "context": {
+          "tenant": "t",
+          "actor": "a",
+          "purpose": "p"
+        }
+      },
+      "expect": {
+        "valid": true,
+        "violations": [],
+        "warnings": []
+      }
+    },
+    {
+      "name": "compare/a-non-temporal-bound-does-not-count",
+      "note": "过滤的是城市不是时间 —— 平移不了。字段上的 temporal 标记是判据，不是「名字里有 time」",
+      "query": {
+        "model": "hotel_trade",
+        "select": [
+          {
+            "kind": "measure",
+            "measure": "gmv",
+            "compare": {
+              "offset": "P1Y",
+              "output": "ratio"
+            },
+            "as": "yoy"
+          }
+        ],
+        "where": {
+          "type": "eq",
+          "field": "city",
+          "value": {
+            "t": "string",
+            "v": "北京"
+          }
+        },
+        "context": {
+          "tenant": "t",
+          "actor": "a",
+          "purpose": "p"
+        }
+      },
+      "expect": {
+        "valid": false,
+        "violations": [
+          {
+            "code": "COMPARE_REQUIRES_TIME_BOUND",
+            "target": "/select/0/compare"
+          }
+        ],
+        "warnings": []
+      }
+    },
+    {
+      "name": "compare/or-with-one-unbounded-branch-does-not-count",
+      "note": "OR 有一支不限定时间就等于没限定 —— 复用 covers() 的 OR 规则，分区裁剪那边同一条：有一支不限定就得全扫",
+      "query": {
+        "model": "hotel_trade",
+        "select": [
+          {
+            "kind": "measure",
+            "measure": "gmv",
+            "compare": {
+              "offset": "P1Y",
+              "output": "ratio"
+            },
+            "as": "yoy"
+          }
+        ],
+        "where": {
+          "type": "or",
+          "operands": [
+            {
+              "type": "between",
+              "field": "order_time",
+              "lower": {
+                "t": "date",
+                "v": "2026-01-01"
+              },
+              "upper": {
+                "t": "date",
+                "v": "2026-12-31"
+              },
+              "lowerInclusive": true,
+              "upperInclusive": true
+            },
+            {
+              "type": "eq",
+              "field": "city",
+              "value": {
+                "t": "string",
+                "v": "北京"
+              }
+            }
+          ]
+        },
+        "context": {
+          "tenant": "t",
+          "actor": "a",
+          "purpose": "p"
+        }
+      },
+      "expect": {
+        "valid": false,
+        "violations": [
+          {
+            "code": "COMPARE_REQUIRES_TIME_BOUND",
+            "target": "/select/0/compare"
+          }
+        ],
+        "warnings": []
+      }
+    },
+    {
+      "name": "compare/not-does-not-count-as-a-bound",
+      "note": "NOT 不缩小范围 —— covers() 对 NOT 一律返回 false",
+      "query": {
+        "model": "hotel_trade",
+        "select": [
+          {
+            "kind": "measure",
+            "measure": "gmv",
+            "compare": {
+              "offset": "P1Y",
+              "output": "ratio"
+            },
+            "as": "yoy"
+          }
+        ],
+        "where": {
+          "type": "not",
+          "operand": {
+            "type": "between",
+            "field": "order_time",
+            "lower": {
+              "t": "date",
+              "v": "2026-01-01"
+            },
+            "upper": {
+              "t": "date",
+              "v": "2026-12-31"
+            },
+            "lowerInclusive": true,
+            "upperInclusive": true
+          }
+        },
+        "context": {
+          "tenant": "t",
+          "actor": "a",
+          "purpose": "p"
+        }
+      },
+      "expect": {
+        "valid": false,
+        "violations": [
+          {
+            "code": "COMPARE_REQUIRES_TIME_BOUND",
+            "target": "/select/0/compare"
+          }
+        ],
+        "warnings": []
+      }
+    },
+    {
+      "name": "compare/every-compare-projection-is-reported",
+      "note": "两个同环比投影各报一条 —— 位置分别指到自己那一句上",
+      "query": {
+        "model": "hotel_trade",
+        "select": [
+          {
+            "kind": "measure",
+            "measure": "gmv",
+            "compare": {
+              "offset": "P1Y",
+              "output": "ratio"
+            },
+            "as": "yoy"
+          },
+          {
+            "kind": "measure",
+            "measure": "gmv",
+            "compare": {
+              "offset": "P1M",
+              "output": "delta"
+            },
+            "as": "mom"
+          }
+        ],
+        "context": {
+          "tenant": "t",
+          "actor": "a",
+          "purpose": "p"
+        }
+      },
+      "expect": {
+        "valid": false,
+        "violations": [
+          {
+            "code": "COMPARE_REQUIRES_TIME_BOUND",
+            "target": "/select/0/compare"
+          },
+          {
+            "code": "COMPARE_REQUIRES_TIME_BOUND",
+            "target": "/select/1/compare"
+          }
+        ],
         "warnings": []
       }
     }

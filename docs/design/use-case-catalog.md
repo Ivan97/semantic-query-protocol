@@ -83,7 +83,7 @@ Postgres 的 `date_trunc('week')` 固定从周一 —— 直译会让同一条�
 
 ---
 
-### UC-04 季度/年度复盘与同环比 ⚠️（`compare` 未实现）
+### UC-04 季度/年度复盘与同环比 ⚠️（校验已实现，SQL 生成未实现）
 
 **问的是**：本季度对比去年同期，增长了多少（**绝对值 / 差值 / 比率**三种表达）。
 
@@ -94,12 +94,28 @@ Postgres 的 `date_trunc('week')` 固定从周一 —— 直译会让同一条�
 **产品上要什么**：同环比是**一个开关**，不是让用户自己写两条查询再相减。
 自己相减的版本一定会在时区、闰年、月末对齐这三件事上出错。
 
-**这里最容易静默错的**：偏移之后落在数据范围外。
-去年同期没有数据时，`ratio` 应该是 NULL 还是拒绝？
-**这一条今天还没拍板**，也正是它还没实现的原因之一 ——
-默默给个 0% 是这里最坏的选择。
+**这里最容易静默错的**（两条，第一条比第二条更隐蔽）：
 
-<!-- covers: granularity:quarter, granularity:year, anchor:quarterStart, anchor:yearStart, compareOutput:value, compareOutput:delta, compareOutput:ratio, cap:comparePeriod -->
+**① 没有时间过滤时，同环比恒等于 1。** 同环比的做法是把查询的时间过滤按
+offset 平移一份再扫一遍 —— 没有时间边界时**平移的是空气**，两期扫的是同一批行。
+`ratio` 恒等于 1、`delta` 恒等于 0，而查询成功、图表正常。
+**已在校验期拒**（`COMPARE_REQUIRES_TIME_BOUND`）。
+模型里多个时间字段都被限定时同样拒 —— 平移「下单时间」还是「入住时间」
+是两个不同的问题（`COMPARE_TIME_AXIS_AMBIGUOUS`）。
+
+**② 整个对比期一片空白。** 业务 2025 年才开张却问 2025 各月同比，
+每一行的对比值都是 NULL，前端画出来是一片「0% 增长」。
+这一条由**模型级策略** `comparePolicy` 决定：`strict`（默认）拒绝，
+`lenient` 照常返回 NULL。
+
+> 开在模型上而不是请求上，除了「不能随请求变」那条通用理由，
+> 这里还多一层：**放进请求参数的话，调用方永远可以自己选宽松，
+> 那这条保护就等于不存在。能放松的保护不是保护。**
+
+注意它拦的**不是**「某个分组的上期没数据」—— 那是真实答案，该给 NULL。
+逐行拒绝会让「二月份没生意」把整张报表打挂。
+
+<!-- covers: granularity:quarter, granularity:year, anchor:quarterStart, anchor:yearStart, compareOutput:value, compareOutput:delta, compareOutput:ratio, cap:comparePeriod, model:comparePolicy -->
 
 ---
 

@@ -235,6 +235,6 @@ class RollupSelectionTest {
                 m.rowFilter(), m.engine(), m.weekStart(),
                 new PhysicalBinding(p.table(), p.partitionKeys(), p.alias(),
                         p.relations(), rollups),
-                m.grain());
+                m.grain(), m.comparePolicy());
     }
 }

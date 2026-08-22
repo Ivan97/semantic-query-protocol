@@ -93,6 +93,7 @@ class QueryValidator:
 
         self._fanout(q, model, warnings)
         self._partitions(q, model, v)
+        self._compare(q, model, v)
         self._hints(q, model, v)
 
         return ValidationResult(not v, tuple(v.items), tuple(warnings),
@@ -184,6 +185,43 @@ class QueryValidator:
                 v.add(ErrorCode.PARTITION_FILTER_REQUIRED, target,
                       f'Model "{model.name}" requires a pruning filter on partition field '
                       f'"{pk.field}". Accepted operators: {sorted(PRUNING_OPS)}.')
+
+    # -------------------------------------------------------------- 同环比
+
+    def _compare(self, q: Query, model: ModelSpec, v: Violations) -> None:
+        """同环比必须有一个**可平移的时间边界**，而且只能有一个。
+
+        同环比的做法是把查询的时间过滤按 offset 平移一份再扫一遍。
+        查询里没有任何时间边界时，平移的是空气 —— 两期扫的**是同一批行**，
+        ``ratio`` 恒等于 1、``delta`` 恒等于 0。那不是「算不出来」，
+        是**算出了一个看着完全正常的错答案**，所以在校验期拒。
+
+        多个时间字段都被限定时同样拒：「下单时间」和「入住时间」都被限定，
+        平移哪一个是两个不同的问题。说不清就报错，别猜。
+
+        「谓词树有没有限定这个字段」复用 :func:`covers` —— 分区约束已经回答过
+        一次这个问题，在这里重写一遍等于埋一个两处规则漂移的洞。
+        """
+        sel_base = ptr(ROOT, "select")
+        bounded = [f.name for f in model.fields
+                   if f.temporal and covers(q.where, f.name)]
+
+        for i, proj in enumerate(q.select):
+            # Python 侧把 compare 拍平成两个字段（Java 侧是一个 Compare 记录），
+            # 判据用 compare_offset —— 它是 required，output 有默认值
+            if not isinstance(proj, MeasureProjection) or proj.compare_offset is None:
+                continue
+            target = ptr(ptr_idx(sel_base, i), "compare")
+            if not bounded:
+                v.add(ErrorCode.COMPARE_REQUIRES_TIME_BOUND, target,
+                      "compare needs a time bound to shift: no temporal field of model "
+                      f'"{model.name}" is constrained by the filter. '
+                      "Without one, both periods scan the same rows and the comparison "
+                      "is meaningless (ratio would always be 1).")
+            elif len(bounded) > 1:
+                v.add(ErrorCode.COMPARE_TIME_AXIS_AMBIGUOUS, target,
+                      f"compare cannot tell which time axis to shift: {bounded} "
+                      "are all constrained by the filter. Constrain exactly one.")
 
     # ------------------------------------------------------------ 引擎能力
 

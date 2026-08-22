@@ -108,6 +108,25 @@ public final class ErrorCode {
     public static final String PARTITION_FILTER_REQUIRED = "PARTITION_FILTER_REQUIRED";
 
     // —— 引擎能力 ——
+    /**
+     * {@code compare} 没有可平移的时间边界。
+     *
+     * <p>同环比的做法是把查询的时间过滤按 offset 平移一份再扫一遍。
+     * 查询里没有任何时间边界时，平移的是空气 —— 两期扫的是同一批行，
+     * {@code ratio} 恒等于 1。<b>那是一个看着完全正常的错答案</b>，
+     * 所以在校验期就拒。
+     */
+    public static final String COMPARE_REQUIRES_TIME_BOUND = "COMPARE_REQUIRES_TIME_BOUND";
+
+    /**
+     * 模型里有多个时间字段被过滤，说不清该平移哪一个。
+     *
+     * <p>「下单时间」和「入住时间」都被限定时，同环比平移哪一个是两个不同的问题。
+     * 挑一个是在替调用方做决定，挑错的代价是一份看着完全正常的错结果 ——
+     * 这个仓库对同类问题的一贯裁决是：说不清就报错，别猜。
+     */
+    public static final String COMPARE_TIME_AXIS_AMBIGUOUS = "COMPARE_TIME_AXIS_AMBIGUOUS";
+
     public static final String CAPABILITY_NOT_SUPPORTED = "CAPABILITY_NOT_SUPPORTED";
 
     // —— 模型定义 lint（不是查询错误 —— 这些在模型加载期就该被发现）——

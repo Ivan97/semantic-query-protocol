@@ -105,6 +105,12 @@ class ErrorCode:
     #: 模型声明了必需分区键，但查询没有能裁剪它的谓词。
     PARTITION_FILTER_REQUIRED = "PARTITION_FILTER_REQUIRED"
 
+    #: compare 没有可平移的时间边界 —— 两期扫同一批行，ratio 恒等于 1。
+    #: 那是一个看着完全正常的错答案，所以校验期就拒。
+    COMPARE_REQUIRES_TIME_BOUND = "COMPARE_REQUIRES_TIME_BOUND"
+    #: 多个时间字段都被限定，说不清平移哪一个。说不清就报错，别猜。
+    COMPARE_TIME_AXIS_AMBIGUOUS = "COMPARE_TIME_AXIS_AMBIGUOUS"
+
     # 引擎能力
     CAPABILITY_NOT_SUPPORTED = "CAPABILITY_NOT_SUPPORTED"
 

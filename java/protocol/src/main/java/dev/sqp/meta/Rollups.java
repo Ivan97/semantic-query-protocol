@@ -168,7 +168,7 @@ public final class Rollups {
                 rollup.table(), List.of(), model.physical().alias(), List.of(), List.of());
         return new ModelSpec(model.name(), model.displayName(), model.fields(),
                 model.operators(), model.limits(), model.rowFilter(), model.engine(),
-                model.weekStart(), pb, model.grain());
+                model.weekStart(), pb, model.grain(), model.comparePolicy());
     }
 
     // ------------------------------------------------------------------ walk

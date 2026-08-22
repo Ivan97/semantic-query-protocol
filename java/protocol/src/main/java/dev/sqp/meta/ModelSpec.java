@@ -31,7 +31,8 @@ public record ModelSpec(
         EngineSpec engine,
         WeekStart weekStart,
         PhysicalBinding physical,
-        List<String> grain) {
+        List<String> grain,
+        ComparePolicy comparePolicy) {
 
     public ModelSpec {
         Objects.requireNonNull(name, "ModelSpec.name");
@@ -40,6 +41,8 @@ public record ModelSpec(
         grain     = List.copyOf(grain == null ? List.of() : grain);
         if (limits == null) limits = Limits.NONE;
         if (weekStart == null) weekStart = WeekStart.MONDAY;
+        // 默认严格 —— 与协议里所有其它默认同向。见 ComparePolicy 的类注释
+        if (comparePolicy == null) comparePolicy = ComparePolicy.STRICT;
     }
 
     /**

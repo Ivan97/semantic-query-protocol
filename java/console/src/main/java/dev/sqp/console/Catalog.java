@@ -154,7 +154,7 @@ final class Catalog {
         if (m.hasEngine()) return m;
         return new ModelSpec(m.name(), m.displayName(), m.fields(), m.operators(),
                 m.limits(), m.rowFilter(), d.engineSpec(), m.weekStart(), m.physical(),
-                m.grain());
+                m.grain(), m.comparePolicy());
     }
 
     /**
