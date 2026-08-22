@@ -2,6 +2,7 @@ package dev.sqp.sql;
 
 import dev.sqp.meta.*;
 import dev.sqp.model.*;
+import dev.sqp.validate.QueryValidator;
 
 import java.math.BigDecimal;
 import java.util.*;
@@ -41,11 +42,73 @@ public final class SqlBuilder {
 
     private final Dialect dialect;
 
+    /**
+     * 正在生成<b>上期</b>子查询时的平移；{@code null} 表示当期。
+     *
+     * <p>做成实例字段而不是一路传参：{@code bind} 在谓词递归的最深处，
+     * 从 {@code build} 传到那里要穿过十来个方法签名。而上期子查询本来就是
+     * 「换一套配置再走一遍同样的生成流程」—— 那正是<b>另一个实例</b>的形状。
+     *
+     * @param axisField 时间轴字段名（校验器保证有且只有一个）
+     * @param offset    ISO-8601 时长
+     * @param forward   与 {@code Compare.forward} 同义：false 表示对比期在过去
+     */
+    private record PeriodShift(String axisField, String offset, boolean forward) {}
+
+    private final PeriodShift shift;
+
     public SqlBuilder(Dialect dialect) {
-        this.dialect = Objects.requireNonNull(dialect);
+        this(dialect, null);
     }
 
+    private SqlBuilder(Dialect dialect, PeriodShift shift) {
+        this.dialect = Objects.requireNonNull(dialect);
+        this.shift = shift;
+    }
+
+    /** 当期子查询的别名。 */
+    private static final String CUR = "sqp_cur";
+
+    /** 第 i 个对比期子查询的别名 —— 同比与环比可以并列，所以不止一个。 */
+    private static String prevAlias(int i) { return "sqp_prev" + i; }
+
     public SqlStatement build(Query q, ModelSpec model) {
+        List<Compare> periods = comparePeriods(q);
+        if (!periods.isEmpty()) return compareStatement(q, model, periods);
+
+        List<Object> params = new ArrayList<>();
+        String sql = inner(q, model, params, true);
+        return new SqlStatement(dialect.preamble(q.options().hints()), sql, params);
+    }
+
+    /**
+     * 查询里出现过的<b>互不相同</b>的对比期。
+     *
+     * <p>同比与环比并列（{@code P1Y} 与 {@code P1M}）是常见需求，
+     * 所以这里不是「取唯一那个」，是<b>去重后逐个生成一个子查询</b>。
+     * 只支持一个是实现方便，而实现方便不是拒绝一个正当需求的理由。
+     */
+    private static List<Compare> comparePeriods(Query q) {
+        List<Compare> out = new ArrayList<>();
+        for (Projection p : q.select()) {
+            if (p instanceof Projection.Measure m && m.compare() != null) {
+                boolean seen = out.stream().anyMatch(
+                        c -> c.offset().equals(m.compare().offset())
+                             && c.forward() == m.compare().forward());
+                if (!seen) out.add(m.compare());
+            }
+        }
+        return out;
+    }
+
+    /**
+     * 一条扁平的聚合语句。
+     *
+     * @param withTail ORDER BY 与分页要不要拼在这里。
+     *                 同环比会把它降格成子查询，那两样得留到外层 ——
+     *                 排在子查询里既不保证顺序，分页也会把上期的行提前切掉。
+     */
+    private String inner(Query q, ModelSpec model, List<Object> params, boolean withTail) {
         // 预聚合选表。选中之后把 query 与 model 一起改写成「就是在查那张表」——
         // 于是下面每一行都不需要知道预聚合这回事。
         // 选不中就是 null，走明细表；选表规则见 Rollups.select。
@@ -56,7 +119,6 @@ public final class SqlBuilder {
         Rollup rollup = Rollups.select(q, model);
         if (rollup != null) model = Rollups.rewrite(model, rollup);
 
-        List<Object> params = new ArrayList<>();
         StringBuilder sql = new StringBuilder();
 
         Map<String, List<Projection.Measure>> projected = projectedMeasures(q);
@@ -109,6 +171,12 @@ public final class SqlBuilder {
             // HAVING 作用在聚合结果上 —— 度量要展开成【它在 select 里的那个表达式】
             sql.append("\nHAVING ").append(join(havings, model, params, projected, true));
         }
+        if (withTail) appendTail(q, sql, params);
+        return sql.toString();
+    }
+
+    /** ORDER BY 与分页。当期/上期都不带，只有最外层带。 */
+    private void appendTail(Query q, StringBuilder sql, List<Object> params) {
         if (!q.orderBy().isEmpty()) {
             List<String> terms = new ArrayList<>();
             for (OrderBy o : q.orderBy()) {
@@ -118,8 +186,164 @@ public final class SqlBuilder {
         }
         String page = dialect.pagination(q.page(), params);
         if (!page.isEmpty()) sql.append("\n ").append(page);
+    }
 
+    // ---------------------------------------------------------------- 同环比
+
+    /**
+     * 同环比：<b>当期 LEFT JOIN 上期</b>。
+     *
+     * <pre>{@code
+     * SELECT sqp_cur."ds", sqp_cur."g",
+     *        CASE WHEN sqp_prev0."yoy" IS NULL OR sqp_prev0."yoy" = 0 THEN NULL
+     *             ELSE sqp_cur."yoy" / sqp_prev0."yoy" END AS "yoy"
+     *   FROM ( <当期> ) sqp_cur
+     *   LEFT JOIN ( <上期：过滤回移、桶标签前移> ) sqp_prev0
+     *     ON sqp_cur."ds" = sqp_prev0."ds"
+     * }</pre>
+     *
+     * <h2>为什么不用 LAG</h2>
+     *
+     * <p>{@code LAG} 取的是<b>上一行</b>，不是<b>上一期</b>。中间有空洞时
+     * 它静默给错答案 —— 二月没数据，三月的「上期」就成了一月。
+     * 而且偏移不是粒度的整数倍时它根本表达不了。
+     *
+     * <h2>两半平移，两个地方</h2>
+     *
+     * <table border="1">
+     *   <caption>上期子查询与当期的差别</caption>
+     *   <tr><th>哪一半</th><th>怎么移</th><th>在哪</th></tr>
+     *   <tr><td>过滤边界</td><td>回移 offset</td>
+     *       <td><b>Java 里算好当参数绑</b> —— 零方言分歧</td></tr>
+     *   <tr><td>时间轴的桶标签</td><td>前移 offset，好与当期对齐</td>
+     *       <td>{@code Dialect.shift}，绕不开 SQL 日期算术</td></tr>
+     * </table>
+     *
+     * <h2>LEFT 不是 INNER</h2>
+     *
+     * <p>上期没有对应行时当期那一行<b>必须留下</b>，对比值为 NULL ——
+     * 用 INNER 的话「去年这个月没生意」会让今年这个月<b>整行消失</b>，
+     * 而消失的行不会报错。
+     */
+    private SqlStatement compareStatement(Query q, ModelSpec model, List<Compare> periods) {
+        String axis = timeAxis(q, model);
+        List<Object> params = new ArrayList<>();
+        StringBuilder sql = new StringBuilder();
+
+        sql.append("SELECT ").append(outerSelectList(q, periods));
+        sql.append("\n  FROM (\n").append(indent(inner(q, model, params, false)))
+           .append("\n  ) ").append(CUR);
+
+        for (int i = 0; i < periods.size(); i++) {
+            Compare c = periods.get(i);
+            SqlBuilder prev = new SqlBuilder(dialect,
+                    new PeriodShift(axis, c.offset(), c.forward()));
+            sql.append("\n  LEFT JOIN (\n")
+               .append(indent(prev.inner(q, model, params, false)))
+               .append("\n  ) ").append(prevAlias(i))
+               .append(" ON ").append(joinOn(q, prevAlias(i)));
+        }
+
+        appendTail(q, sql, params);
         return new SqlStatement(dialect.preamble(q.options().hints()), sql.toString(), params);
+    }
+
+    /**
+     * 被过滤限定住的时间字段，有且只有一个。
+     *
+     * <p>校验器（{@code COMPARE_REQUIRES_TIME_BOUND} /
+     * {@code COMPARE_TIME_AXIS_AMBIGUOUS}）已经保证了这一点。
+     * 这里<b>把那个保证变成断言</b> —— 走到这里说明查询绕过了校验，
+     * 而此时静默挑一个的后果是一份看着完全正常的错结果。
+     */
+    private static String timeAxis(Query q, ModelSpec model) {
+        List<String> bounded = new ArrayList<>();
+        for (FieldSpec f : model.fields()) {
+            if (f.temporal() && QueryValidator.covers(q.where(), f.name())) {
+                bounded.add(f.name());
+            }
+        }
+        if (bounded.size() != 1) {
+            throw new IllegalArgumentException(
+                    "compare needs exactly one bounded temporal field to shift, found "
+                    + bounded + "; QueryValidator should have refused this query.");
+        }
+        return bounded.get(0);
+    }
+
+    /** 外层的投影：维度与普通度量取当期，同环比按 output 组合两边。 */
+    private String outerSelectList(Query q, List<Compare> periods) {
+        List<String> cols = new ArrayList<>();
+        for (Projection p : q.select()) {
+            String as = p instanceof Projection.Dimension d ? d.as()
+                                                            : ((Projection.Measure) p).as();
+            String col = dialect.quote(as);
+            if (p instanceof Projection.Measure m && m.compare() != null) {
+                int i = indexOf(periods, m.compare());
+                String c = CUR + "." + col;
+                String b = prevAlias(i) + "." + col;
+                cols.add(compareExpr(m.compare(), c, b) + " AS " + col);
+            } else {
+                cols.add(CUR + "." + col + " AS " + col);
+            }
+        }
+        return String.join(", ", cols);
+    }
+
+    /**
+     * 三种输出，按 {@code docs/semantics.md §2.2}。
+     *
+     * <p>{@code B} 为 0 或 NULL 时 {@code ratio} 与 {@code delta} <b>一律 NULL</b>
+     * （§2.3）—— 不是 Infinity、不是 0、不是报错。这一条必须由生成器保证，
+     * 因为各引擎对除零的默认行为完全不同：MySQL 返 NULL，
+     * <b>Postgres 直接抛 division_by_zero</b>。不显式挡住的话，
+     * 同一条查询在一个引擎上返回结果、在另一个上失败。
+     *
+     * <p>（{@code delta} 在 B=0 时也判 NULL 看着别扭 —— C−0 数学上是 C。
+     * 但规范就是这么写的，而规范是契约。要改得先改 {@code docs/semantics.md}。）
+     */
+    private static String compareExpr(Compare c, String cur, String prev) {
+        return switch (c.output()) {
+            case VALUE -> prev;
+            case DELTA -> guard(prev, cur + " - " + prev);
+            case RATIO -> guard(prev, cur + " / " + prev);
+        };
+    }
+
+    private static String guard(String prev, String expr) {
+        return "CASE WHEN " + prev + " IS NULL OR " + prev + " = 0 THEN NULL ELSE "
+                + expr + " END";
+    }
+
+    private static int indexOf(List<Compare> periods, Compare c) {
+        for (int i = 0; i < periods.size(); i++) {
+            if (periods.get(i).offset().equals(c.offset())
+                    && periods.get(i).forward() == c.forward()) return i;
+        }
+        throw new IllegalStateException("compare period not registered: " + c);
+    }
+
+    /**
+     * 连接条件：所有维度别名逐个相等。
+     *
+     * <p>一个维度都没有时（整表一个总计）两边各只有一行，条件写作
+     * {@code 1 = 1}。这不是协议里被禁掉的那种「恒真谓词」——
+     * 那条禁的是<b>查询语言里</b>的过滤器绕过原语；这里是生成出来的连接条件，
+     * 而且非它不可：用 CROSS JOIN 的话上期整个没数据时当期那一行也会消失。
+     */
+    private String joinOn(Query q, String alias) {
+        List<String> parts = new ArrayList<>();
+        for (Projection p : q.select()) {
+            if (p instanceof Projection.Dimension d) {
+                String col = dialect.quote(d.as());
+                parts.add(CUR + "." + col + " = " + alias + "." + col);
+            }
+        }
+        return parts.isEmpty() ? "1 = 1" : String.join(" AND ", parts);
+    }
+
+    private static String indent(String sql) {
+        return "    " + sql.replace("\n", "\n    ");
     }
 
     // ---------------------------------------------------------------- select
@@ -132,6 +356,17 @@ public final class SqlBuilder {
             switch (p) {
                 case Projection.Dimension d -> {
                     String expr = column(model, d.field());
+                    // 上期子查询里，【时间轴那一维】的桶标签要前移 offset，
+                    // 好与当期对齐：2024-01 的那一行贴上 2025-01 的标签。
+                    //
+                    // 只移时间轴这一个字段 —— 模型里其它时间维（比如入住时间）
+                    // 在这里只是分组键，移了就变成另一个问题了。
+                    //
+                    // 先移再截断，不是先截断再移：先截断会把「2024-01-31 + P1M」
+                    // 这类钳位发生在错误的值上。
+                    if (shift != null && d.field().equals(shift.axisField())) {
+                        expr = dialect.shift(expr, shift.offset(), !shift.forward());
+                    }
                     // 互斥由校验器保证（DATE_PART_WITH_GRANULARITY），这里不会两个都进
                     if (d.granularity() != null) {
                         expr = dialect.truncate(expr, d.granularity(), model.weekStart());
@@ -150,7 +385,12 @@ public final class SqlBuilder {
     }
 
     /**
-     * 这个生成器表达不了的三样东西，一律拒绝而不是悄悄不生成。
+     * 这个生成器表达不了的东西，一律拒绝而不是悄悄不生成。
+     *
+     * <p>曾经是三样（{@code fill} / {@code compare} / {@code scope=all}），
+     * <b>现在只剩 {@code fill} 一样</b> —— 另外两样已经实现了。
+     * 这段注释每次都要跟着改：一个「拒绝清单」里留着已经能做的东西，
+     * 会让下一个人以为那件事做不了。
      *
      * <p>正常情况下校验期就拦住了 —— 两个方言都把它们声明为 {@code unsupported}。
      * 但那条检查在<b>模型没有引擎画像时整体跳过</b>，于是它们能走到这里。
@@ -177,15 +417,13 @@ public final class SqlBuilder {
                             + "series with holes and no error.");
                 }
             }
-            case Projection.Measure m -> {
-                if (m.compare() != null) {
-                    throw new IllegalArgumentException(
-                            "compare needs window functions this builder does not emit; projection \""
-                            + m.as() + "\" asked for a period comparison. Dropping it would leave "
-                            + "a column that the schema still advertises.");
-                }
-
-            }
+            // 度量那一侧现在没有产不出来的东西了：
+            //   compare  已实现（自连接，见 compareStatement）
+            //   scopeAll 已实现（窗口函数）
+            // 留着这个空分支而不是删掉 switch 的这一支 —— sealed 接口上的
+            // switch 少一支就编译不过，而「编译不过」正是下次加投影形态时
+            // 应该发生的事
+            case Projection.Measure m -> { }
         }
     }
 
@@ -687,13 +925,55 @@ public final class SqlBuilder {
      * {@link Dialect#quote} 的引号翻倍。见 {@code docs/dialect.md#alias-escaping}。
      */
     private String bind(Literal l, ModelSpec model, String field, List<Object> params) {
+        // 上期子查询：时间轴上的字面量回移 offset。分区键那条路也要移 ——
+        // 不移的话上期会去扫当期的那些分区，扫到的是同一批行
+        boolean onAxis = shift != null && field.equals(shift.axisField());
+        Literal effective = l;
+        if (onAxis) {
+            Object v = shifted(l, model);
+            effective = l instanceof Literal.Timestamp
+                    ? new Literal.Timestamp((String) v) : new Literal.Date((String) v);
+        }
         PartitionKey pk = partitionKey(model, field);
         if (pk != null) {
-            params.add(dialect.formatPartitionValue(pk, l));
+            params.add(dialect.formatPartitionValue(pk, effective));
             return "?";
         }
-        params.add(value(l, model));
+        params.add(onAxis ? value(effective, model) : value(l, model));
         return "?";
+    }
+
+    /**
+     * 上期子查询里，时间轴上的字面量要<b>回移</b> offset。
+     *
+     * <p>这一半刻意<b>不走 SQL 日期算术</b>：字面量本来就是绑参进去的，
+     * 在 Java 里用同一套钳位规则算好，三个引擎零分歧。
+     * 只有桶标签绕不开 {@link Dialect#shift}。
+     *
+     * <p>非时间字面量落在时间轴字段上（模型写错了）会<b>抛</b>而不是原样透传 ——
+     * 原样透传的后果是上期与当期扫同一批行，`ratio` 恒等于 1。
+     */
+    private Object shifted(Literal l, ModelSpec model) {
+        String iso = shift.forward() ? shift.offset() : negate(shift.offset());
+        return switch (l) {
+            case Literal.Date d -> RelativeTimeEvaluator.applyDuration(
+                    java.time.LocalDate.parse(d.v()).atStartOfDay(java.time.ZoneOffset.UTC), iso)
+                    .toLocalDate().toString();
+            case Literal.Timestamp t -> RelativeTimeEvaluator.applyDuration(
+                    java.time.OffsetDateTime.parse(t.v()).toZonedDateTime(), iso)
+                    .toOffsetDateTime().toString();
+            case Literal.Relative r -> RelativeTimeEvaluator.applyDuration(
+                    RelativeTimeEvaluator.evaluate(r, model.weekStart()), iso)
+                    .toLocalDate().toString();
+            default -> throw new IllegalArgumentException(
+                    "compare cannot shift a non-temporal literal on the time axis \""
+                    + shift.axisField() + "\": " + l
+                    + "; leaving it unshifted would make both periods scan the same rows.");
+        };
+    }
+
+    private static String negate(String iso) {
+        return iso.startsWith("-") ? iso.substring(1) : "-" + iso;
     }
 
     private Object value(Literal l, ModelSpec model) {

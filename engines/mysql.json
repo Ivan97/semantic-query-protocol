@@ -4,7 +4,7 @@
     "nullsOrdering": "emulated",
     "caseInsensitiveMatch": "native",
     "filteredMeasure": "native",
-    "comparePeriod": "unsupported",
+    "comparePeriod": "native",
     "scopeAll": "native",
     "timeFill": "unsupported",
     "orPredicate": "native",

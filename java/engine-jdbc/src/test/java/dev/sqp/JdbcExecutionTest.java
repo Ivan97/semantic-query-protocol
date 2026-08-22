@@ -741,4 +741,63 @@ class JdbcExecutionTest {
         }
         return rows;
     }
+    /**
+     * {@code comparePolicy=strict}：<b>整个对比期一行都没有</b>时拒绝。
+     *
+     * <p>与 {@code compare/lenient-returns-nulls-for-an-empty-period} 配对 ——
+     * 同一条查询、同一批数据，只有模型上那一句声明不同：
+     *
+     * <pre>
+     *   hotel_trade          comparePolicy 缺省 = strict  → COMPARE_PERIOD_NO_DATA
+     *   hotel_trade_lenient  comparePolicy = lenient      → 照常返回，对比列全 NULL
+     * </pre>
+     *
+     * <p><b>没有这一对，两种策略可以被实现成同一件事而两条用例都绿。</b>
+     *
+     * <p>写在这里而不是写进 {@code execution-cases.json}：那个文件的 expect
+     * 是「schema + rows」，表达不了「期望一个错误码」。
+     *
+     * <h2>它拦的不是「某个分组没上期」</h2>
+     *
+     * <p>{@code compare/mom-value-*} 那条里 2026-01 的对比值就是 NULL
+     * （上期 2025-12 没数据），而它<b>照常返回</b> —— 那是真实答案。
+     * 逐行拒绝会让「二月份没生意」把整张报表打挂。
+     */
+    @org.junit.jupiter.api.Test
+    void strictComparePolicyRefusesAnEntirelyEmptyComparisonPeriod() throws Exception {
+        org.junit.jupiter.api.Assumptions.assumeTrue(unavailableReason() == null,
+                () -> "引擎不可用，跳过: " + unavailableReason());
+
+        ModelSpec strict = ModelSpecReader.fromPath(
+                conformanceDir().resolve("model.hotel_trade.json"));
+        assertEquals(dev.sqp.meta.ComparePolicy.STRICT, strict.comparePolicy(),
+                "缺省就该是严格 —— 与协议里所有其它默认同向");
+
+        // seed 数据全在 2026 年，所以 P1Y 的对比期一行都没有
+        ValidationResult vr = new QueryValidator(new ModelRegistry().with(strict))
+                .validate(M.readTree("""
+                    { "model": "hotel_trade",
+                      "select": [ { "kind": "dimension", "field": "order_time",
+                                    "granularity": "month", "as": "ds" },
+                                  { "kind": "measure", "measure": "gmv", "as": "y",
+                                    "compare": { "offset": "P1Y", "output": "value" } } ],
+                      "where": { "type": "between", "field": "order_time",
+                                 "lower": { "t": "date", "v": "2026-01-01" },
+                                 "upper": { "t": "date", "v": "2026-03-31" },
+                                 "lowerInclusive": true, "upperInclusive": true },
+                      "context": { "tenant": "t", "actor": "a", "purpose": "p" } }
+                    """));
+        assertTrue(vr.valid(), () -> "校验期不该拒: " + vr.violations());
+
+        for (Engine e : ENGINES) {
+            JdbcExecutor ex = JdbcExecutor.forUrl(e.url(), e.user(), e.password(),
+                    dialectOf(e.family()));
+            QueryResponse resp = ex.execute(vr.query(), strict, "strict-test");
+            assertNotNull(resp.error(), () -> e.family() + ": 严格策略下整期空白必须拒");
+            assertEquals("COMPARE_PERIOD_NO_DATA", resp.error().code(), e.family());
+            assertTrue(resp.error().message().contains("y"),
+                    () -> e.family() + ": 报错要说清是哪一列: " + resp.error().message());
+        }
+    }
+
 }

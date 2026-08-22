@@ -42,7 +42,7 @@ public final class MaxComputeDialect implements Dialect {
                     Capability.OR_PREDICATE,          CapabilitySupport.NATIVE,
                     Capability.NOT_PREDICATE,         CapabilitySupport.NATIVE,
                     Capability.CURSOR_PAGINATION,     CapabilitySupport.NATIVE,
-                    Capability.COMPARE_PERIOD,        CapabilitySupport.UNSUPPORTED,
+                    Capability.COMPARE_PERIOD,        CapabilitySupport.NATIVE,
                     Capability.TIME_FILL,             CapabilitySupport.UNSUPPORTED)),
             new EnumMap<>(Map.of(
                     Fn.JSON_EXTRACT, CapabilitySupport.NATIVE,
@@ -62,6 +62,20 @@ public final class MaxComputeDialect implements Dialect {
     @Override public EngineSpec engineSpec() { return SPEC; }
 
     @Override public String quote(String id) { return "`" + id.replace("`", "``") + "`"; }
+
+    @Override
+    public String shift(String col, String iso, boolean forward) {
+        String out = col;
+        for (Durations.Step s : Durations.steps(iso, !forward)) {
+            String unit = switch (s.unit()) {
+                case MONTHS  -> "mm";
+                case DAYS    -> "dd";
+                case SECONDS -> "ss";
+            };
+            out = "DATEADD(" + out + ", " + s.amount() + ", \'" + unit + "\')";
+        }
+        return out;
+    }
 
     @Override
     public String truncate(String col, Granularity g, WeekStart weekStart) {

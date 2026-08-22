@@ -28,7 +28,7 @@ public final class MySqlDialect implements Dialect {
                     Capability.OR_PREDICATE,          CapabilitySupport.NATIVE,
                     Capability.NOT_PREDICATE,         CapabilitySupport.NATIVE,
                     Capability.CURSOR_PAGINATION,     CapabilitySupport.NATIVE,
-                    Capability.COMPARE_PERIOD,        CapabilitySupport.UNSUPPORTED,
+                    Capability.COMPARE_PERIOD,        CapabilitySupport.NATIVE,
                     Capability.TIME_FILL,             CapabilitySupport.UNSUPPORTED)),
             new EnumMap<>(Map.of(
                     Fn.JSON_EXTRACT, CapabilitySupport.NATIVE,
@@ -49,6 +49,21 @@ public final class MySqlDialect implements Dialect {
     @Override public EngineSpec engineSpec() { return SPEC; }
 
     @Override public String quote(String id) { return "`" + id.replace("`", "``") + "`"; }
+
+    @Override
+    public String shift(String col, String iso, boolean forward) {
+        String out = col;
+        for (Durations.Step s : Durations.steps(iso, !forward)) {
+            String unit = switch (s.unit()) {
+                case MONTHS  -> "MONTH";
+                case DAYS    -> "DAY";
+                case SECONDS -> "SECOND";
+            };
+            // 负量直接写进 INTERVAL —— MySQL 接受 INTERVAL -1 MONTH
+            out = "DATE_ADD(" + out + ", INTERVAL " + s.amount() + " " + unit + ")";
+        }
+        return out;
+    }
 
     @Override
     public String truncate(String col, Granularity g, WeekStart weekStart) {

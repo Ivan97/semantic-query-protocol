@@ -5073,6 +5073,389 @@
           ]
         ]
       }
+    },
+    {
+      "name": "compare/mom-value-is-the-previous-period",
+      "why": "output=value 直接给上期的值。2026-01 的上期是 2025-12，没数据 → NULL；02 的上期是 01 = 4900；03 的上期是 02 = 1300。【第一行的 NULL 不触发 strict 拒绝】——那是真实答案，拒的只有「整期一行都没有」",
+      "model": "hotel_trade",
+      "dialects": [
+        "mysql",
+        "postgres"
+      ],
+      "query": {
+        "model": "hotel_trade",
+        "select": [
+          {
+            "kind": "dimension",
+            "field": "order_time",
+            "granularity": "month",
+            "as": "ds"
+          },
+          {
+            "kind": "measure",
+            "measure": "gmv",
+            "as": "cur"
+          },
+          {
+            "kind": "measure",
+            "measure": "gmv",
+            "compare": {
+              "offset": "P1M",
+              "output": "value"
+            },
+            "as": "prev"
+          }
+        ],
+        "where": {
+          "type": "between",
+          "field": "order_time",
+          "lower": {
+            "t": "date",
+            "v": "2026-01-01"
+          },
+          "upper": {
+            "t": "date",
+            "v": "2026-03-31"
+          },
+          "lowerInclusive": true,
+          "upperInclusive": true
+        },
+        "orderBy": [
+          {
+            "ref": "ds",
+            "direction": "asc"
+          }
+        ],
+        "page": {
+          "limit": 10
+        }
+      },
+      "expect": {
+        "schema": [
+          {
+            "name": "ds",
+            "kind": "dimension",
+            "type": "date"
+          },
+          {
+            "name": "cur",
+            "kind": "measure",
+            "type": "decimal",
+            "unit": "CNY",
+            "displayName": "成交金额",
+            "scale": 2,
+            "roundingMode": "HALF_UP"
+          },
+          {
+            "name": "prev",
+            "kind": "measure",
+            "type": "decimal",
+            "unit": "CNY",
+            "displayName": "成交金额",
+            "scale": 2,
+            "roundingMode": "HALF_UP"
+          }
+        ],
+        "rows": [
+          [
+            "2026-01-01",
+            "4900.00",
+            null
+          ],
+          [
+            "2026-02-01",
+            "1300.00",
+            "4900.00"
+          ],
+          [
+            "2026-03-01",
+            "1300.00",
+            "1300.00"
+          ]
+        ]
+      }
+    },
+    {
+      "name": "compare/mom-delta-is-current-minus-previous",
+      "why": "delta = C − B。2026-02 是 1300 − 4900 = -3600，03 是 1300 − 1300 = 0。【0 与 NULL 是两回事】：03 真的持平，01 是没有上期",
+      "model": "hotel_trade",
+      "dialects": [
+        "mysql",
+        "postgres"
+      ],
+      "query": {
+        "model": "hotel_trade",
+        "select": [
+          {
+            "kind": "dimension",
+            "field": "order_time",
+            "granularity": "month",
+            "as": "ds"
+          },
+          {
+            "kind": "measure",
+            "measure": "gmv",
+            "compare": {
+              "offset": "P1M",
+              "output": "delta"
+            },
+            "as": "d"
+          }
+        ],
+        "where": {
+          "type": "between",
+          "field": "order_time",
+          "lower": {
+            "t": "date",
+            "v": "2026-01-01"
+          },
+          "upper": {
+            "t": "date",
+            "v": "2026-03-31"
+          },
+          "lowerInclusive": true,
+          "upperInclusive": true
+        },
+        "orderBy": [
+          {
+            "ref": "ds",
+            "direction": "asc"
+          }
+        ],
+        "page": {
+          "limit": 10
+        }
+      },
+      "expect": {
+        "schema": [
+          {
+            "name": "ds",
+            "kind": "dimension",
+            "type": "date"
+          },
+          {
+            "name": "d",
+            "kind": "measure",
+            "type": "decimal",
+            "unit": "CNY",
+            "displayName": "成交金额",
+            "scale": 2,
+            "roundingMode": "HALF_UP"
+          }
+        ],
+        "rows": [
+          [
+            "2026-01-01",
+            null
+          ],
+          [
+            "2026-02-01",
+            "-3600.00"
+          ],
+          [
+            "2026-03-01",
+            "0.00"
+          ]
+        ]
+      }
+    },
+    {
+      "name": "compare/mom-ratio-is-a-multiple-not-a-growth-rate",
+      "why": "ratio = C ÷ B，按 docs/semantics.md §2.2 是【倍数】不是增长率 —— 2026-03 持平，所以是 1 而不是 0。增长率 = ratio − 1，调用方自己算。另外 ratio 的 unit 是 null：倍数无量纲，原样继承 CNY 会让前端把「0.27 倍」渲染成「0.27 元」。两个引擎的商标度不同（6 位 vs 20 位），所以走 expectBy",
+      "model": "hotel_trade",
+      "dialects": [
+        "mysql",
+        "postgres"
+      ],
+      "query": {
+        "model": "hotel_trade",
+        "select": [
+          {
+            "kind": "dimension",
+            "field": "order_time",
+            "granularity": "month",
+            "as": "ds"
+          },
+          {
+            "kind": "measure",
+            "measure": "gmv",
+            "compare": {
+              "offset": "P1M",
+              "output": "ratio"
+            },
+            "as": "r"
+          }
+        ],
+        "where": {
+          "type": "between",
+          "field": "order_time",
+          "lower": {
+            "t": "date",
+            "v": "2026-01-01"
+          },
+          "upper": {
+            "t": "date",
+            "v": "2026-03-31"
+          },
+          "lowerInclusive": true,
+          "upperInclusive": true
+        },
+        "orderBy": [
+          {
+            "ref": "ds",
+            "direction": "asc"
+          }
+        ],
+        "page": {
+          "limit": 10
+        }
+      },
+      "expect": {
+        "schema": [
+          {
+            "name": "ds",
+            "kind": "dimension",
+            "type": "date"
+          },
+          {
+            "name": "r",
+            "kind": "measure",
+            "type": "decimal",
+            "displayName": "成交金额",
+            "scale": 6,
+            "roundingMode": "HALF_UP"
+          }
+        ],
+        "rows": [
+          [
+            "2026-01-01",
+            null
+          ],
+          [
+            "2026-02-01",
+            "0.265306"
+          ],
+          [
+            "2026-03-01",
+            "1.000000"
+          ]
+        ]
+      },
+      "expectBy": {
+        "postgres": {
+          "schema": [
+            {
+              "name": "ds",
+              "kind": "dimension",
+              "type": "date"
+            },
+            {
+              "name": "r",
+              "kind": "measure",
+              "type": "decimal",
+              "displayName": "成交金额",
+              "scale": 20,
+              "roundingMode": "HALF_UP"
+            }
+          ],
+          "rows": [
+            [
+              "2026-01-01",
+              null
+            ],
+            [
+              "2026-02-01",
+              "0.26530612244897959184"
+            ],
+            [
+              "2026-03-01",
+              "1.00000000000000000000"
+            ]
+          ]
+        }
+      }
+    },
+    {
+      "name": "compare/lenient-returns-nulls-for-an-empty-period",
+      "why": "【与 strict 那条配对】：同一条查询在 comparePolicy=strict 的模型上被拒（COMPARE_PERIOD_NO_DATA，见 JdbcExecutionTest），在 lenient 上照常返回、对比列全是 NULL。没有这一对，两种策略可以被实现成同一件事而全绿。seed 数据全在 2026 年，所以 P1Y 的对比期一行都没有。另外这一列【没有 scale 与 roundingMode】—— 标度是从送出去的值里数出来的，而这一列全是 NULL，一个数字都没有，自然数不出标度。硬填一个 scale 就是在无中生有地自述",
+      "model": "hotel_trade_lenient",
+      "dialects": [
+        "mysql",
+        "postgres"
+      ],
+      "query": {
+        "model": "hotel_trade_lenient",
+        "select": [
+          {
+            "kind": "dimension",
+            "field": "order_time",
+            "granularity": "month",
+            "as": "ds"
+          },
+          {
+            "kind": "measure",
+            "measure": "gmv",
+            "compare": {
+              "offset": "P1Y",
+              "output": "value"
+            },
+            "as": "y"
+          }
+        ],
+        "where": {
+          "type": "between",
+          "field": "order_time",
+          "lower": {
+            "t": "date",
+            "v": "2026-01-01"
+          },
+          "upper": {
+            "t": "date",
+            "v": "2026-03-31"
+          },
+          "lowerInclusive": true,
+          "upperInclusive": true
+        },
+        "orderBy": [
+          {
+            "ref": "ds",
+            "direction": "asc"
+          }
+        ],
+        "page": {
+          "limit": 10
+        }
+      },
+      "expect": {
+        "schema": [
+          {
+            "name": "ds",
+            "kind": "dimension",
+            "type": "date"
+          },
+          {
+            "name": "y",
+            "kind": "measure",
+            "type": "decimal",
+            "unit": "CNY",
+            "displayName": "成交金额"
+          }
+        ],
+        "rows": [
+          [
+            "2026-01-01",
+            null
+          ],
+          [
+            "2026-02-01",
+            null
+          ],
+          [
+            "2026-03-01",
+            null
+          ]
+        ]
+      }
     }
   ]
 }

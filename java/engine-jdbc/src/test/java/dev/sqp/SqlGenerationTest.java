@@ -155,31 +155,18 @@ class SqlGenerationTest {
                                     "fill": { "mode": "zero" } } ],
                       "context": { "tenant": "t", "actor": "a", "purpose": "p" } }
                     """, "fill needs window functions"),
-                new Case("compare", """
+                new Case("fill-data-bounds", """
                     { "model": "hotel_trade",
-                      "select": [ { "kind": "measure", "measure": "gmv", "as": "g",
-                                    "compare": { "offset": "P7D" } } ],
-                      "where": { "type": "between", "field": "order_time",
-                                 "lower": { "t": "date", "v": "2026-01-01" },
-                                 "upper": { "t": "date", "v": "2026-12-31" },
-                                 "lowerInclusive": true, "upperInclusive": true },
+                      "select": [ { "kind": "dimension", "field": "order_time",
+                                    "granularity": "month", "as": "ds",
+                                    "fill": { "mode": "previous", "range": "dataBounds" } } ],
                       "context": { "tenant": "t", "actor": "a", "purpose": "p" } }
-                    """, "compare needs window functions"),
-                new Case("compare-ratio", """
-                    { "model": "hotel_trade",
-                      "select": [ { "kind": "measure", "measure": "gmv", "as": "g",
-                                    "compare": { "offset": "P1Y", "output": "ratio" } } ],
-                      "where": { "type": "between", "field": "order_time",
-                                 "lower": { "t": "date", "v": "2026-01-01" },
-                                 "upper": { "t": "date", "v": "2026-12-31" },
-                                 "lowerInclusive": true, "upperInclusive": true },
-                      "context": { "tenant": "t", "actor": "a", "purpose": "p" } }
-                    """, "compare needs window functions"))) {
+                    """, "fill needs window functions"))) {
 
-            // 这几条都带了 order_time 的时间边界 —— 不是装饰：
-            // 同环比要求有一个可平移的时间边界（COMPARE_REQUIRES_TIME_BOUND），
-            // 不带的话红的是那条规则，而这几条用例考的是【生成器产不出来就该拒绝】。
-            // 一条用例只考一件事。
+            // 【本轮删掉了两条 compare 用例】：它们现在产得出来了。
+            // 但光删是不够的 —— 删掉「反面」不等于换上了「正面」：
+            // 把实现改回「一律拒绝 compare」，这条用例照样全绿。
+            // 正面那一半在 compareIsProducibleWithoutAnEngineProfile。
             //
             // 校验期确实放行了 —— 这正是问题所在
             ModelRegistry reg = new ModelRegistry().with(bare);
@@ -193,6 +180,60 @@ class SqlGenerationTest {
             assertTrue(e.getMessage().contains(c.expected()),
                     () -> c.name() + " 的报错要说清是哪一样东西: " + e.getMessage());
         }
+    }
+
+    /**
+     * {@code compare} 在<b>没有引擎画像</b>的模型上产得出来，而且长着自连接的样子。
+     *
+     * <p>这条是上一条的<b>正面</b>。上一条断言「产不出来的东西一律拒绝」，
+     * 而把 compare 从它的清单里删掉之后，<b>实现改回「一律拒绝」它照样全绿</b> ——
+     * 一条不变量有正反两面时，删掉反面那一半不等于换成了正面那一半。
+     *
+     * <p>断言到 SQL 文本这一层是刻意的：结果对不对由执行用例在两个引擎上验，
+     * 这里要钉住的是<b>形状</b> —— 走的是自连接而不是 {@code LAG}。
+     * {@code LAG} 也能让某些用例出正确的数，但它取的是「上一行」不是「上一期」，
+     * 中间有空洞时会静默给错答案。
+     */
+    @Test
+    void compareIsProducibleWithoutAnEngineProfileAndUsesASelfJoin() throws Exception {
+        ModelSpec bare = ModelSpecReader.fromPath(
+                conformanceDir().resolve("model.hotel_trade.json"));
+        assertFalse(bare.hasEngine(), "这条用例的前提是模型没有引擎画像");
+        ValidationResult vr = new QueryValidator(new ModelRegistry().with(bare))
+                .validate(M.readTree("""
+                    { "model": "hotel_trade",
+                      "select": [ { "kind": "dimension", "field": "order_time",
+                                    "granularity": "month", "as": "ds" },
+                                  { "kind": "measure", "measure": "gmv", "as": "yoy",
+                                    "compare": { "offset": "P1Y", "output": "ratio" } } ],
+                      "where": { "type": "between", "field": "order_time",
+                                 "lower": { "t": "date", "v": "2026-01-01" },
+                                 "upper": { "t": "date", "v": "2026-12-31" },
+                                 "lowerInclusive": true, "upperInclusive": true },
+                      "context": { "tenant": "t", "actor": "a", "purpose": "p" } }
+                    """));
+        assertTrue(vr.valid(), () -> "校验期不该拒: " + vr.violations());
+
+        SqlStatement st = assertDoesNotThrow(
+                () -> new SqlBuilder(new MySqlDialect()).build(vr.query(), bare),
+                "compare 现在产得出来了");
+        String sql = st.sql();
+
+        assertTrue(sql.contains("LEFT JOIN"),
+                () -> "上期取不到值时当期那一行必须留下 —— INNER 会让整行消失:\n" + sql);
+        assertTrue(sql.contains("sqp_cur") && sql.contains("sqp_prev0"),
+                () -> "自连接的两侧都要在:\n" + sql);
+        assertTrue(sql.contains("INTERVAL 12 MONTH"),
+                () -> "上期的桶标签要前移 P1Y = 12 个月，好与当期对齐:\n" + sql);
+        assertTrue(sql.contains("IS NULL OR") && sql.contains("= 0 THEN NULL"),
+                () -> "B 为 0 或 NULL 时 ratio 必须是 NULL（semantics.md §2.3）——"
+                        + "Postgres 的除零是【抛异常】，不挡住的话同一条查询"
+                        + "在一个引擎上返回结果、在另一个上失败:\n" + sql);
+
+        // 过滤边界回移了一年，而且是【绑参】不是拼进 SQL 文本
+        assertTrue(st.parameters().contains("2025-01-01")
+                        && st.parameters().contains("2025-12-31"),
+                () -> "上期的过滤边界要回移一年: " + st.parameters());
     }
 
     /**
@@ -430,21 +471,22 @@ class SqlGenerationTest {
     @Test
     void declaredCapabilitiesGateWhatTheBuilderEverSees() throws Exception {
         // comparePeriod 两个方言都声明 unsupported —— 校验期就拒绝，
-        // SqlBuilder 因此永远见不到 compare，不必为它写生成逻辑。
+        // 【本轮改过】：comparePeriod 已经实现并改声明 native，
+        // 于是这条用例换成 timeFill —— 它是最后一个还产不出来的能力。
+        // 留着一条「声明 unsupported 的能力，校验器会挡在生成器之前」的用例
+        // 本身仍然有意义，只是那个能力换了一个。
         for (Dialect d : List.of(new MySqlDialect(), new MaxComputeDialect())) {
             assertEquals(CapabilitySupport.UNSUPPORTED,
-                    d.engineSpec().support(Capability.COMPARE_PERIOD), d.family());
+                    d.engineSpec().support(Capability.TIME_FILL), d.family());
 
             ModelSpec model = modelFor(d, false);
             ValidationResult r = new QueryValidator(new ModelRegistry().with(model))
                     .validate(M.readTree("""
                         { "model": "hotel_trade",
-                          "select": [ { "kind": "measure", "measure": "gmv",
-                                        "compare": { "offset": "P1Y" }, "as": "yoy" } ],
-                          "where": { "type": "between", "field": "order_time",
-                                     "lower": { "t": "date", "v": "2026-01-01" },
-                                     "upper": { "t": "date", "v": "2026-12-31" },
-                                     "lowerInclusive": true, "upperInclusive": true },
+                          "select": [ { "kind": "dimension", "field": "order_time",
+                                        "granularity": "day",
+                                        "fill": { "mode": "zero", "range": "queryBounds" },
+                                        "as": "ds" } ],
                           "context": { "tenant": "t", "actor": "a", "purpose": "p" } }
                         """));
             assertFalse(r.valid(), d.family());

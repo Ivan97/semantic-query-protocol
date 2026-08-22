@@ -15,7 +15,7 @@
       "scopeAll": "native",
       "cursorPagination": "native",
       "caseInsensitiveMatch": "unsupported",
-      "comparePeriod": "unsupported"
+      "comparePeriod": "native"
     },
     "hints": [
       {

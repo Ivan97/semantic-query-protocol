@@ -97,7 +97,7 @@ conformance/
   lint-cases.json             模型定义 lint    67 条
   hash-cases.json             规范形式与指纹    9 条
                                        合计  231 条
-  execution-cases.json        执行           78 条 × 2 个引擎（仅 Java）
+  execution-cases.json        执行           82 条 × 2 个引擎（仅 Java）
 ```
 
 另有两处**不进用例但同样承重**的契约：

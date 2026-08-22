@@ -1,9 +1,11 @@
 package dev.sqp.jdbc;
 
 import dev.sqp.api.*;
+import dev.sqp.meta.ComparePolicy;
 import dev.sqp.meta.FieldSpec;
 import dev.sqp.meta.Measures;
 import dev.sqp.meta.ModelSpec;
+import dev.sqp.model.CompareOutput;
 import dev.sqp.model.Projection;
 import dev.sqp.model.Query;
 import dev.sqp.model.ValueType;
@@ -112,6 +114,19 @@ public final class JdbcExecutor implements QueryExecutor {
                 // 不在 ResultSetMetaData 里（见 describePrecision 的说明）
                 schema = describePrecision(schema, columns, dialect.roundingMode());
                 long rows = columns.isEmpty() ? 0 : columns.get(0).size();
+
+                List<String> blank = comparePeriodsWithNoData(query, model, schema, columns);
+                if (!blank.isEmpty()) {
+                    return QueryResponse.failed(queryId, null, new SqpError(
+                            "COMPARE_PERIOD_NO_DATA", ErrorCategory.INVALID_REQUEST,
+                            "The comparison period is empty for " + blank
+                            + ": every row's comparison value is NULL, which means the "
+                            + "shifted window falls entirely outside the data. "
+                            + "Model \"" + model.name() + "\" declares comparePolicy=strict. "
+                            + "Either ask about a period that has data, or declare "
+                            + "comparePolicy=lenient to get NULLs instead.",
+                            null, false, queryId));
+                }
                 long elapsedMs = (System.nanoTime() - startedAt) / 1_000_000;
 
                 // 满页即认为可能还有下一页。游标怎么编是方言的事，
@@ -217,6 +232,62 @@ public final class JdbcExecutor implements QueryExecutor {
      * <p>这个洞一直在，只是<b>没有任何执行用例走到过</b> ——
      * 52 条里一条都没用过 count。做预聚合时第一次考它，它立刻就红了。
      */
+    /**
+     * 严格策略下，<b>整个对比期一行数据都没有</b>的那些投影。
+     *
+     * <h2>拦的是什么，不拦的是什么</h2>
+     *
+     * <pre>
+     *   某个分组的上期没数据   → 真实答案，给 NULL。【不拦】
+     *   整个对比期一行都没有   → 问题本身问错了。      【拦】
+     * </pre>
+     *
+     * <p>逐行拒绝会让「二月份没生意」把整张报表打挂，那不是保护是骚扰。
+     * 而整期空白的后果是<b>一整列 NULL 被前端当成 0，画出来是一片「0% 增长」</b> ——
+     * 没有任何报错，图表看着完全正常。
+     *
+     * <h2>为什么只能在执行之后判</h2>
+     *
+     * <p>「去年这个时候有没有数据」是<b>数据的性质</b>，不是查询的性质。
+     * 校验器看不见数据，所以这一条注定是执行期的判定 ——
+     * 这不违反「Validate 要能预测 Submit」：那条说的是<b>查询形态</b>上的可预测，
+     * 而数据依赖的失败（字节预算、超时）本来就都在执行期。
+     *
+     * <h2>空结果集不算</h2>
+     *
+     * <p>当期一行都没有时（过滤太窄），谈不上「对比期空白」——
+     * 那是另一件事，而且它已经如实地返回了零行。
+     */
+    static List<String> comparePeriodsWithNoData(Query query, ModelSpec model,
+                                                 List<ColumnSchema> schema,
+                                                 List<Column> columns) {
+        if (model.comparePolicy() != ComparePolicy.STRICT) return List.of();
+        if (columns.isEmpty() || columns.get(0).size() == 0) return List.of();
+
+        List<String> out = new ArrayList<>();
+        for (Projection p : query.select()) {
+            if (!(p instanceof Projection.Measure m) || m.compare() == null) continue;
+            int idx = indexOfColumn(schema, m.as());
+            if (idx < 0) continue;
+            // NULL 在 Column 里是【平行的 nulls 布尔列表】，值那一侧是空串 ——
+            // 第一版我写的是 values().allMatch(Objects::isNull)，那个判据
+            // 永远不成立，于是这个闸门【一次都不会触发】。
+            // 探针跑出来「本该拒绝却返回了行」才发现。
+            List<Boolean> nulls = columns.get(idx).nulls();
+            if (!nulls.isEmpty() && nulls.stream().allMatch(Boolean::booleanValue)) {
+                out.add(m.as());
+            }
+        }
+        return out;
+    }
+
+    private static int indexOfColumn(List<ColumnSchema> schema, String name) {
+        for (int i = 0; i < schema.size(); i++) {
+            if (schema.get(i).name().equals(name)) return i;
+        }
+        return -1;
+    }
+
     private static List<ColumnSchema> schemaOf(Query query, ModelSpec model) {
         List<ColumnSchema> out = new ArrayList<>();
         for (Projection p : query.select()) {
@@ -226,14 +297,25 @@ public final class JdbcExecutor implements QueryExecutor {
             };
             FieldSpec f = model.field(field).orElseThrow(
                     () -> new IllegalStateException("字段不在模型中: " + field));
-            // 两种「输出类型不是字段声明类型」的投影：时间分量抽取、计数聚合
+            // 三种「输出不是字段声明的那个东西」的投影：
+            //   时间分量抽取  hourOfDay 是整数，不是时间戳
+            //   计数聚合      count 是行数，没有单位
+            //   ratio 同环比  【倍数是无量纲的】—— 1300/4900 不是 0.27 元
+            //
+            // 最后一条是这一轮补的：ratio 原样继承了字段的 unit=CNY，
+            // 前端照着自述会把「0.27 倍」渲染成「0.27 元」。
+            // 自述撒谎和结果算错一样糟，而且更难发现 —— 数字是对的。
+            //
+            // delta 与 value 【保留】单位：差值和上期值都还是钱。
             boolean extracted = p instanceof Projection.Dimension d && d.datePart() != null;
             boolean counted = p instanceof Projection.Measure m
                     && Measures.aggOf(m, model) != null && Measures.aggOf(m, model).countsRows();
+            boolean ratio = p instanceof Projection.Measure m2 && m2.compare() != null
+                    && m2.compare().output() == CompareOutput.RATIO;
             boolean intAndUnitless = extracted || counted;
             out.add(new ColumnSchema(p.as(), f.kind(),
                     intAndUnitless ? ValueType.INT : f.type(),
-                    intAndUnitless ? null : f.unit(),
+                    intAndUnitless || ratio ? null : f.unit(),
                     f.displayName()));
         }
         return out;

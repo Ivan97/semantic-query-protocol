@@ -25,8 +25,8 @@ gRPC 服务端 + HTTP 网关 + SQL 方言层 + 跨语言一致性套件。
 ## 2. 当前状态
 
 ```
-Java   850 项测试   Python 527 项测试   全绿
-309 条一致性用例（231 条跨语言 + 78 条执行，执行侧跑两个引擎）
+Java   860 项测试   Python 528 项测试   全绿
+313 条一致性用例（231 条跨语言 + 82 条执行，执行侧跑两个引擎）
 94 个错误码 / 7 个告警码，93 个被用例覆盖（未覆盖的只有 OFFSET_EXCEEDS_MAX，见 §8）
 Java 拆成四个 Maven 模块，依赖单向
 ```
@@ -43,7 +43,7 @@ Java 拆成四个 Maven 模块，依赖单向
 | 分区裁剪约束 | ✅ |
 | 模型定义 lint | ✅ 双语言 |
 | SQL 方言层 | ✅ **仅 Java**（MySQL / Postgres / MaxCompute） |
-| **JDBC 执行器** | ✅ 接 MySQL 与 Postgres 两个引擎，78 条用例各跑两遍 |
+| **JDBC 执行器** | ✅ 接 MySQL 与 Postgres 两个引擎，82 条用例各跑两遍 |
 | **计算字段（`expr`）** | ✅ 双语言。列别名 + 中性函数闭集 7 个 + 逐方言原生绑定逃生口 + 7 条装载期 lint |
 | **控制台服务端** | ✅ 开发用，非生产组件（无鉴权、无限流、只绑回环） |
 | **React 前端** | ✅ 构建通过、契约对齐、端点逐个验证过，界面也被人眼看过一遍（见下） |
@@ -165,7 +165,7 @@ python3 scripts/check-usecases.py # 用例目录对 schema 推导出的协议面
 schema/          JSON Schema —— 可执行契约，不是文档摆设
 engines/         引擎画像，由 Java Dialect 导出
 proto/sqp/v1/    protobuf 定义 + gRPC 服务
-conformance/     231 条跨语言用例 + 78 条执行用例 + 10 个模型 fixture   ← 核心资产
+conformance/     231 条跨语言用例 + 82 条执行用例 + 11 个模型 fixture   ← 核心资产
 java/            四个 Maven 模块（见 §2）
   protocol/        协议层。不知道任何引擎的存在
   sdk/             接口与信封 DTO
@@ -1310,6 +1310,96 @@ ConformanceTest             violation set mismatch for case: compare/xxx ==>
 SQL 生成还没做 —— `comparePeriod` 三个方言仍然声明 `unsupported`，
 `CapabilityHonestyTest` 与 `cap/none/*` 继续盯着这句话是真的。
 
+### 第二十六轮：同环比落地 —— 自连接，以及一个「永不生效的闸门」
+
+`comparePeriod` 是协议里最后一个没实现的查询特性。做法是<b>当期 LEFT JOIN 上期</b>：
+
+```
+SELECT sqp_cur."ds", CASE WHEN sqp_prev0."yoy" IS NULL OR sqp_prev0."yoy" = 0
+                          THEN NULL ELSE sqp_cur."yoy" / sqp_prev0."yoy" END AS "yoy"
+  FROM ( 当期 ) sqp_cur
+  LEFT JOIN ( 上期：过滤回移、桶标签前移 ) sqp_prev0
+    ON sqp_cur."ds" = sqp_prev0."ds"
+```
+
+<b>不用 `LAG`</b>：它取的是「上一行」不是「上一期」——
+二月没数据，三月的「上期」就成了一月，而且偏移不是粒度整数倍时它根本表达不了。
+
+<b>LEFT 不是 INNER</b>：上期取不到值时当期那一行必须留下。用 INNER 的话
+「去年这个月没生意」会让今年这个月<b>整行消失</b>，而消失的行不会报错。
+
+### 两半平移，落在两个地方
+
+| 哪一半 | 怎么移 | 在哪 |
+|---|---|---|
+| 过滤边界 | 回移 offset | <b>Java 里算好当参数绑</b> —— 零方言分歧 |
+| 时间轴的桶标签 | 前移 offset，与当期对齐 | `Dialect.shift`，绕不开 SQL 日期算术 |
+
+第一半是这一轮最省事的一个决定：字面量本来就走绑参，相对时间本来就在生成期
+求值，于是「回移一年」在 Java 里用现成的钳位规则算完即可，三个引擎一个字都不用改。
+<b>只有桶标签绕不开</b> —— 那才加了 `Dialect.shift` 这一个新原语。
+
+拆时长时刻意做成「先月、再日、最后秒」三步，与 `Period.plus` 的分组方式一致：
+它<b>不是</b>逐单位依次加，而是先把年月合成总月数。不一致的话平移后的桶标签
+与 Java 算出来的过滤边界会错开一个桶 —— <b>数字全都在，而且全都是错的</b>。
+
+### 一个永不生效的闸门
+
+`comparePolicy` 的执行期判据第一版写作
+`columns.get(i).values().stream().allMatch(Objects::isNull)`。
+
+而 `Column` 里 NULL 是用<b>平行的 `nulls` 布尔列表</b>表示的，值那一侧是空串。
+所以那个判据<b>永远不成立</b>，闸门一次都不会触发。
+
+它不是被测试抓到的 —— 是我跑探针时看到「本该拒绝却返回了行」才发现。
+> <b>「声明了没人执行」这件事，可以发生在实现内部</b>：
+> 字段有了、分支写了、代码也跑了，只是那个条件永远是 false。
+> 这个 worktree 就叫 declared-but-unenforced，而我在它里面又造了一个。
+
+### `ratio` 带着 CNY
+
+顺手抓到的：`ratio` 原样继承了字段的 `unit: CNY`。倍数是无量纲的 ——
+前端照着自述会把「0.27 倍」渲染成<b>「0.27 元」</b>。
+
+> 自述撒谎和结果算错一样糟，<b>而且更难发现：数字本身是对的</b>。
+
+与第二十轮那次（`count` 报成 DECIMAL 带单位）是同一类。
+
+### 钳位会让两个桶并成一个
+
+`2024-01-29 + P1M` 与 `2024-01-31 + P1M` 都是 `2024-02-29` ——
+上期这两天会合并成同一个桶。这不是取巧，是日历算术的固有结果，
+换成「不钳位」会让 `2024-01-31 + P1M` 无解。写进
+[语义细则 §2.6](docs/semantics.md#compare-policy)，<b>知道它存在比假装它不存在好</b>。
+
+### 翻声明的连锁
+
+`comparePeriod` 从三个方言的 `unsupported` 翻成 `native` 之后，
+四处用例连锁失败 —— 每一处都是<b>该失败的</b>：
+
+| 失败的 | 为什么 | 怎么改 |
+|---|---|---|
+| `CapabilityHonestyTest` | 声明 native 而校验器拒（探测查询没带时间边界） | 探测查询补时间边界 |
+| `cap/compare-unsupported` | 靠 maxcompute 声明 unsupported，那句话不成立了 | 改打在「什么都不支持」的画像上 |
+| `cap/multiple-...-all-reported` | 少了第二个能力问题 | 换成同样不支持的 `ignoreCase` |
+| `SqlGenerationTest` 两条 | 断言 compare 产不出来 | 删掉，<b>并补上正面那一半</b> |
+
+最后一条是第二十二轮的教训在起作用：删掉「反面」不等于换上了「正面」。
+新增的 `compareIsProducibleWithoutAnEngineProfileAndUsesASelfJoin`
+断言 SQL 里真的有 `LEFT JOIN` / `sqp_prev0` / `INTERVAL 12 MONTH` / 除零守卫，
+把实现改回「一律拒绝」它就红。
+
+### strict 与 lenient 必须成对
+
+`compare/lenient-returns-nulls-for-an-empty-period`（照常返回、全 NULL）与
+`strictComparePolicyRefusesAnEntirelyEmptyComparisonPeriod`（拒绝）
+是<b>同一条查询、同一批数据</b>，只有模型上那一句声明不同。
+
+> 没有这一对，两种策略可以被实现成同一件事而两条用例都绿。
+
+五条变异逐条证伪：INNER 替 LEFT、过滤不回移、桶标签不前移、除零不挡、
+strict 不生效 —— 每一条都有用例变红。
+
 ---
 
 ## 7. 已知的坑（我踩过的）
@@ -1321,6 +1411,8 @@ SQL 生成还没做 —— `comparePeriod` 三个方言仍然声明 `unsupported
 | MySQL 8.4 移除了 `--skip-character-set-client-handshake` | 连变量形态也没了，服务端堵不住，只能在 init 脚本里 `SET NAMES utf8mb4` |
 | `mvn exec:java` 用的是本地仓库的 jar | 改完 engine-jdbc 后不 `install` 就起 console，跑的还是旧代码。现象是「代码明明改了但行为没变」。`scripts/console.sh` 里已经带上 install |
 | 字符串断言证明不了 SQL 是对的 | 三个此前全绿的缺陷都是执行用例抓出来的，见 §6 末尾 |
+| **闸门可以「写了但永远不触发」** | `comparePolicy` 的判据用 `values().allMatch(Objects::isNull)`，而 NULL 在 `Column` 里是平行的 `nulls` 布尔列表，值那一侧是空串。条件恒假，闸门一次都没跑过 |
+| **结果自述会撒谎，而数字是对的** | `ratio` 继承了 `unit: CNY`，前端会把「0.27 倍」渲染成「0.27 元」。比算错更难发现 |
 | **脏工作区里 `git checkout <file>` 会还原掉未提交的改动** | 证伪脚本用它恢复文件，把我刚写完还没提交的检查一起抹了。恢复要用脚本存下的原文 |
 | **失败判定的正则跟着套件走** | 各套件的断言文案不一样，跟着前缀写正则换个套件就<b>漏报</b>。只认用例名 |
 | **「对的模型全绿」证明不了体检器在工作** | 一个把什么都放行的体检器也全绿。必须有一个<b>故意写错且 lint 通过</b>的 fixture |
@@ -1587,7 +1679,7 @@ MaxCompute 那一份仍然只有字符串断言 —— 这是 §8 里那个已�
 |---|---|---|---|
 | 1 | [编目反射器](docs/design/onboarding.md#phases) | ✅ 直接做。验收标准很硬：反射出的草稿必须过现有 lint | 中 |
 | 2 | [控制面重载通知](#owed) | ✅ 直接做（多进程下 A 写完 B 不知道） | 小 |
-| 3 | [`comparePeriod` 的 SQL 生成](#window) | ✅ 校验侧已完成（§6 第二十五轮），**只差自连接的生成** | 中 |
+| 3 | ~~`comparePeriod`~~ | ✅ **已做完**（§6 第二十五、二十六轮）—— 协议里最后一个未实现的查询特性 | — |
 | 4 | [异步生命周期](#async) | ✅ **已拍板**：照抄 `ModelStore` —— 接口 + MySQL + Postgres 两个实现 | 中 |
 | 5 | ~~关系体检~~ | ✅ **已做**（§6 第二十四轮） | — |
 | 6 | [`timeFill`（补空洞）](#window) | ✅ 但**先量三个引擎**：日历序列各家机制不同，这条方言分歧最大 | 大 |
@@ -1663,7 +1755,7 @@ bash scripts/console.sh
 | | 真正要的是 | 状态 |
 |---|---|---|
 | `scopeAll` | 窗口函数 | ✅ |
-| `comparePeriod` | 窗口函数（`LAG` 或自连接） | 未做 |
+| `comparePeriod` | <b>自连接</b>（不是 `LAG`，见 §6 第二十六轮） | ✅ |
 | `timeFill` | **造出不存在的行**（`generate_series` / 递归 CTE） | 未做，且**是另一套机制** |
 
 `comparePeriod` 的范围：偏移量算术（`P1Y` / `P7D`）、两种输出（`ratio` / `delta`）、

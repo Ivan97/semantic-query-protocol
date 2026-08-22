@@ -34,7 +34,7 @@ public final class PostgresDialect implements Dialect {
                     Capability.OR_PREDICATE,          CapabilitySupport.NATIVE,
                     Capability.NOT_PREDICATE,         CapabilitySupport.NATIVE,
                     Capability.CURSOR_PAGINATION,     CapabilitySupport.NATIVE,
-                    Capability.COMPARE_PERIOD,        CapabilitySupport.UNSUPPORTED,
+                    Capability.COMPARE_PERIOD,        CapabilitySupport.NATIVE,
                     Capability.TIME_FILL,             CapabilitySupport.UNSUPPORTED)),
             // 闭集里的七个全部原生。splitPart 正是 MySQL 那侧 unsupported 的那一个 ——
             // 有一个引擎有、另一个没有，「函数三态」才有东西可证伪
@@ -78,6 +78,23 @@ public final class PostgresDialect implements Dialect {
      * Postgres 给 {@code 2026-01-01 00:00:00}。<b>方言应当产出模型声明的那个类型</b>，
      * 而不是把引擎的内部形态泄漏给调用方。HOUR 例外：那个粒度本来就要保留时分。
      */
+    @Override
+    public String shift(String col, String iso, boolean forward) {
+        String out = col;
+        for (Durations.Step s : Durations.steps(iso, !forward)) {
+            String unit = switch (s.unit()) {
+                case MONTHS  -> "month";
+                case DAYS    -> "day";
+                case SECONDS -> "second";
+            };
+            // 【逐步加而不是合成一个 interval】：Postgres 的
+            // interval \'1 mon 15 day\' 是先月后日，正好与 Java 侧一致 ——
+            // 但那是它的内部顺序，不是写法保证的。逐步加把顺序写在明面上。
+            out = "(" + out + " + INTERVAL \'" + s.amount() + " " + unit + "\')";
+        }
+        return out;
+    }
+
     @Override
     public String truncate(String col, Granularity g, WeekStart weekStart) {
         return switch (g) {

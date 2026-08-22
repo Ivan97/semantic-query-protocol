@@ -127,6 +127,22 @@ public interface Dialect {
         return "'" + s.replace("\\", "\\\\").replace("'", "''") + "'";
     }
 
+    /**
+     * 按 ISO-8601 时长平移一个时间表达式。
+     *
+     * <p>同环比要把<b>上期的桶标签</b>平移到当期的位置上，好让两边对得齐。
+     * 过滤边界那一半不走这里 —— 那些是字面量，在 Java 里算好当参数绑，
+     * 零方言分歧。<b>只有桶标签绕不开 SQL 里的日期算术。</b>
+     *
+     * <p>实现必须按 {@link Durations#steps} 给出的顺序逐步施加：
+     * 先月、再日、最后秒。顺序或分组变了，钳位结果就与 Java 侧算出来的
+     * 过滤边界对不上 —— 后果是当期与上期<b>错开一个桶</b>，
+     * 数字全都在，而且全都是错的。
+     *
+     * @param forward true 往后移，false 往前回溯
+     */
+    String shift(String columnExpr, String isoDuration, boolean forward);
+
     /** 时间截断到粒度起始。 */
     String truncate(String columnExpr, Granularity granularity, dev.sqp.meta.WeekStart weekStart);
 

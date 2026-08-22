@@ -137,9 +137,15 @@ class CapabilityHonestyTest {
             "select": [{"kind":"dimension","field":"city","as":"c"},
                        {"kind":"measure","measure":"gmv","scope":"all","as":"total"}]""");
 
+        // 时间边界不是装饰：同环比要有一个可平移的时间边界，
+        // 不带的话红的是 COMPARE_REQUIRES_TIME_BOUND，而这里考的是能力声明
         USES.put(Capability.COMPARE_PERIOD, """
             "select": [{"kind":"measure","measure":"gmv","as":"yoy",
-                        "compare":{"offset":"P1Y","output":"ratio"}}]""");
+                        "compare":{"offset":"P1Y","output":"ratio"}}],
+            "where": {"type":"between","field":"order_time",
+                      "lower":{"t":"date","v":"2026-01-01"},
+                      "upper":{"t":"date","v":"2026-12-31"},
+                      "lowerInclusive":true,"upperInclusive":true}""");
 
         USES.put(Capability.TIME_FILL, """
             "select": [{"kind":"dimension","field":"order_time","granularity":"day",

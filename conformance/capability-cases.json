@@ -162,7 +162,7 @@
     {
       "name": "cap/compare-unsupported",
       "query": {
-        "model": "hotel_trade_mc",
+        "model": "hotel_trade_none",
         "select": [
           {
             "kind": "measure",
@@ -203,7 +203,8 @@
           }
         ],
         "warnings": []
-      }
+      },
+      "why": "声明 unsupported 就必须被拒。【本轮改过模型】：原本打在 maxcompute 上，而 comparePeriod 在三个方言上都已经实现并改声明 native，于是换到「什么都不支持」的画像上 —— 用例考的事情没变"
     },
     {
       "name": "cap/filtered-measure-is-native",
@@ -352,13 +353,16 @@
           {
             "kind": "measure",
             "measure": "gmv",
-            "compare": {
-              "offset": "P1Y",
-              "output": "ratio"
-            },
             "as": "yoy"
           }
         ],
+        "where": {
+          "type": "like",
+          "field": "note",
+          "pattern": "%a%",
+          "escape": "\\",
+          "ignoreCase": true
+        },
         "orderBy": [
           {
             "ref": "yoy",
@@ -366,20 +370,6 @@
             "nulls": "first"
           }
         ],
-        "where": {
-          "type": "between",
-          "field": "order_time",
-          "lower": {
-            "t": "date",
-            "v": "2026-01-01"
-          },
-          "upper": {
-            "t": "date",
-            "v": "2026-12-31"
-          },
-          "lowerInclusive": true,
-          "upperInclusive": true
-        },
         "context": {
           "tenant": "t",
           "actor": "a",
@@ -395,7 +385,7 @@
           },
           {
             "code": "CAPABILITY_NOT_SUPPORTED",
-            "target": "/select/1/compare"
+            "target": "/where/ignoreCase"
           }
         ],
         "warnings": [
@@ -404,7 +394,8 @@
             "target": "/orderBy/0/nulls"
           }
         ]
-      }
+      },
+      "why": "一次报全部能力问题，不是报第一个就停。【本轮换过第二个问题】：原本用的是 compare，而 comparePeriod 在 maxcompute 上已经改声明 native，换成同样不支持的 ignoreCase —— 用例考的事情没变：两条 unsupported 加一条 emulated 必须一起出现"
     },
     {
       "name": "cap/no-engine-block-means-no-capability-check",
