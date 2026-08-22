@@ -685,6 +685,15 @@ sqp-grpc-equivalent  INVALID_ARGUMENT
 | `MODEL_FUNCTION_ARG_INVALID` | 实参形态不对：未知字段、引用了另一个计算字段、该给常量却给了字段、JSON 路径超出中性子集、`coalesce` 各分支类型不一、字符常量含引号或反斜杠 |
 | `MODEL_EXPR_TYPE_MISMATCH` | `expr` 算出来的类型与字段声明的 `type` 不符 |
 | `MODEL_EXPR_BINDING_MISSING` | 逐方言原生绑定里没有当前引擎那一份 —— 这个模型装不到该引擎上 |
+| `MODEL_ROLLUP_INCOMPLETE` | 预聚合表缺了表名 / grain / measures。三者缺一它就永远选不中，而**一个不生效的声明比没有声明更糟** —— 作者会以为它在起作用 |
+| `MODEL_ROLLUP_GRAIN_FIELD_UNKNOWN` | 预聚合表按一个不存在的字段分组 |
+| `MODEL_ROLLUP_GRAIN_NOT_A_DIMENSION` | 预聚合表按一个指标分组 |
+| `MODEL_ROLLUP_GRAIN_COMPUTED` | 预聚合表按**计算字段**分组。它的原料列在那张表里不存在 —— 生成的 SQL 会引用一个不在那儿的列。**更糟的是 `expr.column` 那种改名映射**：列名碰巧存在，值却是另一回事 |
+| `MODEL_ROLLUP_MEASURE_UNKNOWN` | 预聚合表声明的度量在模型里不存在 |
+| `MODEL_ROLLUP_MEASURE_NOT_A_MEASURE` | 预聚合表把一个维度声明成了度量列 |
+| `MODEL_ROLLUP_AGG_MISSING` | 某一列没说自己存的是哪种聚合。**没有默认值是刻意的**：一列 `gmv_x` 到底是和还是最大值只有作者知道，猜错了是静默算错 |
+| `MODEL_ROLLUP_AGG_NOT_ROLLABLE` | 声明了 `avg` / `countDistinct` —— 它们**上卷不了**（实测 750 vs 666.67、3 vs 9），存下来也永远用不上。直接拒绝而不是静默忽略 |
+| `MODEL_ROLLUP_AGG_NOT_ALLOWED` | 声明的聚合不在该度量的 `allowedAggs` 里 —— 没有查询能问它，这一列是死的 |
 | `MODEL_NAME_INVALID` | 模型名不是 `^[a-z][a-z0-9_]{0,63}$`。大写与重音被排除，因为**存储引擎对它们算不算同一个名字意见不一**：MySQL 默认排序规则把 `Trade`/`tràde` 判为 `trade` 的重复，PostgreSQL 认为是三个模型，而两边都不报错 |
 | `MODEL_EXPR_COLUMN_INVALID` | `expr.column` 指向的物理列有问题。最要紧的一条是**不许指向分区列** —— 那会跳过分区值格式化，SQL 合法、执行成功、**一行都查不到** |
 | `MODEL_HINT_RANGE_INVERTED` | hint 的 min 大于 max |

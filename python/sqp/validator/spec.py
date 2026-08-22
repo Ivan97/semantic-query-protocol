@@ -327,6 +327,41 @@ class Relation:
 
 
 @dataclass(frozen=True, slots=True)
+class RollupMeasure:
+    """预聚合表里的一列度量：``field`` 的 ``agg`` 存在 ``column`` 里。
+
+    三段都省不掉。尤其是 ``agg``：同一个字段可以有多列（``gmv_sum`` 与
+    ``gmv_max``），而它们能回答的问题完全不同。不写的话，一列 ``gmv`` 到底是
+    和还是最大值只能靠列名猜，而猜错了是**静默算错**。
+    """
+
+    field: str
+    agg: Agg | None
+    column: str
+
+
+@dataclass(frozen=True, slots=True)
+class Rollup:
+    """一张预聚合表。
+
+    **不是「第二个物理绑定」，是明细表的一个可选加速。** 两者不对等：
+    明细表**永远**答得了任何查询，预聚合表只在它答得对的时候才被选中。
+
+    选表规则（以及为什么默认必须是「不选」）见
+    ``docs/design/semantic-layer.md``。这个实现只做 **lint**：它没有 SQL
+    生成器，选表发生在 Java 侧。跨语言一致性覆盖的是**校验**。
+
+    验不了的那一条写在这里：``grain`` 里的时间字段**必须按基表粒度存**。
+    预聚合表按月存而模型说它是天，生成的 SQL 完全合法，
+    每个月的数字被贴到该月第一天上 —— 而这里没有那张表的列清单，查不了。
+    """
+
+    table: str
+    grain: tuple[str, ...] = ()
+    measures: tuple[RollupMeasure, ...] = ()
+
+
+@dataclass(frozen=True, slots=True)
 class PhysicalBinding:
     """物理绑定。**纯服务端配置，不出现在对外的模型元数据中** ——
     客户端不该知道底下是哪张表、哪个分区列。与 ``row_filter`` 同级。"""
@@ -335,6 +370,7 @@ class PhysicalBinding:
     partition_keys: tuple[PartitionKey, ...] = ()
     alias: str = "t"
     relations: tuple[Relation, ...] = ()
+    rollups: tuple[Rollup, ...] = ()
 
     def required_keys(self) -> list[PartitionKey]:
         return [k for k in self.partition_keys if k.required]
@@ -649,6 +685,21 @@ def model_from_dict(d: dict, engines: dict[str, EngineSpec] | None = None) -> Mo
                           if r.get("kind") in JoinKind._value2member_map_ else None),
                 )
                 for r in ph.get("relations", [])),
+            # agg 读不出来就是 None，lint 会拒 —— 与 relation.kind 同一条。
+            # 猜一个（比如默认 sum）等于替模型作者决定「这一列到底是什么」
+            rollups=tuple(
+                Rollup(
+                    table=r.get("table", ""),
+                    grain=tuple(r.get("grain") or ()),
+                    measures=tuple(
+                        RollupMeasure(
+                            field=m.get("field", ""),
+                            agg=(Agg(m["agg"]) if m.get("agg") in Agg._value2member_map_
+                                 else None),
+                            column=m.get("column", ""))
+                        for m in r.get("measures", [])),
+                )
+                for r in ph.get("rollups", [])),
         )
 
     engine = None

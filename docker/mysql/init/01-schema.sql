@@ -122,3 +122,32 @@ CREATE TABLE trade_tag (
   tag            VARCHAR(16)    NOT NULL,
   PRIMARY KEY (mobile, tag)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
+
+-- 预聚合表。按 (city, order_time) 汇总 hotel_trade 的 10 行 → 8 组。
+--
+-- 【它是从基表 GROUP BY 出来的，所以按定义是对的】—— 于是任何对不上的数字
+-- 都只能来自选表逻辑，不会是 fixture 数据本身有问题。
+--
+-- 用它能答的（数字与明细表逐字相同）：
+--   SUM(gmv_sum)  7500      MAX(gmv_max)  1200
+--   SUM(gmv_count)  10      按 city 分组 北京 3000 / 上海 2500 / 杭州 2000
+--
+-- 【误用】它会得到什么（每一个都看着完全合理）：
+--   sum(gmv) where channel='app' 按 city   对 北京 1800  错 北京 3000
+--       —— channel 被汇总掉了，谓词无处可施
+--   avg(gmv) 按 city                       对 北京 750   错 北京 666.67
+--       —— 对平均再平均。注意【上海两边都是 833.33】：
+--          上海的每个 (city,date) 组只有一行，所以这个错在上海是【隐形的】。
+--          用例必须挑北京 —— 挑错城市什么都验不出来。
+--   count(gmv) 全表                        对 10        错 8
+--       —— 再 COUNT 一次数的是组数不是行数
+
+CREATE TABLE hotel_trade_city_1d (
+  city           VARCHAR(32)    NOT NULL,
+  order_time     DATE           NOT NULL,
+  gmv_sum        DECIMAL(12,2)  NOT NULL,
+  gmv_max        DECIMAL(12,2)  NOT NULL,
+  gmv_count      BIGINT         NOT NULL,
+  qty_sum        BIGINT         NOT NULL,
+  PRIMARY KEY (city, order_time)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;

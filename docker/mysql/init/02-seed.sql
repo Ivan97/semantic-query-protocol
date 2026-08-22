@@ -97,3 +97,11 @@ INSERT INTO trade_tag (mobile, tag) VALUES
   ('13800000005', 'business'),
   ('13800000005', 'coupon'),
   ('13800000008', 'late');
+
+-- 预聚合表【从基表算出来】，不是手写的。
+-- 手写的话，一个抄错的数字会让「选表选对了」这条断言变得毫无意义。
+INSERT INTO hotel_trade_city_1d
+  (city, order_time, gmv_sum, gmv_max, gmv_count, qty_sum)
+SELECT city, order_time, SUM(gmv), MAX(gmv), COUNT(gmv), SUM(book_quantity)
+FROM hotel_trade
+GROUP BY city, order_time;

@@ -2,6 +2,7 @@ package dev.sqp.jdbc;
 
 import dev.sqp.api.*;
 import dev.sqp.meta.FieldSpec;
+import dev.sqp.meta.Measures;
 import dev.sqp.meta.ModelSpec;
 import dev.sqp.model.Projection;
 import dev.sqp.model.Query;
@@ -207,6 +208,14 @@ public final class JdbcExecutor implements QueryExecutor {
      * 而这条链路上没有任何一环会说「类型不对」。
      *
      * <p>单位同理清掉：那个字段的 unit（比如 CNY）跟「第几月」没有关系。
+     *
+     * <p><b>计数聚合是同一个形状</b>：{@code count(gmv)} / {@code countDistinct(gmv)}
+     * 输出的是行数，不是金额。照抄 {@code f.type()} 会让那一列自称
+     * {@code decimal} 且带着 {@code CNY}，于是前端把「10 单」渲染成
+     * <b>10.00 CNY</b>。
+     *
+     * <p>这个洞一直在，只是<b>没有任何执行用例走到过</b> ——
+     * 52 条里一条都没用过 count。做预聚合时第一次考它，它立刻就红了。
      */
     private static List<ColumnSchema> schemaOf(Query query, ModelSpec model) {
         List<ColumnSchema> out = new ArrayList<>();
@@ -217,10 +226,14 @@ public final class JdbcExecutor implements QueryExecutor {
             };
             FieldSpec f = model.field(field).orElseThrow(
                     () -> new IllegalStateException("字段不在模型中: " + field));
+            // 两种「输出类型不是字段声明类型」的投影：时间分量抽取、计数聚合
             boolean extracted = p instanceof Projection.Dimension d && d.datePart() != null;
+            boolean counted = p instanceof Projection.Measure m
+                    && Measures.aggOf(m, model) != null && Measures.aggOf(m, model).countsRows();
+            boolean intAndUnitless = extracted || counted;
             out.add(new ColumnSchema(p.as(), f.kind(),
-                    extracted ? ValueType.INT : f.type(),
-                    extracted ? null : f.unit(),
+                    intAndUnitless ? ValueType.INT : f.type(),
+                    intAndUnitless ? null : f.unit(),
                     f.displayName()));
         }
         return out;

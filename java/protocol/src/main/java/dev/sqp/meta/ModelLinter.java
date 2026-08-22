@@ -61,6 +61,7 @@ public final class ModelLinter {
         lintName(model, v);
         lintGrain(model, v);
         lintRelations(model, v, warnings);
+        lintRollups(model, v);
         lintFields(model, v);
         lintExpressions(model, v);
         lintOperators(model, v);
@@ -132,6 +133,105 @@ public final class ModelLinter {
                       "grain references measure \"" + name + "\". A measure is an aggregated "
                       + "quantity, not a row identity — only dimensions can answer "
                       + "\"what does one row represent\".");
+            }
+        }
+    }
+
+    /**
+     * 预聚合表声明。
+     *
+     * <p>这里查得了<b>结构</b>：表名在、grain 与 measures 非空、grain 是裸维度、
+     * measures 指向真实指标、{@code agg} 显式且能上卷且在 {@code allowedAggs} 里。
+     *
+     * <p>查不了的是<b>那张表本身</b> —— 它不是一个模型，这里没有它的列清单。
+     * 尤其查不了那条最要紧的：<b>grain 里的时间字段是不是按基表粒度存的</b>。
+     * 预聚合表按月存而模型说它是天，生成的 SQL 完全合法，
+     * 每个月的数字被贴到该月第一天上。这是这一层的固有边界，写在
+     * {@link Rollup} 的类注释里 —— 与 {@code Relation.foreign} 验不了同源。
+     */
+    private static void lintRollups(ModelSpec model, Violations v) {
+        if (model.physical() == null) return;
+        List<Rollup> rollups = model.physical().rollups();
+
+        for (int i = 0; i < rollups.size(); i++) {
+            Rollup r = rollups.get(i);
+            String base = "physical/rollups/" + i;
+
+            if (r.table() == null || r.table().isBlank()
+                    || r.grain().isEmpty() || r.measures().isEmpty()) {
+                v.add(ErrorCode.MODEL_ROLLUP_INCOMPLETE, base,
+                      "A rollup needs a table, a non-empty grain and at least one measure. "
+                      + "Without all three it can never be selected — a declaration that "
+                      + "does nothing is worse than no declaration.");
+                continue;
+            }
+
+            for (int g = 0; g < r.grain().size(); g++) {
+                String name = r.grain().get(g);
+                String ptr = base + "/grain/" + g;
+                Optional<FieldSpec> fo = model.field(name);
+                if (fo.isEmpty()) {
+                    v.add(ErrorCode.MODEL_ROLLUP_GRAIN_FIELD_UNKNOWN, ptr,
+                          "Rollup \"" + r.table() + "\" is grouped by \"" + name
+                          + "\", which is not a field of model \"" + model.name() + "\".");
+                    continue;
+                }
+                FieldSpec f = fo.get();
+                if (f.kind() == FieldKind.MEASURE) {
+                    v.add(ErrorCode.MODEL_ROLLUP_GRAIN_NOT_A_DIMENSION, ptr,
+                          "Rollup \"" + r.table() + "\" is grouped by measure \"" + name
+                          + "\". A grouping key can only be a dimension.");
+                    continue;
+                }
+                if (f.expr() != null) {
+                    v.add(ErrorCode.MODEL_ROLLUP_GRAIN_COMPUTED, ptr,
+                          "Rollup \"" + r.table() + "\" is grouped by computed field \""
+                          + name + "\". A computed field is derived from other columns, "
+                          + "and the rollup table does not have those columns — the generated "
+                          + "SQL would reference something that is not there. "
+                          + "Rollup grains must be plain fields whose name is the column name.");
+                }
+            }
+
+            for (int m = 0; m < r.measures().size(); m++) {
+                RollupMeasure rm = r.measures().get(m);
+                String ptr = base + "/measures/" + m;
+                Optional<FieldSpec> fo = model.field(rm.field());
+                if (fo.isEmpty()) {
+                    v.add(ErrorCode.MODEL_ROLLUP_MEASURE_UNKNOWN, ptr,
+                          "Rollup \"" + r.table() + "\" stores \"" + rm.field()
+                          + "\", which is not a field of model \"" + model.name() + "\".");
+                    continue;
+                }
+                if (fo.get().kind() != FieldKind.MEASURE) {
+                    v.add(ErrorCode.MODEL_ROLLUP_MEASURE_NOT_A_MEASURE, ptr,
+                          "Rollup \"" + r.table() + "\" stores \"" + rm.field()
+                          + "\" as a measure column, but that field is a dimension.");
+                    continue;
+                }
+                if (rm.agg() == null) {
+                    v.add(ErrorCode.MODEL_ROLLUP_AGG_MISSING, ptr + "/agg",
+                          "Rollup column \"" + rm.column() + "\" does not say which "
+                          + "aggregate it holds. There is no default: whether a column is "
+                          + "a sum or a max is something only the author knows, and guessing "
+                          + "wrong is silently wrong.");
+                    continue;
+                }
+                if (!rm.agg().rollsUp()) {
+                    v.add(ErrorCode.MODEL_ROLLUP_AGG_NOT_ROLLABLE, ptr + "/agg",
+                          "Rollup \"" + r.table() + "\" declares \"" + rm.agg().wire()
+                          + "\", which cannot be rolled up: averaging averages is not the "
+                          + "overall average, and summing per-group distinct counts is not "
+                          + "the overall distinct count. Such a column could never be used, "
+                          + "and leaving the declaration in place suggests it would be.");
+                    continue;
+                }
+                if (!fo.get().allowedAggs().contains(rm.agg())) {
+                    v.add(ErrorCode.MODEL_ROLLUP_AGG_NOT_ALLOWED, ptr + "/agg",
+                          "Rollup \"" + r.table() + "\" stores " + rm.agg().wire() + "("
+                          + rm.field() + "), but the model does not allow that aggregate on "
+                          + "that field — no query can ever ask for it, so the column is dead.");
+                }
             }
         }
     }

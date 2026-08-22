@@ -11,7 +11,7 @@ from __future__ import annotations
 
 import re
 
-from .ast import ArgRule, FieldKind, Fn, Ret, ValueType
+from .ast import Agg, ArgRule, FieldKind, Fn, Ret, ValueType
 from .errors import ErrorCode, ValidationWarning, Violation, Violations, WarningCode
 from .spec import model_from_dict
 from .spec import (
@@ -45,6 +45,25 @@ _JSON_PATH = re.compile(r"^\$(\.[A-Za-z_][A-Za-z0-9_]*)+$")
 #: 名字里根本没有大写和重音，折叠与否就无从谈起。
 #: 与 ``JoinKind`` 不给默认值是同一条思路。
 _MODEL_NAME = re.compile(r"^[a-z][a-z0-9_]{0,63}$")
+
+#: 哪些聚合能从「已经聚合过一次的值」再算出来。
+#:
+#: **推导出来的，不是声明的** —— 「能不能上卷」是聚合本身的性质，不是某张表的。
+#: 让模型作者逐表声明就等于给他一个写错就静默算错的地方。
+#:
+#: 实测（hotel_trade 10 行 → 按 (city, order_time) 预聚合 8 组）::
+#:
+#:     sum            SUM      7500          —
+#:     max            MAX      1200          —
+#:     count          【SUM】  10            再 COUNT 一次得到 8（数的是组数）
+#:     avg            不能     北京 750      对平均再平均得到 666.67
+#:     countDistinct  不能     3             把各组去重数加起来得到 9
+#:
+#: count 那一行值得单看：它**能**上卷，但**不是用它自己**。
+_ROLLS_UP = {
+    Agg.SUM: True, Agg.MIN: True, Agg.MAX: True, Agg.COUNT: True,
+    Agg.AVG: False, Agg.COUNT_DISTINCT: False,
+}
 
 _MODEL_NAME_RULE = ("lowercase ASCII letters, digits and underscore, "
                     "starting with a letter, at most 64 characters")
@@ -84,6 +103,7 @@ def lint(model: ModelSpec) -> ModelLintResult:
     _name(model, v)
     _grain(model, v)
     _relations(model, v, warnings)
+    _rollups(model, v)
     _fields(model, v)
     _expressions(model, v)
     _operators(model, v)
@@ -135,6 +155,84 @@ def _name(model: ModelSpec, v: Violations) -> None:
         'of "trade", PostgreSQL treats them as three distinct models — '
         "and neither reports anything.",
     )
+
+
+def _rollups(model: ModelSpec, v: Violations) -> None:
+    """预聚合表声明。
+
+    这里查得了**结构**：表名在、grain 与 measures 非空、grain 是裸维度、
+    measures 指向真实指标、``agg`` 显式且能上卷且在 ``allowed_aggs`` 里。
+
+    查不了的是**那张表本身** —— 它不是一个模型，这里没有它的列清单。
+    与 ``relation.foreign`` 验不了同源：**能验的都验，验不了的写清楚**。
+    """
+    if model.physical is None:
+        return
+
+    for i, r in enumerate(model.physical.rollups):
+        base = f"physical/rollups/{i}"
+
+        if not r.table or not r.table.strip() or not r.grain or not r.measures:
+            v.add(ErrorCode.MODEL_ROLLUP_INCOMPLETE, base,
+                  "A rollup needs a table, a non-empty grain and at least one measure. "
+                  "Without all three it can never be selected — a declaration that "
+                  "does nothing is worse than no declaration.")
+            continue
+
+        for g, name in enumerate(r.grain):
+            ptr = f"{base}/grain/{g}"
+            f = model.field(name)
+            if f is None:
+                v.add(ErrorCode.MODEL_ROLLUP_GRAIN_FIELD_UNKNOWN, ptr,
+                      f'Rollup "{r.table}" is grouped by "{name}", which is not a field '
+                      f'of model "{model.name}".')
+                continue
+            if f.kind is FieldKind.MEASURE:
+                v.add(ErrorCode.MODEL_ROLLUP_GRAIN_NOT_A_DIMENSION, ptr,
+                      f'Rollup "{r.table}" is grouped by measure "{name}". '
+                      "A grouping key can only be a dimension.")
+                continue
+            if f.expr is not None:
+                v.add(ErrorCode.MODEL_ROLLUP_GRAIN_COMPUTED, ptr,
+                      f'Rollup "{r.table}" is grouped by computed field "{name}". '
+                      "A computed field is derived from other columns, and the rollup "
+                      "table does not have those columns — the generated SQL would "
+                      "reference something that is not there. Rollup grains must be "
+                      "plain fields whose name is the column name.")
+
+        for m, rm in enumerate(r.measures):
+            ptr = f"{base}/measures/{m}"
+            f = model.field(rm.field)
+            if f is None:
+                v.add(ErrorCode.MODEL_ROLLUP_MEASURE_UNKNOWN, ptr,
+                      f'Rollup "{r.table}" stores "{rm.field}", which is not a field '
+                      f'of model "{model.name}".')
+                continue
+            if f.kind is not FieldKind.MEASURE:
+                v.add(ErrorCode.MODEL_ROLLUP_MEASURE_NOT_A_MEASURE, ptr,
+                      f'Rollup "{r.table}" stores "{rm.field}" as a measure column, '
+                      "but that field is a dimension.")
+                continue
+            if rm.agg is None:
+                v.add(ErrorCode.MODEL_ROLLUP_AGG_MISSING, f"{ptr}/agg",
+                      f'Rollup column "{rm.column}" does not say which aggregate it '
+                      "holds. There is no default: whether a column is a sum or a max "
+                      "is something only the author knows, and guessing wrong is "
+                      "silently wrong.")
+                continue
+            if not _ROLLS_UP.get(rm.agg):
+                v.add(ErrorCode.MODEL_ROLLUP_AGG_NOT_ROLLABLE, f"{ptr}/agg",
+                      f'Rollup "{r.table}" declares "{rm.agg.value}", which cannot be '
+                      "rolled up: averaging averages is not the overall average, and "
+                      "summing per-group distinct counts is not the overall distinct "
+                      "count. Such a column could never be used, and leaving the "
+                      "declaration in place suggests it would be.")
+                continue
+            if rm.agg not in f.allowed_aggs:
+                v.add(ErrorCode.MODEL_ROLLUP_AGG_NOT_ALLOWED, f"{ptr}/agg",
+                      f'Rollup "{r.table}" stores {rm.agg.value}({rm.field}), but the '
+                      "model does not allow that aggregate on that field — no query can "
+                      "ever ask for it, so the column is dead.")
 
 
 def _grain(model: ModelSpec, v: Violations) -> None:

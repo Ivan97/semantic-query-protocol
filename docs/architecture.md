@@ -94,10 +94,10 @@ conformance/
   capability-cases.json       引擎能力三态      9 条
   partition-cases.json        分区裁剪约束     12 条
   hint-cases.json             执行提示白名单    12 条
-  lint-cases.json             模型定义 lint    55 条
+  lint-cases.json             模型定义 lint    67 条
   hash-cases.json             规范形式与指纹    9 条
-                                       合计  199 条
-  execution-cases.json        执行           52 条 × 2 个引擎（仅 Java）
+                                       合计  211 条
+  execution-cases.json        执行           60 条 × 2 个引擎（仅 Java）
 ```
 
 另有两处**不进用例但同样承重**的契约：

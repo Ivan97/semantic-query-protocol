@@ -197,8 +197,26 @@ public final class ModelSpecReader {
                         text(r, "alias", null), rg, on,
                         JoinKind.fromWire(text(r, "kind", null))));
             }
+            List<Rollup> rollups = new ArrayList<>();
+            JsonNode rus = ph.get("rollups");
+            if (rus != null) for (JsonNode r : rus) {
+                List<String> rg = new ArrayList<>();
+                JsonNode rgn = r.get("grain");
+                if (rgn != null) for (JsonNode x : rgn) rg.add(x.asText());
+
+                List<RollupMeasure> ms = new ArrayList<>();
+                JsonNode msn = r.get("measures");
+                if (msn != null) for (JsonNode m : msn) {
+                    // agg 读不出来就是 null，lint 会拒 —— 与 Relation.kind 同一条。
+                    // 猜一个（比如默认 sum）等于替模型作者决定「这一列到底是什么」，
+                    // 而选错了是静默算错。
+                    ms.add(new RollupMeasure(text(m, "field", ""),
+                            Agg.fromWire(text(m, "agg", null)), text(m, "column", "")));
+                }
+                rollups.add(new Rollup(text(r, "table", ""), rg, ms));
+            }
             physical = new PhysicalBinding(text(ph, "table", null), pks,
-                    text(ph, "alias", null), rels);
+                    text(ph, "alias", null), rels, rollups);
         }
 
         List<String> grain = new ArrayList<>();

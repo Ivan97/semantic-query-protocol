@@ -2485,6 +2485,968 @@
         "violations": [],
         "warnings": []
       }
+    },
+    {
+      "name": "lint/rollup/well-formed-is-fine",
+      "model": {
+        "name": "m",
+        "fields": [
+          {
+            "name": "city",
+            "kind": "dimension",
+            "type": "string",
+            "selectable": true,
+            "filterable": true,
+            "groupable": true,
+            "allowedOps": [
+              "eq"
+            ]
+          },
+          {
+            "name": "src",
+            "kind": "dimension",
+            "type": "string",
+            "selectable": true,
+            "filterable": true,
+            "groupable": true,
+            "allowedOps": [
+              "eq"
+            ],
+            "expr": {
+              "fn": "lower",
+              "args": [
+                {
+                  "field": "city"
+                }
+              ]
+            }
+          },
+          {
+            "name": "gmv",
+            "kind": "measure",
+            "type": "decimal",
+            "selectable": true,
+            "filterable": true,
+            "allowedAggs": [
+              "sum",
+              "max"
+            ],
+            "defaultAgg": "sum",
+            "allowedOps": [
+              "gt"
+            ]
+          }
+        ],
+        "physical": {
+          "table": "t",
+          "rollups": [
+            {
+              "table": "r",
+              "grain": [
+                "city"
+              ],
+              "measures": [
+                {
+                  "field": "gmv",
+                  "agg": "sum",
+                  "column": "gmv_sum"
+                }
+              ]
+            }
+          ]
+        }
+      },
+      "expect": {
+        "violations": [],
+        "warnings": []
+      }
+    },
+    {
+      "name": "lint/rollup/missing-table",
+      "model": {
+        "name": "m",
+        "fields": [
+          {
+            "name": "city",
+            "kind": "dimension",
+            "type": "string",
+            "selectable": true,
+            "filterable": true,
+            "groupable": true,
+            "allowedOps": [
+              "eq"
+            ]
+          },
+          {
+            "name": "src",
+            "kind": "dimension",
+            "type": "string",
+            "selectable": true,
+            "filterable": true,
+            "groupable": true,
+            "allowedOps": [
+              "eq"
+            ],
+            "expr": {
+              "fn": "lower",
+              "args": [
+                {
+                  "field": "city"
+                }
+              ]
+            }
+          },
+          {
+            "name": "gmv",
+            "kind": "measure",
+            "type": "decimal",
+            "selectable": true,
+            "filterable": true,
+            "allowedAggs": [
+              "sum",
+              "max"
+            ],
+            "defaultAgg": "sum",
+            "allowedOps": [
+              "gt"
+            ]
+          }
+        ],
+        "physical": {
+          "table": "t",
+          "rollups": [
+            {
+              "table": "",
+              "grain": [
+                "city"
+              ],
+              "measures": [
+                {
+                  "field": "gmv",
+                  "agg": "sum",
+                  "column": "gmv_sum"
+                }
+              ]
+            }
+          ]
+        }
+      },
+      "expect": {
+        "violations": [
+          {
+            "code": "MODEL_ROLLUP_INCOMPLETE",
+            "target": "physical/rollups/0"
+          }
+        ],
+        "warnings": []
+      }
+    },
+    {
+      "name": "lint/rollup/empty-grain",
+      "model": {
+        "name": "m",
+        "fields": [
+          {
+            "name": "city",
+            "kind": "dimension",
+            "type": "string",
+            "selectable": true,
+            "filterable": true,
+            "groupable": true,
+            "allowedOps": [
+              "eq"
+            ]
+          },
+          {
+            "name": "src",
+            "kind": "dimension",
+            "type": "string",
+            "selectable": true,
+            "filterable": true,
+            "groupable": true,
+            "allowedOps": [
+              "eq"
+            ],
+            "expr": {
+              "fn": "lower",
+              "args": [
+                {
+                  "field": "city"
+                }
+              ]
+            }
+          },
+          {
+            "name": "gmv",
+            "kind": "measure",
+            "type": "decimal",
+            "selectable": true,
+            "filterable": true,
+            "allowedAggs": [
+              "sum",
+              "max"
+            ],
+            "defaultAgg": "sum",
+            "allowedOps": [
+              "gt"
+            ]
+          }
+        ],
+        "physical": {
+          "table": "t",
+          "rollups": [
+            {
+              "table": "r",
+              "grain": [],
+              "measures": [
+                {
+                  "field": "gmv",
+                  "agg": "sum",
+                  "column": "gmv_sum"
+                }
+              ]
+            }
+          ]
+        }
+      },
+      "expect": {
+        "violations": [
+          {
+            "code": "MODEL_ROLLUP_INCOMPLETE",
+            "target": "physical/rollups/0"
+          }
+        ],
+        "warnings": []
+      }
+    },
+    {
+      "name": "lint/rollup/empty-measures",
+      "model": {
+        "name": "m",
+        "fields": [
+          {
+            "name": "city",
+            "kind": "dimension",
+            "type": "string",
+            "selectable": true,
+            "filterable": true,
+            "groupable": true,
+            "allowedOps": [
+              "eq"
+            ]
+          },
+          {
+            "name": "src",
+            "kind": "dimension",
+            "type": "string",
+            "selectable": true,
+            "filterable": true,
+            "groupable": true,
+            "allowedOps": [
+              "eq"
+            ],
+            "expr": {
+              "fn": "lower",
+              "args": [
+                {
+                  "field": "city"
+                }
+              ]
+            }
+          },
+          {
+            "name": "gmv",
+            "kind": "measure",
+            "type": "decimal",
+            "selectable": true,
+            "filterable": true,
+            "allowedAggs": [
+              "sum",
+              "max"
+            ],
+            "defaultAgg": "sum",
+            "allowedOps": [
+              "gt"
+            ]
+          }
+        ],
+        "physical": {
+          "table": "t",
+          "rollups": [
+            {
+              "table": "r",
+              "grain": [
+                "city"
+              ],
+              "measures": []
+            }
+          ]
+        }
+      },
+      "expect": {
+        "violations": [
+          {
+            "code": "MODEL_ROLLUP_INCOMPLETE",
+            "target": "physical/rollups/0"
+          }
+        ],
+        "warnings": []
+      }
+    },
+    {
+      "name": "lint/rollup/grain-field-unknown",
+      "model": {
+        "name": "m",
+        "fields": [
+          {
+            "name": "city",
+            "kind": "dimension",
+            "type": "string",
+            "selectable": true,
+            "filterable": true,
+            "groupable": true,
+            "allowedOps": [
+              "eq"
+            ]
+          },
+          {
+            "name": "src",
+            "kind": "dimension",
+            "type": "string",
+            "selectable": true,
+            "filterable": true,
+            "groupable": true,
+            "allowedOps": [
+              "eq"
+            ],
+            "expr": {
+              "fn": "lower",
+              "args": [
+                {
+                  "field": "city"
+                }
+              ]
+            }
+          },
+          {
+            "name": "gmv",
+            "kind": "measure",
+            "type": "decimal",
+            "selectable": true,
+            "filterable": true,
+            "allowedAggs": [
+              "sum",
+              "max"
+            ],
+            "defaultAgg": "sum",
+            "allowedOps": [
+              "gt"
+            ]
+          }
+        ],
+        "physical": {
+          "table": "t",
+          "rollups": [
+            {
+              "table": "r",
+              "grain": [
+                "nope"
+              ],
+              "measures": [
+                {
+                  "field": "gmv",
+                  "agg": "sum",
+                  "column": "gmv_sum"
+                }
+              ]
+            }
+          ]
+        }
+      },
+      "expect": {
+        "violations": [
+          {
+            "code": "MODEL_ROLLUP_GRAIN_FIELD_UNKNOWN",
+            "target": "physical/rollups/0/grain/0"
+          }
+        ],
+        "warnings": []
+      }
+    },
+    {
+      "name": "lint/rollup/grain-is-a-measure",
+      "model": {
+        "name": "m",
+        "fields": [
+          {
+            "name": "city",
+            "kind": "dimension",
+            "type": "string",
+            "selectable": true,
+            "filterable": true,
+            "groupable": true,
+            "allowedOps": [
+              "eq"
+            ]
+          },
+          {
+            "name": "src",
+            "kind": "dimension",
+            "type": "string",
+            "selectable": true,
+            "filterable": true,
+            "groupable": true,
+            "allowedOps": [
+              "eq"
+            ],
+            "expr": {
+              "fn": "lower",
+              "args": [
+                {
+                  "field": "city"
+                }
+              ]
+            }
+          },
+          {
+            "name": "gmv",
+            "kind": "measure",
+            "type": "decimal",
+            "selectable": true,
+            "filterable": true,
+            "allowedAggs": [
+              "sum",
+              "max"
+            ],
+            "defaultAgg": "sum",
+            "allowedOps": [
+              "gt"
+            ]
+          }
+        ],
+        "physical": {
+          "table": "t",
+          "rollups": [
+            {
+              "table": "r",
+              "grain": [
+                "gmv"
+              ],
+              "measures": [
+                {
+                  "field": "gmv",
+                  "agg": "sum",
+                  "column": "gmv_sum"
+                }
+              ]
+            }
+          ]
+        }
+      },
+      "expect": {
+        "violations": [
+          {
+            "code": "MODEL_ROLLUP_GRAIN_NOT_A_DIMENSION",
+            "target": "physical/rollups/0/grain/0"
+          }
+        ],
+        "warnings": []
+      }
+    },
+    {
+      "name": "lint/rollup/grain-is-computed",
+      "model": {
+        "name": "m",
+        "fields": [
+          {
+            "name": "city",
+            "kind": "dimension",
+            "type": "string",
+            "selectable": true,
+            "filterable": true,
+            "groupable": true,
+            "allowedOps": [
+              "eq"
+            ]
+          },
+          {
+            "name": "src",
+            "kind": "dimension",
+            "type": "string",
+            "selectable": true,
+            "filterable": true,
+            "groupable": true,
+            "allowedOps": [
+              "eq"
+            ],
+            "expr": {
+              "fn": "lower",
+              "args": [
+                {
+                  "field": "city"
+                }
+              ]
+            }
+          },
+          {
+            "name": "gmv",
+            "kind": "measure",
+            "type": "decimal",
+            "selectable": true,
+            "filterable": true,
+            "allowedAggs": [
+              "sum",
+              "max"
+            ],
+            "defaultAgg": "sum",
+            "allowedOps": [
+              "gt"
+            ]
+          }
+        ],
+        "physical": {
+          "table": "t",
+          "rollups": [
+            {
+              "table": "r",
+              "grain": [
+                "src"
+              ],
+              "measures": [
+                {
+                  "field": "gmv",
+                  "agg": "sum",
+                  "column": "gmv_sum"
+                }
+              ]
+            }
+          ]
+        }
+      },
+      "expect": {
+        "violations": [
+          {
+            "code": "MODEL_ROLLUP_GRAIN_COMPUTED",
+            "target": "physical/rollups/0/grain/0"
+          }
+        ],
+        "warnings": []
+      }
+    },
+    {
+      "name": "lint/rollup/measure-unknown",
+      "model": {
+        "name": "m",
+        "fields": [
+          {
+            "name": "city",
+            "kind": "dimension",
+            "type": "string",
+            "selectable": true,
+            "filterable": true,
+            "groupable": true,
+            "allowedOps": [
+              "eq"
+            ]
+          },
+          {
+            "name": "src",
+            "kind": "dimension",
+            "type": "string",
+            "selectable": true,
+            "filterable": true,
+            "groupable": true,
+            "allowedOps": [
+              "eq"
+            ],
+            "expr": {
+              "fn": "lower",
+              "args": [
+                {
+                  "field": "city"
+                }
+              ]
+            }
+          },
+          {
+            "name": "gmv",
+            "kind": "measure",
+            "type": "decimal",
+            "selectable": true,
+            "filterable": true,
+            "allowedAggs": [
+              "sum",
+              "max"
+            ],
+            "defaultAgg": "sum",
+            "allowedOps": [
+              "gt"
+            ]
+          }
+        ],
+        "physical": {
+          "table": "t",
+          "rollups": [
+            {
+              "table": "r",
+              "grain": [
+                "city"
+              ],
+              "measures": [
+                {
+                  "field": "nope",
+                  "agg": "sum",
+                  "column": "x"
+                }
+              ]
+            }
+          ]
+        }
+      },
+      "expect": {
+        "violations": [
+          {
+            "code": "MODEL_ROLLUP_MEASURE_UNKNOWN",
+            "target": "physical/rollups/0/measures/0"
+          }
+        ],
+        "warnings": []
+      }
+    },
+    {
+      "name": "lint/rollup/measure-is-a-dimension",
+      "model": {
+        "name": "m",
+        "fields": [
+          {
+            "name": "city",
+            "kind": "dimension",
+            "type": "string",
+            "selectable": true,
+            "filterable": true,
+            "groupable": true,
+            "allowedOps": [
+              "eq"
+            ]
+          },
+          {
+            "name": "src",
+            "kind": "dimension",
+            "type": "string",
+            "selectable": true,
+            "filterable": true,
+            "groupable": true,
+            "allowedOps": [
+              "eq"
+            ],
+            "expr": {
+              "fn": "lower",
+              "args": [
+                {
+                  "field": "city"
+                }
+              ]
+            }
+          },
+          {
+            "name": "gmv",
+            "kind": "measure",
+            "type": "decimal",
+            "selectable": true,
+            "filterable": true,
+            "allowedAggs": [
+              "sum",
+              "max"
+            ],
+            "defaultAgg": "sum",
+            "allowedOps": [
+              "gt"
+            ]
+          }
+        ],
+        "physical": {
+          "table": "t",
+          "rollups": [
+            {
+              "table": "r",
+              "grain": [
+                "city"
+              ],
+              "measures": [
+                {
+                  "field": "city",
+                  "agg": "sum",
+                  "column": "x"
+                }
+              ]
+            }
+          ]
+        }
+      },
+      "expect": {
+        "violations": [
+          {
+            "code": "MODEL_ROLLUP_MEASURE_NOT_A_MEASURE",
+            "target": "physical/rollups/0/measures/0"
+          }
+        ],
+        "warnings": []
+      }
+    },
+    {
+      "name": "lint/rollup/agg-missing",
+      "model": {
+        "name": "m",
+        "fields": [
+          {
+            "name": "city",
+            "kind": "dimension",
+            "type": "string",
+            "selectable": true,
+            "filterable": true,
+            "groupable": true,
+            "allowedOps": [
+              "eq"
+            ]
+          },
+          {
+            "name": "src",
+            "kind": "dimension",
+            "type": "string",
+            "selectable": true,
+            "filterable": true,
+            "groupable": true,
+            "allowedOps": [
+              "eq"
+            ],
+            "expr": {
+              "fn": "lower",
+              "args": [
+                {
+                  "field": "city"
+                }
+              ]
+            }
+          },
+          {
+            "name": "gmv",
+            "kind": "measure",
+            "type": "decimal",
+            "selectable": true,
+            "filterable": true,
+            "allowedAggs": [
+              "sum",
+              "max"
+            ],
+            "defaultAgg": "sum",
+            "allowedOps": [
+              "gt"
+            ]
+          }
+        ],
+        "physical": {
+          "table": "t",
+          "rollups": [
+            {
+              "table": "r",
+              "grain": [
+                "city"
+              ],
+              "measures": [
+                {
+                  "field": "gmv",
+                  "column": "x"
+                }
+              ]
+            }
+          ]
+        }
+      },
+      "expect": {
+        "violations": [
+          {
+            "code": "MODEL_ROLLUP_AGG_MISSING",
+            "target": "physical/rollups/0/measures/0/agg"
+          }
+        ],
+        "warnings": []
+      }
+    },
+    {
+      "name": "lint/rollup/agg-not-allowed-by-the-model",
+      "model": {
+        "name": "m",
+        "fields": [
+          {
+            "name": "city",
+            "kind": "dimension",
+            "type": "string",
+            "selectable": true,
+            "filterable": true,
+            "groupable": true,
+            "allowedOps": [
+              "eq"
+            ]
+          },
+          {
+            "name": "src",
+            "kind": "dimension",
+            "type": "string",
+            "selectable": true,
+            "filterable": true,
+            "groupable": true,
+            "allowedOps": [
+              "eq"
+            ],
+            "expr": {
+              "fn": "lower",
+              "args": [
+                {
+                  "field": "city"
+                }
+              ]
+            }
+          },
+          {
+            "name": "gmv",
+            "kind": "measure",
+            "type": "decimal",
+            "selectable": true,
+            "filterable": true,
+            "allowedAggs": [
+              "sum",
+              "max"
+            ],
+            "defaultAgg": "sum",
+            "allowedOps": [
+              "gt"
+            ]
+          }
+        ],
+        "physical": {
+          "table": "t",
+          "rollups": [
+            {
+              "table": "r",
+              "grain": [
+                "city"
+              ],
+              "measures": [
+                {
+                  "field": "gmv",
+                  "agg": "min",
+                  "column": "x"
+                }
+              ]
+            }
+          ]
+        }
+      },
+      "expect": {
+        "violations": [
+          {
+            "code": "MODEL_ROLLUP_AGG_NOT_ALLOWED",
+            "target": "physical/rollups/0/measures/0/agg"
+          }
+        ],
+        "warnings": []
+      }
+    },
+    {
+      "name": "lint/rollup/two-rollups-report-their-own-paths",
+      "model": {
+        "name": "m",
+        "fields": [
+          {
+            "name": "city",
+            "kind": "dimension",
+            "type": "string",
+            "selectable": true,
+            "filterable": true,
+            "groupable": true,
+            "allowedOps": [
+              "eq"
+            ]
+          },
+          {
+            "name": "src",
+            "kind": "dimension",
+            "type": "string",
+            "selectable": true,
+            "filterable": true,
+            "groupable": true,
+            "allowedOps": [
+              "eq"
+            ],
+            "expr": {
+              "fn": "lower",
+              "args": [
+                {
+                  "field": "city"
+                }
+              ]
+            }
+          },
+          {
+            "name": "gmv",
+            "kind": "measure",
+            "type": "decimal",
+            "selectable": true,
+            "filterable": true,
+            "allowedAggs": [
+              "sum",
+              "max"
+            ],
+            "defaultAgg": "sum",
+            "allowedOps": [
+              "gt"
+            ]
+          }
+        ],
+        "physical": {
+          "table": "t",
+          "rollups": [
+            {
+              "table": "r",
+              "grain": [
+                "nope"
+              ],
+              "measures": [
+                {
+                  "field": "gmv",
+                  "agg": "sum",
+                  "column": "gmv_sum"
+                }
+              ]
+            },
+            {
+              "table": "r",
+              "grain": [
+                "city"
+              ],
+              "measures": [
+                {
+                  "field": "gmv",
+                  "column": "x"
+                }
+              ]
+            }
+          ]
+        }
+      },
+      "expect": {
+        "violations": [
+          {
+            "code": "MODEL_ROLLUP_GRAIN_FIELD_UNKNOWN",
+            "target": "physical/rollups/0/grain/0"
+          },
+          {
+            "code": "MODEL_ROLLUP_AGG_MISSING",
+            "target": "physical/rollups/1/measures/0/agg"
+          }
+        ],
+        "warnings": []
+      }
     }
   ]
 }

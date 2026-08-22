@@ -212,6 +212,62 @@ public final class ErrorCode {
     public static final String EXTENSION_ARITY_MISMATCH  = "EXTENSION_ARITY_MISMATCH";
     public static final String RESERVED_OP_NAME          = "RESERVED_OP_NAME";
 
+    // —— 预聚合表（rollup）——
+
+    /** 预聚合表缺了必需的东西：表名、grain、或 measures。 */
+    public static final String MODEL_ROLLUP_INCOMPLETE          = "MODEL_ROLLUP_INCOMPLETE";
+
+    /** 预聚合表的 grain 指向一个模型里不存在的字段。 */
+    public static final String MODEL_ROLLUP_GRAIN_FIELD_UNKNOWN = "MODEL_ROLLUP_GRAIN_FIELD_UNKNOWN";
+
+    /** 预聚合表的 grain 里放了一个指标。分组键只能是维度。 */
+    public static final String MODEL_ROLLUP_GRAIN_NOT_A_DIMENSION =
+            "MODEL_ROLLUP_GRAIN_NOT_A_DIMENSION";
+
+    /**
+     * 预聚合表的 grain 里放了一个<b>计算字段</b>。
+     *
+     * <p>计算字段的值是从别的列算出来的（{@code lower(jsonExtract(profile,'$.source'))}），
+     * 而预聚合表里<b>没有那些原料列</b>。放行的话生成的 SQL 会去引用一个
+     * 预聚合表上不存在的列 —— 那还算好的，因为它会报错。
+     * 真正糟的是 {@code expr.column} 那种改名映射：列名碰巧存在，值却是另一回事。
+     *
+     * <p>所以 grain 里只能是<b>裸字段</b>：字段名就是列名，没有中间那一层。
+     */
+    public static final String MODEL_ROLLUP_GRAIN_COMPUTED      = "MODEL_ROLLUP_GRAIN_COMPUTED";
+
+    /** 预聚合表声明的度量在模型里不存在。 */
+    public static final String MODEL_ROLLUP_MEASURE_UNKNOWN     = "MODEL_ROLLUP_MEASURE_UNKNOWN";
+
+    /** 预聚合表把一个维度声明成了度量列。 */
+    public static final String MODEL_ROLLUP_MEASURE_NOT_A_MEASURE =
+            "MODEL_ROLLUP_MEASURE_NOT_A_MEASURE";
+
+    /**
+     * 预聚合表的某一列没声明 {@code agg}。
+     *
+     * <p><b>没有默认值是刻意的</b>，与 {@code Relation.kind} 同一条：
+     * 一列 {@code gmv_x} 到底存的是和还是最大值，只有作者知道。
+     * 替他猜一个（比如默认 sum），猜错了的后果是<b>静默算错</b>。
+     */
+    public static final String MODEL_ROLLUP_AGG_MISSING         = "MODEL_ROLLUP_AGG_MISSING";
+
+    /**
+     * 预聚合表声明了一个<b>上卷不了</b>的聚合（{@code avg} / {@code countDistinct}）。
+     *
+     * <p>存下来也用不上：从各组的平均再求平均不等于总体平均，
+     * 把各组的去重数加起来更不等于总体去重数。实测差距是
+     * 750 vs 666.67、3 vs 9。
+     *
+     * <p><b>直接拒绝而不是静默忽略</b>：忽略的话，模型作者会以为
+     * 「我声明了 avg，所以 avg 查询会走预聚合」，而实际永远走明细。
+     * 一个不生效的声明比没有声明更糟。
+     */
+    public static final String MODEL_ROLLUP_AGG_NOT_ROLLABLE    = "MODEL_ROLLUP_AGG_NOT_ROLLABLE";
+
+    /** 预聚合表声明的聚合不在该度量的 {@code allowedAggs} 里 —— 这一列永远没人用。 */
+    public static final String MODEL_ROLLUP_AGG_NOT_ALLOWED     = "MODEL_ROLLUP_AGG_NOT_ALLOWED";
+
     // —— 控制面写入 ——
 
     /**

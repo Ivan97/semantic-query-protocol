@@ -176,6 +176,42 @@ class ErrorCode:
     EXTENSION_ARITY_MISMATCH = "EXTENSION_ARITY_MISMATCH"
     RESERVED_OP_NAME = "RESERVED_OP_NAME"
 
+    # —— 预聚合表（rollup）——
+
+    #: 预聚合表缺了必需的东西：表名、grain、或 measures。
+    MODEL_ROLLUP_INCOMPLETE = "MODEL_ROLLUP_INCOMPLETE"
+
+    #: 预聚合表的 grain 指向一个模型里不存在的字段。
+    MODEL_ROLLUP_GRAIN_FIELD_UNKNOWN = "MODEL_ROLLUP_GRAIN_FIELD_UNKNOWN"
+
+    #: 预聚合表的 grain 里放了一个指标。分组键只能是维度。
+    MODEL_ROLLUP_GRAIN_NOT_A_DIMENSION = "MODEL_ROLLUP_GRAIN_NOT_A_DIMENSION"
+
+    #: 预聚合表的 grain 里放了一个**计算字段**。计算字段的值是从别的列算出来的，
+    #: 而预聚合表里**没有那些原料列**。放行的话生成的 SQL 会引用一个不存在的列 ——
+    #: 那还算好的，因为它会报错；真正糟的是 expr.column 那种改名映射：
+    #: 列名碰巧存在，值却是另一回事。
+    MODEL_ROLLUP_GRAIN_COMPUTED = "MODEL_ROLLUP_GRAIN_COMPUTED"
+
+    #: 预聚合表声明的度量在模型里不存在。
+    MODEL_ROLLUP_MEASURE_UNKNOWN = "MODEL_ROLLUP_MEASURE_UNKNOWN"
+
+    #: 预聚合表把一个维度声明成了度量列。
+    MODEL_ROLLUP_MEASURE_NOT_A_MEASURE = "MODEL_ROLLUP_MEASURE_NOT_A_MEASURE"
+
+    #: 预聚合表的某一列没声明 agg。**没有默认值是刻意的**，与 relation.kind 同一条：
+    #: 一列 gmv_x 到底存的是和还是最大值，只有作者知道。猜错了是静默算错。
+    MODEL_ROLLUP_AGG_MISSING = "MODEL_ROLLUP_AGG_MISSING"
+
+    #: 预聚合表声明了一个**上卷不了**的聚合（avg / countDistinct）。
+    #: 存下来也用不上：从各组的平均再求平均不等于总体平均（750 vs 666.67），
+    #: 把各组的去重数加起来更不等于总体去重数（3 vs 9）。
+    #: **直接拒绝而不是静默忽略** —— 一个不生效的声明比没有声明更糟。
+    MODEL_ROLLUP_AGG_NOT_ROLLABLE = "MODEL_ROLLUP_AGG_NOT_ROLLABLE"
+
+    #: 预聚合表声明的聚合不在该度量的 allowedAggs 里 —— 这一列永远没人用。
+    MODEL_ROLLUP_AGG_NOT_ALLOWED = "MODEL_ROLLUP_AGG_NOT_ALLOWED"
+
     # —— 控制面写入 ——
 
     #: 模型名不符合规则。来自实测：``Trade`` 与 ``tràde`` 在 MySQL 默认排序规则下

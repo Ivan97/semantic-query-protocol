@@ -352,6 +352,62 @@
               }
             }
           }
+        },
+        "rollups": {
+          "description": "预聚合表。【不是第二个物理绑定，是这一个的加速】——明细表永远答得了任何查询，预聚合表只在它答得对的时候才被选中，两者不对等。选表规则（以及为什么默认必须是「不选」）见 docs/design/semantic-layer.md。grain 里的时间字段【必须按基表粒度存】，这一条 lint 检查不了，违反它生成的 SQL 完全合法而数字被贴到错误的日期上。",
+          "type": "array",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "table",
+              "grain",
+              "measures"
+            ],
+            "properties": {
+              "table": {
+                "type": "string"
+              },
+              "grain": {
+                "description": "这张表按哪些【字段名】分组。只能是裸维度：计算字段的原料列在预聚合表里不存在。",
+                "type": "array",
+                "items": {
+                  "type": "string"
+                },
+                "minItems": 1
+              },
+              "measures": {
+                "description": "这张表存了哪些度量、各自预先聚合成了什么。agg 没有默认值——一列到底是和还是最大值只有作者知道，猜错了是静默算错。avg 与 countDistinct 会被 lint 拒绝：它们上卷不了，存下来也永远用不上。",
+                "type": "array",
+                "minItems": 1,
+                "items": {
+                  "type": "object",
+                  "additionalProperties": false,
+                  "required": [
+                    "field",
+                    "agg",
+                    "column"
+                  ],
+                  "properties": {
+                    "field": {
+                      "type": "string"
+                    },
+                    "agg": {
+                      "enum": [
+                        "sum",
+                        "min",
+                        "max",
+                        "count"
+                      ]
+                    },
+                    "column": {
+                      "type": "string"
+                    }
+                  }
+                }
+              }
+            }
+          }
         }
       }
     },

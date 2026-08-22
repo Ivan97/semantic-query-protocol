@@ -46,6 +46,16 @@ public final class SqlBuilder {
     }
 
     public SqlStatement build(Query q, ModelSpec model) {
+        // 预聚合选表。选中之后把 query 与 model 一起改写成「就是在查那张表」——
+        // 于是下面每一行都不需要知道预聚合这回事。
+        // 选不中就是 null，走明细表；选表规则见 Rollups.select。
+        // 选中之后把【模型】改写成「主表就是那张预聚合表」——于是维度那一侧
+        // 一行都不用动。度量那一侧不能这么改：同一个字段可以在一条查询里被
+        // 两种聚合用到（sum 与 max），而它们是两个不同的列。所以 rollup
+        // 一路传到 measureExpr，在每个投影上单独查列名与上卷算子。
+        Rollup rollup = Rollups.select(q, model);
+        if (rollup != null) model = Rollups.rewrite(model, rollup);
+
         List<Object> params = new ArrayList<>();
         StringBuilder sql = new StringBuilder();
 
@@ -55,7 +65,7 @@ public final class SqlBuilder {
         // 提示紧跟 SELECT —— 有些引擎（MySQL）的提示是语句内部成分，
         // 放到语句之前会被当成注释静默丢弃
         sql.append("SELECT ").append(dialect.selectHints(q.options().hints()))
-           .append(selectList(q, model, groupBy, params));
+           .append(selectList(q, model, groupBy, params, rollup));
         Fanout.Plan plan = Fanout.plan(q, model);
         sql.append("\n  FROM ").append(fromClause(q, model, plan));
 
@@ -86,6 +96,16 @@ public final class SqlBuilder {
             sql.append("\n GROUP BY ").append(String.join(", ", groupBy));
         }
         if (!havings.isEmpty()) {
+            // 预聚合表上不该出现 HAVING：Rollups.select 拒了所有谓词里带度量的查询，
+            // 而纯维度谓词落在 WHERE。这里【把那个假设变成断言】——
+            // 靠它成立的是下面 fieldExpr 那两处传 null 的调用（它们不知道预聚合），
+            // 一旦假设破了，那两处会安静地引用基表的列。
+            if (rollup != null) {
+                throw new IllegalStateException(
+                        "rollup query produced a HAVING clause; Rollups.select should have "
+                        + "refused it. Predicates over measures cannot be answered from a "
+                        + "pre-aggregate. havings=" + havings);
+            }
             // HAVING 作用在聚合结果上 —— 度量要展开成【它在 select 里的那个表达式】
             sql.append("\nHAVING ").append(join(havings, model, params, projected, true));
         }
@@ -104,7 +124,8 @@ public final class SqlBuilder {
 
     // ---------------------------------------------------------------- select
 
-    private String selectList(Query q, ModelSpec model, List<String> groupBy, List<Object> params) {
+    private String selectList(Query q, ModelSpec model, List<String> groupBy,
+                              List<Object> params, Rollup rollup) {
         List<String> cols = new ArrayList<>();
         for (Projection p : q.select()) {
             refuseWhatThisBuilderCannotExpress(p);
@@ -121,7 +142,8 @@ public final class SqlBuilder {
                     cols.add(expr + " AS " + dialect.quote(d.as()));
                 }
                 case Projection.Measure m ->
-                        cols.add(measureExpr(m, model, params) + " AS " + dialect.quote(m.as()));
+                        cols.add(measureExpr(m, model, params, rollup)
+                                + " AS " + dialect.quote(m.as()));
             }
         }
         return String.join(", ", cols);
@@ -184,7 +206,18 @@ public final class SqlBuilder {
      * {@code SUM(gmv)}。过滤打在一个用户根本看不见的数上，
      * 结果里的那一列明明小于阈值却被放行。
      */
-    private String measureExpr(Projection.Measure m, ModelSpec model, List<Object> params) {
+    private String measureExpr(Projection.Measure m, ModelSpec model, List<Object> params,
+                               Rollup rollup) {
+        if (rollup != null) {
+            // 预聚合表：列与上卷算子【逐投影】查。同一个 gmv，sum 走 gmv_sum、
+            // max 走 gmv_max —— 按字段名取列会让 max(gmv) 变成 MAX(gmv_sum)。
+            //
+            // 这里不会遇到 filtered measure：Rollups.select 已经拒了它，
+            // 因为 SUM(CASE WHEN ...) 要的是行级的 gmv，而这张表里只有和。
+            Agg agg = Measures.aggOf(m, model);
+            return dialect.aggregate(agg.rollupAgg(),
+                    dialect.quote(rollup.columnFor(m.measure(), agg)));
+        }
         String inner = column(model, m.measure());
         if (m.where() != null) {
             // filtered measure —— SUM(CASE WHEN ... END)。
@@ -409,8 +442,8 @@ public final class SqlBuilder {
 
     /** 该投影实际使用的聚合：请求显式指定 > 模型声明的 defaultAgg > SUM。 */
     private static Agg aggOf(Projection.Measure m, ModelSpec model) {
-        if (m.agg() != null) return m.agg();
-        return defaultAggOf(model.field(m.measure()).orElseThrow());
+        // 只写一处 —— 预聚合选表读的是同一份。见 Measures 的类注释
+        return Measures.aggOf(m, model);
     }
 
     private static Agg defaultAggOf(FieldSpec spec) {
@@ -473,14 +506,14 @@ public final class SqlBuilder {
         //    （含 filtered measure 的 CASE），而不是照着字段名另拼一个聚合。
         //    别名在这里确实参与了消歧 —— 见类注释里对这一点的说明
         for (Projection.Measure m : ms) {
-            if (field.equals(m.as())) return measureExpr(m, model, params);
+            if (field.equals(m.as())) return measureExpr(m, model, params, null);
         }
 
         // ③ 只有一种聚合形态：无歧义
         LinkedHashMap<String, Projection.Measure> byShape = new LinkedHashMap<>();
         for (Projection.Measure m : ms) byShape.putIfAbsent(shapeOf(m, model), m);
         if (byShape.size() == 1) {
-            return measureExpr(byShape.values().iterator().next(), model, params);
+            return measureExpr(byShape.values().iterator().next(), model, params, null);
         }
 
         // ④ 多种形态且没有同名列 —— 说不清。

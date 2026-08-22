@@ -1,0 +1,136 @@
+{
+  "name": "hotel_trade_agg",
+  "displayName": "酒店成交（带预聚合表）",
+  "weekStart": "monday",
+  "grain": [
+    "mobile"
+  ],
+  "fields": [
+    {
+      "name": "city",
+      "kind": "dimension",
+      "type": "string",
+      "selectable": true,
+      "filterable": true,
+      "groupable": true,
+      "allowedOps": [
+        "eq",
+        "in"
+      ]
+    },
+    {
+      "name": "order_time",
+      "kind": "dimension",
+      "type": "date",
+      "selectable": true,
+      "filterable": true,
+      "groupable": true,
+      "temporal": true,
+      "allowedOps": [
+        "between",
+        "eq",
+        "gte",
+        "lte"
+      ]
+    },
+    {
+      "name": "channel",
+      "kind": "dimension",
+      "type": "string",
+      "selectable": true,
+      "filterable": true,
+      "groupable": true,
+      "allowedOps": [
+        "eq",
+        "in"
+      ]
+    },
+    {
+      "name": "mobile",
+      "kind": "dimension",
+      "type": "string",
+      "selectable": true,
+      "filterable": true,
+      "groupable": false,
+      "allowedOps": [
+        "eq"
+      ]
+    },
+    {
+      "name": "gmv",
+      "kind": "measure",
+      "type": "decimal",
+      "displayName": "成交金额",
+      "unit": "CNY",
+      "selectable": true,
+      "filterable": true,
+      "allowedAggs": [
+        "sum",
+        "max",
+        "avg",
+        "count",
+        "countDistinct"
+      ],
+      "defaultAgg": "sum",
+      "allowedOps": [
+        "gt",
+        "gte"
+      ]
+    },
+    {
+      "name": "book_quantity",
+      "kind": "measure",
+      "type": "int",
+      "selectable": true,
+      "filterable": true,
+      "allowedAggs": [
+        "sum"
+      ],
+      "defaultAgg": "sum",
+      "allowedOps": [
+        "gt",
+        "gte"
+      ]
+    }
+  ],
+  "limits": {
+    "maxSize": 1000,
+    "maxOffset": 100000,
+    "timeoutMs": 120000,
+    "maxBytesScanned": 500000000000
+  },
+  "physical": {
+    "table": "hotel_trade",
+    "rollups": [
+      {
+        "table": "hotel_trade_city_1d",
+        "grain": [
+          "city",
+          "order_time"
+        ],
+        "measures": [
+          {
+            "field": "gmv",
+            "agg": "sum",
+            "column": "gmv_sum"
+          },
+          {
+            "field": "gmv",
+            "agg": "max",
+            "column": "gmv_max"
+          },
+          {
+            "field": "gmv",
+            "agg": "count",
+            "column": "gmv_count"
+          },
+          {
+            "field": "book_quantity",
+            "agg": "sum",
+            "column": "qty_sum"
+          }
+        ]
+      }
+    ]
+  }
+}
