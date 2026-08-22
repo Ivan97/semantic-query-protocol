@@ -101,6 +101,11 @@ class ErrorCode:
     CAPABILITY_NOT_SUPPORTED = "CAPABILITY_NOT_SUPPORTED"
 
     # 模型定义 lint（不是查询错误 —— 这些在模型加载期就该被发现）
+    #: 模型文档根本读不成一个 ModelSpec。读取器对十来种畸形写法是直接抛的
+    #: （函数名拼错、fn 与 bindings 同时出现或都不出现、常量用了 date）——
+    #: 那适合启动期，但 LintModel 面对的是模型作者，接口必须永不抛、
+    #: 一律返回 violation。这个码就是那层转换的落点。
+    MODEL_UNPARSEABLE = "MODEL_UNPARSEABLE"
     #: grain 里的字段名在模型里不存在。粒度是后面一整串推导的地基
     #: （关系的 cardinality、预聚合表能不能用、countDistinct 数的是什么），
     #: 指向一个不存在的字段等于地基是空的。

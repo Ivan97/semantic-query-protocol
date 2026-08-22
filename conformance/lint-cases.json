@@ -1678,6 +1678,89 @@
         "violations": [],
         "warnings": []
       }
+    },
+{
+      "name": "lint/document-unknown-function-is-unparseable",
+      "note": "函数名拼错。读取器对这种写法是【直接抛】而不是产生 violation —— 那是刻意的：宽松处理会让 expr 变成 null，字段静默退化成同名裸列，查出来是另一列的值而且一路绿着。但异常只适合启动期；LintModel 面对的是模型作者，接口必须永不抛、一律返回 violation。这条用例钉的就是那层转换。",
+      "model": {
+        "name": "m",
+        "fields": [
+          {
+            "name": "city",
+            "kind": "dimension",
+            "type": "string",
+            "selectable": true,
+            "filterable": true,
+            "groupable": true,
+            "allowedOps": [
+              "eq"
+            ]
+          },
+          {
+            "name": "bad",
+            "kind": "dimension",
+            "type": "string",
+            "expr": {
+              "fn": "nosuchfn",
+              "args": []
+            }
+          }
+        ]
+      },
+      "expect": {
+        "violations": [
+          {
+            "code": "MODEL_UNPARSEABLE",
+            "target": "/"
+          }
+        ],
+        "warnings": []
+      }
+    },
+    {
+      "name": "lint/document-both-fn-and-bindings-is-unparseable",
+      "note": "fn 与 bindings 同时出现。二者互斥：前者是中性闭集（可移植），后者是逐方言原生 SQL（显式绑死引擎），同时写等于没想清楚要哪个。",
+      "model": {
+        "name": "m",
+        "fields": [
+          {
+            "name": "city",
+            "kind": "dimension",
+            "type": "string",
+            "selectable": true,
+            "filterable": true,
+            "groupable": true,
+            "allowedOps": [
+              "eq"
+            ]
+          },
+          {
+            "name": "bad",
+            "kind": "dimension",
+            "type": "string",
+            "expr": {
+              "fn": "lower",
+              "args": [
+                {
+                  "field": "city"
+                }
+              ],
+              "bindings": {
+                "mysql": "LOWER(city)"
+              }
+            }
+          }
+        ]
+      },
+      "expect": {
+        "violations": [
+          {
+            "code": "MODEL_UNPARSEABLE",
+            "target": "/"
+          }
+        ],
+        "warnings": []
+      }
     }
   ]
 }

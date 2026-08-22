@@ -19,13 +19,27 @@ CONFORMANCE = Path(__file__).resolve().parents[2] / "conformance"
 
 
 @pytest.fixture(scope="module")
-def stub():
+def _server():
     registry = ModelRegistry().register(load_model(CONFORMANCE / "model.hotel_trade.json"))
     server, port = serve(registry, port=0)
     channel = grpc.insecure_channel(f"localhost:{port}")
-    yield service_pb2_grpc.QueryServiceStub(channel)
+    yield channel
     channel.close()
     server.stop(0)
+
+
+@pytest.fixture(scope="module")
+def stub(_server):
+    return service_pb2_grpc.QueryServiceStub(_server)
+
+
+@pytest.fixture(scope="module")
+def control(_server):
+    """控制面。与数据面**不同的 service**——理由见 service.proto。
+
+    参考实现把它们挂在同一个进程上只是图省事；生产里该是不同的部署单元。
+    """
+    return service_pb2_grpc.SemanticControlStub(_server)
 
 
 def _ctx():
@@ -254,3 +268,74 @@ def test_watch_streams_the_same_envelope(stub):
     assert len(updates) == 1
     assert updates[0].status == service_pb2.QUERY_STATUS_SUCCEEDED
     assert [c.name for c in updates[0].result.schema] == ["seller", "gmv"]
+
+
+# ------------------------------------------------------------------- 控制面
+
+
+_CLEAN_MODEL = """
+{"name": "m", "grain": ["city"],
+ "fields": [{"name": "city", "kind": "dimension", "type": "string",
+             "selectable": true, "filterable": true, "groupable": true,
+             "allowedOps": ["eq"]}]}
+"""
+
+
+def test_lint_model_accepts_a_clean_model(control):
+    r = control.LintModel(service_pb2.LintModelRequest(model_json=_CLEAN_MODEL))
+    assert r.valid is True
+    assert list(r.violations) == []
+
+
+def test_lint_model_reports_every_problem_at_once(control):
+    """与 Validate 同一条不变量：一次报全部，不是首个。
+
+    模型作者是这条路径的用户，让他修一个、重提、再撞下一个，
+    正是这个仓库反复批评的挤牙膏。
+    """
+    doc = """
+    {"name": "m", "grain": ["nope", "gmv"],
+     "fields": [{"name": "gmv", "kind": "measure", "type": "decimal",
+                 "selectable": true, "allowedAggs": ["sum"], "defaultAgg": "sum"}]}
+    """
+    r = control.LintModel(service_pb2.LintModelRequest(model_json=doc))
+    assert r.valid is False
+    codes = [v.code for v in r.violations]
+    assert "MODEL_GRAIN_FIELD_UNKNOWN" in codes
+    assert "MODEL_GRAIN_NOT_A_DIMENSION" in codes
+    # target 是**模型内路径**，不是查询的 JSON Pointer——同一个字段两种坐标系
+    assert {v.target for v in r.violations} >= {"grain[0]", "grain[1]"}
+
+
+def test_lint_model_never_throws_on_a_malformed_document(control):
+    """契约：**永不抛**。
+
+    读取器对「函数名拼错」这类写法是直接抛异常的——那适合启动期
+    （进程起不来，运维立刻知道）。但这条路径的用户是模型作者，
+    一个 500 对他毫无帮助。所以那些异常在这里被转成 MODEL_UNPARSEABLE。
+    """
+    doc = """
+    {"name": "m", "fields": [{"name": "x", "kind": "dimension", "type": "string",
+                              "expr": {"fn": "nosuchfn", "args": []}}]}
+    """
+    r = control.LintModel(service_pb2.LintModelRequest(model_json=doc))
+    assert r.valid is False
+    assert [v.code for v in r.violations] == ["MODEL_UNPARSEABLE"]
+    assert r.violations[0].target == "/"
+
+
+def test_lint_model_survives_json_that_is_not_even_json(control):
+    """连 JSON 都不是的输入走同一条路——同样不抛。"""
+    r = control.LintModel(service_pb2.LintModelRequest(model_json="{not json"))
+    assert r.valid is False
+    assert [v.code for v in r.violations] == ["MODEL_UNPARSEABLE"]
+
+
+def test_lint_model_writes_nothing(control, stub):
+    """LintModel 是只读的：lint 一个叫 hotel_trade 的畸形模型之后，
+    数据面拿到的仍然是原来那个。"""
+    hostile = '{"name": "hotel_trade", "fields": []}'
+    control.LintModel(service_pb2.LintModelRequest(model_json=hostile))
+    m = stub.GetModel(service_pb2.GetModelRequest(name="hotel_trade"))
+    assert len(m.fields) > 0
+

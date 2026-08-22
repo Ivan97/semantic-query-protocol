@@ -13,6 +13,7 @@ from __future__ import annotations
 
 import hashlib
 import itertools
+import json
 import uuid
 from concurrent import futures
 
@@ -25,7 +26,8 @@ from sqp.v1 import (
 
 from .validator import ModelRegistry, QueryValidator, ValueType
 from .validator.ast import DimensionProjection, MeasureProjection
-from .validator.errors import ErrorCategory, Violations
+from .validator import lint_document
+from .validator.errors import ErrorCategory, ErrorCode, Violations
 from .validator.proto_adapter import query_from_pb
 from .validator.writer import query_hash
 
@@ -345,11 +347,49 @@ def _new_id() -> str:
     return "q_" + uuid.uuid4().hex[:20]
 
 
+class SemanticControl(service_pb2_grpc.SemanticControlServicer):
+    """控制面。与 QueryService **分开**——理由见 service.proto 里的说明。
+
+    目前只有 LintModel：不写入任何东西，纯粹把已有的 ModelLinter 暴露出去。
+    补的是一个现存的不对称——Validate 让调用方在提交查询前自检，
+    而模型作者没有对应的东西：lint 今天只在服务端启动时跑，
+    模型写错要等部署才知道。
+    """
+
+    def LintModel(self, request, context):
+        # 契约：**永不抛**。文档读不成 ModelSpec 时返回一条 MODEL_UNPARSEABLE，
+        # 而不是一个 500——对写模型的人来说 500 毫无帮助。
+        # json.loads 自己的失败也走同一条路。
+        try:
+            doc = json.loads(request.model_json)
+            if not isinstance(doc, dict):
+                raise ValueError("model must be a JSON object")
+        except Exception as e:  # noqa: BLE001
+            return service_pb2.LintModelResponse(
+                valid=False,
+                violations=[service_pb2.Error(
+                    code=ErrorCode.MODEL_UNPARSEABLE,
+                    category=service_pb2.ERROR_CATEGORY_INVALID_REQUEST,
+                    message=str(e), target="/", retryable=False)])
+
+        r = lint_document(doc)
+        return service_pb2.LintModelResponse(
+            valid=r.ok,
+            violations=[_error_pb(v) for v in r.violations],
+            warnings=[service_pb2.Warning(code=w.code, message=w.message, target=w.target)
+                      for w in r.warnings])
+
+
 def serve(registry: ModelRegistry, port: int = 50051, executor: QueryExecutor | None = None):
-    """启动 gRPC 服务。返回已启动的 server 对象。"""
+    """启动 gRPC 服务。返回已启动的 server 对象。
+
+    两个 service 挂在同一个进程上只是参考实现图省事；生产里它们该是
+    **不同的部署单元**——控制面挂了不该影响已加载模型的查询。
+    """
     server = grpc.server(futures.ThreadPoolExecutor(max_workers=8))
     service_pb2_grpc.add_QueryServiceServicer_to_server(
         QueryService(registry, executor), server)
+    service_pb2_grpc.add_SemanticControlServicer_to_server(SemanticControl(), server)
     bound = server.add_insecure_port(f"[::]:{port}")
     server.start()
     return server, bound

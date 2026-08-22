@@ -4,6 +4,8 @@ import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import dev.sqp.meta.*;
 import dev.sqp.model.*;
+import dev.sqp.validate.ErrorCode;
+import dev.sqp.validate.Violation;
 
 import java.io.IOException;
 import java.io.InputStream;
@@ -19,6 +21,35 @@ import java.util.*;
  * 对自家配置文件用同一套标准只会徒增摩擦。
  */
 public final class ModelSpecReader {
+
+    /**
+     * lint 一份模型<b>文档</b> —— 读不成就报 {@code MODEL_UNPARSEABLE}，绝不抛。
+     *
+     * <p>这是 {@code LintModel} 这条控制面路径的入口，与
+     * {@link ModelLinter#lint(dev.sqp.meta.ModelSpec)} 的区别在于<b>输入是什么</b>：
+     *
+     * <ul>
+     *   <li>{@code ModelLinter.lint} 收已经解析好的 spec —— 它看不到
+     *       「作者写错了函数名」这类问题，因为那种文档<b>根本解析不出来</b>。</li>
+     *   <li>这里收原始文档，所以覆盖得到解析期的那十来条拒绝。</li>
+     * </ul>
+     *
+     * <p><b>lint 必须看到作者写的那份文档</b>，而不是归一化之后的结果 ——
+     * 这也是 {@code LintModelRequest} 传 JSON 而不是 proto {@code ModelSpec} 的理由：
+     * 后者是 {@code GetModel} 的输出投影，那些畸形写法在里面根本表达不出来。
+     */
+    public static ModelLinter.Result lintDocument(JsonNode doc) {
+        ModelSpec model;
+        try {
+            model = fromNode(doc);
+        } catch (RuntimeException e) {
+            String msg = e.getMessage() == null ? e.toString() : e.getMessage();
+            return new ModelLinter.Result(
+                    List.of(Violation.of(ErrorCode.MODEL_UNPARSEABLE, "/", msg)),
+                    List.of());
+        }
+        return ModelLinter.lint(model);
+    }
 
     private static final ObjectMapper M = new ObjectMapper();
 

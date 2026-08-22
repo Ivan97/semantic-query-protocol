@@ -288,6 +288,23 @@ AST 压根没建起来）。
 > 使用者要拿它确认行级安全到底生效了没有。生产实现的 Explain 不该这么返回，
 > `GetModel` 那边也刻意只说 `hasRowFilter` 而不给谓词本身。
 
+## 6b. `POST /api/lint-model`
+
+控制面的唯一方法：lint 一份模型定义，**只读，不写入任何东西**。
+
+请求体**就是模型定义文档本身**（那个 JSON 文件的内容），不是一个包着它的信封。
+
+```jsonc
+{ "valid": false,
+  "violations": [ { "code": "MODEL_GRAIN_FIELD_UNKNOWN", "target": "grain[0]", ... } ],
+  "warnings": [] }
+```
+
+`target` 是**模型内路径**（`/fields/3/name`、`grain[0]`），不是查询的 JSON Pointer。
+
+**永不返回 5xx。** 文档读不成模型时是 `200` + 一条 `MODEL_UNPARSEABLE`，
+连 JSON 都不是的输入也一样 —— 对写模型的人来说，500 毫无帮助。
+
 ## 7. `POST /api/query`
 
 > 响应里的 `violations` 是**全部**校验问题（恒存在，成功时为空数组），

@@ -13,6 +13,7 @@ import re
 
 from .ast import ArgRule, FieldKind, Fn, Ret, ValueType
 from .errors import ErrorCode, ValidationWarning, Violation, Violations, WarningCode
+from .spec import model_from_dict
 from .spec import (
     Capability, CapabilitySupport, ExprCall, ExprColumn, ExprConst, ExprFieldRef,
     ExprNative, FieldSpec, ModelSpec,
@@ -68,6 +69,29 @@ def lint(model: ModelSpec) -> ModelLintResult:
     _engine(model, v, warnings)
 
     return ModelLintResult(v.items, warnings)
+
+
+def lint_document(doc: dict) -> ModelLintResult:
+    """lint 一份模型**文档** —— 读不成就报 MODEL_UNPARSEABLE，**绝不抛**。
+
+    这是 ``LintModel`` 这条控制面路径的入口，与 :func:`lint` 的区别在于
+    **输入是什么**：
+
+    * :func:`lint` 收已经解析好的 spec —— 它看不到「作者写错了函数名」
+      这类问题，因为那种文档**根本解析不出来**。
+    * 这里收原始文档，所以覆盖得到解析期的那十来条拒绝。
+
+    **lint 必须看到作者写的那份文档**，而不是归一化之后的结果 —— 这也是
+    ``LintModelRequest`` 传 JSON 而不是 proto ``ModelSpec`` 的理由：
+    后者是 ``GetModel`` 的输出投影，那些畸形写法在里面根本表达不出来。
+    """
+    try:
+        model = model_from_dict(doc)
+    except Exception as e:  # noqa: BLE001 —— 接口的契约就是永不抛
+        v = Violations()
+        v.add(ErrorCode.MODEL_UNPARSEABLE, "/", str(e))
+        return ModelLintResult(v.items, [])
+    return lint(model)
 
 
 def _grain(model: ModelSpec, v: Violations) -> None:

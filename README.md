@@ -22,7 +22,7 @@
 |---|---|
 | [设计架构](docs/architecture.md) | 分层、两趟校验、JSON Pointer 推导、跨语言一致性机制、包职责 |
 | [数据模型](docs/data-model.md) | Query / Predicate / Literal / Projection / ModelSpec 逐个说明为什么长这样 |
-| [接口定义](docs/api.md) | gRPC 九方法、Java 接口、统一信封、错误模型、**71 个错误码全表** |
+| [接口定义](docs/api.md) | gRPC 九方法、Java 接口、统一信封、错误模型、**72 个错误码全表** |
 | [紧凑绑定](docs/compact-binding.md) | query string 语法全参考、运算符推导、溯源式报错、HTTP 网关 |
 | [方言适配](docs/dialect.md) | 方言差异的四分法、能力声明三态、hint 白名单、物理绑定 |
 | [语义细则](docs/semantics.md) | 时间求值算法、月运算钳位、周起始、同环比口径、decimal 精度、NULL 语义 |
@@ -53,8 +53,8 @@ cd web && npm install && npm run dev                  # 控制台前端 :5173
 单独运行：
 
 ```bash
-cd java   && mvn test                                  # 509 项
-cd python && ./.venv/bin/python -m pytest -q           # 403 项
+cd java   && mvn test                                  # 511 项
+cd python && ./.venv/bin/python -m pytest -q           # 410 项
 cd python && ./.venv/bin/python -m sqp.server          # gRPC 服务，默认 :50051
 cd python && ./.venv/bin/python -m sqp.gateway         # 紧凑绑定 HTTP 网关，默认 :8080
 ```
@@ -236,14 +236,14 @@ gRPC 在 status 非 OK 时会丢弃响应体，而错误信封（含 JSON Pointe
 ## 测试
 
 ```
-Java   509 项  （protocol 333 + sdk 38 + engine-jdbc 129 + console 9）
-Python 403 项
+Java   511 项  （protocol 335 + sdk 38 + engine-jdbc 129 + console 9）
+Python 410 项
 ```
 
-`conformance/` 里 **174 条跨语言用例**驱动两个实现（另有 46 条执行用例仅 Java 侧跑）。
+`conformance/` 里 **176 条跨语言用例**驱动两个实现（另有 46 条执行用例仅 Java 侧跑）。
 其余是各语言自有的专项测试：schema 对账、gRPC / 网关、writer 的 round-trip 与幂等。
 
-两个实现在全部 174 条用例上逐字节一致：紧凑绑定连**脱糖产出的规范形式**
+两个实现在全部 176 条用例上逐字节一致：紧凑绑定连**脱糖产出的规范形式**
 都完全相同，能力校验连 **warnings** 都完全相同。
 
 **schema 是可执行契约**：两个语言各自的 JSON Schema 校验器，对全部 101 条查询的

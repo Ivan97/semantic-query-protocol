@@ -63,7 +63,7 @@ class ModelLintTest {
     @ParameterizedTest(name = "{0}")
     @MethodSource("cases")
     void conforms(Case c) {
-        ModelLinter.Result r = ModelLinter.lint(ModelSpecReader.fromNode(c.model()));
+        ModelLinter.Result r = ModelSpecReader.lintDocument(c.model());
 
         List<String> gotV = new ArrayList<>();
         for (Violation v : r.violations()) gotV.add(v.code() + " @ " + v.target());

@@ -5,8 +5,9 @@
 > | | | |
 > |---|---|---|
 > | [① grain](#grain) | ✅ **已实现** | 声明 + lint + 两个引擎上的真值验证 |
+> | [①b LintModel](#lint-model) | ✅ **已实现** | 控制面第一个方法，`SemanticControl` service |
 > | [②③④](#relations) | 设计 | relations / 扇出 / 多物理绑定 |
-> | [⑤ 控制面](#control-plane) | 设计 | `LintModel` / `PutModel` / `ModelStore` |
+> | [⑤ 控制面写入](#control-plane) | 设计 | `PutModel` / `ModelStore` |
 >
 > 本仓库其余文档描述的都是**已实现**的东西 —— 这是刻意的，
 > [§6 的十五轮](../../HANDOFF.md)里有一半的洞都源自「文档说有、代码里没有」。
@@ -209,7 +210,7 @@ late       3700.00    4     ← 这一行也是对的
 
 ---
 
-## 5. LintModel：把已有的校验暴露成 API
+## 5. LintModel：把已有的校验暴露成 API —— ✅ 已实现
 
 <a id="lint-model"></a>
 
@@ -221,9 +222,21 @@ rpc LintModel (LintModelRequest) returns (LintModelResponse);
 **模型作者却没有对应的东西** —— 今天 lint 只在服务端启动时跑，
 模型写错要等部署才知道。
 
-零新概念：`ModelLinter` 和 30 条 lint 一致性用例都已经在了，只是没有入口。
+零新概念：`ModelLinter` 和 lint 一致性用例都已经在了，只是没有入口。
 而做 [§2 关系](#relations) 时它立刻有用 —— 模型作者开始写复杂关系声明，
 正需要一个「我写对了吗」。
+
+**落地时多出一件当初没想到的**：请求传的是**原始 JSON 文档**而不是
+`ModelSpec` 消息。因为 lint 必须看到作者写的那份文档 ——
+`ModelSpecReader` 对十来种畸形写法是**直接抛异常**的（函数名拼错、
+`fn` 与 `bindings` 同时出现），而那种文档**转不成 `ModelSpec`**，
+在 proto 消息里根本表达不出来。
+
+于是也就有了新的契约：**这个接口永不抛**。那些异常被转成
+`MODEL_UNPARSEABLE` —— 异常适合启动期（进程起不来，运维立刻知道），
+但这条路径的用户是模型作者，一个 500 对他毫无帮助。
+
+完整说明见 [接口定义 · 控制面](../api.md#control-plane)。
 
 ---
 
@@ -340,7 +353,7 @@ interface ModelStore {
 | 阶段 | 内容 | 状态 |
 |---|---|---|
 | ① | [grain](#grain) 声明 + lint + **执行用例验证它真的是主键** | ✅ 已实现 |
-| ①b | [`LintModel`](#lint-model) | 独立有价值，且① 之后立刻被用上 |
+| ①b | [`LintModel`](#lint-model) | ✅ 已实现 |
 | ② | [relations](#relations) + 推导 cardinality + `FieldSpec.from` + JOIN 生成 | 依赖① |
 | ③ | [扇出三态](#fanout) | 依赖② |
 | ④ | [多物理绑定](#multi-binding) | 纯性能，可后置 |

@@ -117,6 +117,21 @@ public final class ErrorCode {
      * <p>粒度是后面一整串推导的地基（关系的 cardinality、预聚合表能不能用、
      * countDistinct 数的是什么），指向一个不存在的字段等于地基是空的。
      */
+    /**
+     * 模型文档根本读不成一个 {@code ModelSpec}。
+     *
+     * <p>{@code ModelSpecReader} 对十来种畸形写法是<b>直接抛异常</b>的
+     * （函数名拼错、{@code fn} 与 {@code bindings} 同时出现或都不出现、
+     * 常量用了 date/timestamp）。那是刻意的：宽松处理会让 {@code expr} 变成 null，
+     * 字段静默退化成同名裸列。
+     *
+     * <p>但异常只适合<b>启动期</b>：进程起不来，运维立刻知道。
+     * 换成 {@code LintModel} 这条路，调用方是模型作者，
+     * <b>接口必须永不抛、一律返回 violation</b> —— 500 对写模型的人毫无帮助。
+     * 这个码就是那层转换的落点。
+     */
+    public static final String MODEL_UNPARSEABLE               = "MODEL_UNPARSEABLE";
+
     public static final String MODEL_GRAIN_FIELD_UNKNOWN       = "MODEL_GRAIN_FIELD_UNKNOWN";
 
     /**

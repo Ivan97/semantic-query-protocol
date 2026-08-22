@@ -34,6 +34,59 @@ service QueryService {
 | `ListModels` / `GetModel` | 模型发现 | 返回值不含行级安全谓词 |
 | `FieldValues` | 字段值检索 | 供筛选器做候选联想 |
 
+## 控制面：SemanticControl
+
+<a id="control-plane"></a>
+
+```protobuf
+service SemanticControl {
+  rpc LintModel(LintModelRequest) returns (LintModelResponse);
+}
+```
+
+**与 `QueryService` 分开，不是洁癖：**
+
+| | 数据面 | 控制面 |
+|---|---|---|
+| 安全姿态 | tenant + actor + purpose、行级安全、只读 | 一次写入影响所有租户 |
+| 变更频率 | 要稳定多年 | 建模概念还在演化 |
+| 可用性耦合 | 控制面挂了，已加载模型照常服务查询；反过来不成立 | |
+| API 克制 | 「每端点一方法，零重载」 | 控制面天然方法多，混在一起会侵蚀这条 |
+
+两者共用同一份 `ModelSpec` 契约，但**不同 service、不同部署单元**。
+参考实现把它们挂在同一个进程上只是图省事。
+
+### LintModel
+
+补的是一个**现存的不对称**：`Validate` 让调用方在提交查询前自检，
+而**模型作者没有对应的东西** —— lint 今天只在服务端启动时跑，
+模型写错要等部署才知道。
+
+```protobuf
+message LintModelRequest { string model_json = 1; }
+```
+
+**传 JSON 文档而不是 `ModelSpec` 消息**，两条理由：
+
+1. **lint 必须看到作者写的那份文档**，不是归一化之后的结果。`ModelSpec` 是
+   `GetModel` 的输出投影 —— 而最有价值的那几条拒绝（函数名拼错、
+   `fn` 与 `bindings` 同时出现、常量用了 date）在它里面**根本表达不出来**：
+   那种文档转不成 `ModelSpec`。
+2. `google.protobuf.Struct` 也不行：它的数值一律是 double，
+   而 `limits.maxBytesScanned` 这类 int64 过一遍就不精确了 ——
+   与「decimal 用字符串承载」是同一条理由。
+
+**契约：永不抛。** 文档读不成 `ModelSpec` 时返回一条 `MODEL_UNPARSEABLE`，
+而不是 500 —— 对写模型的人来说，500 毫无帮助。连 JSON 都不是的输入走同一条路。
+
+> `Error.target` 在这里是**模型内路径**（`/fields/3/name`、`grain[0]`），
+> 不是查询的 JSON Pointer。同一个字段，两种坐标系 —— 因为被指的东西不同。
+
+HTTP 侧对应 `POST /api/lint-model`，请求体**就是模型定义文档本身**，
+不是一个包着它的信封：模型作者手上有的就是那个 JSON 文件，让他再包一层没有意义。
+
+---
+
 ### Validate 与 Explain 不是可选品
 
 BI 前端需要在用户点「运行」**之前**就能说出这个查询会扫多少数据。
@@ -419,6 +472,7 @@ sqp-grpc-equivalent  INVALID_ARGUMENT
 |---|---|
 | `MODEL_PARTITION_FIELD_UNUSABLE` | **必需分区键指向不可过滤、或无可裁剪运算符的字段** —— 该模型每次查询都会被拒 |
 | `MODEL_PARTITION_FIELD_UNKNOWN` | 分区键引用了不存在的字段 |
+| `MODEL_UNPARSEABLE` | `/` | 模型文档根本读不成一个 `ModelSpec`（函数名拼错、`fn` 与 `bindings` 同时出现、常量用了 date）。读取器对这些是**直接抛**的 —— 那适合启动期，但 `LintModel` 面对的是模型作者，**接口必须永不抛** |
 | `MODEL_GRAIN_FIELD_UNKNOWN` | `grain[0]` | `grain` 指向一个模型里不存在的字段。粒度是关系推导、预聚合选择、`countDistinct` 语义的共同地基，指错等于地基是空的 |
 | `MODEL_GRAIN_NOT_A_DIMENSION` | `grain[0]` | `grain` 里放了指标。指标是被聚合的量，不是行的标识 |
 | `MODEL_GRAIN_DUPLICATE_FIELD` | `grain[1]` | 同一字段在 `grain` 里出现两次 |

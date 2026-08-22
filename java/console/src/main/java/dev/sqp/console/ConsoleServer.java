@@ -6,7 +6,12 @@ import com.sun.net.httpserver.HttpExchange;
 import com.sun.net.httpserver.HttpServer;
 import dev.sqp.api.ValidatingQueryService;
 import dev.sqp.jdbc.JdbcExecutor;
+import com.fasterxml.jackson.databind.JsonNode;
+import dev.sqp.json.ModelSpecReader;
+import dev.sqp.meta.ModelLinter;
 import dev.sqp.meta.ModelSpec;
+import dev.sqp.validate.ValidationWarning;
+import dev.sqp.validate.Violation;
 import dev.sqp.model.CompareOp;
 import dev.sqp.model.Literal;
 import dev.sqp.model.Predicate;
@@ -109,6 +114,9 @@ public final class ConsoleServer {
                     case "/api/explain" -> { queries.explain(ex); return; }
                     case "/api/query" -> { queries.query(ex); return; }
                     case "/api/compact" -> { queries.compact(ex); return; }
+                    // 控制面。只读：lint 一份模型定义，不写入任何东西。
+                    // 生产里它该是另一个部署单元，见 docs/design/semantic-layer.md
+                    case "/api/lint-model" -> { lintModel(ex); return; }
                     default -> { }
                 }
             }
@@ -148,6 +156,60 @@ public final class ConsoleServer {
         ArrayNode arr = out.putArray("engines");
         for (String family : Catalog.dialectNames()) {
             arr.add(ModelJson.engine(Catalog.dialect(family).engineSpec()));
+        }
+        Json.send(ex, 200, out);
+    }
+
+    /**
+     * lint 一份模型定义。<b>只读</b> —— 不写入任何东西。
+     *
+     * <p>补的是一个现存的不对称：{@code /api/validate} 让调用方在提交查询前自检，
+     * 而<b>模型作者没有对应的东西</b> —— lint 今天只在服务端启动时跑，
+     * 模型写错要等部署才知道。
+     *
+     * <p>请求体就是<b>模型定义文档本身</b>，不是一个包着它的信封：
+     * 模型作者手上有的就是那个 JSON 文件，让他再包一层没有意义。
+     *
+     * <p><b>永不抛</b>：文档读不成 {@code ModelSpec} 时返回一条
+     * {@code MODEL_UNPARSEABLE}，而不是 500。
+     */
+    private void lintModel(HttpExchange ex) throws IOException {
+        JsonNode doc;
+        try {
+            doc = Json.readBody(ex);
+        } catch (RuntimeException e) {
+            ObjectNode out = Json.obj();
+            out.put("valid", false);
+            ObjectNode v = out.putArray("violations").addObject();
+            v.put("code", dev.sqp.validate.ErrorCode.MODEL_UNPARSEABLE);
+            v.put("category", "INVALID_REQUEST");
+            v.put("message", e.getMessage() == null ? e.toString() : e.getMessage());
+            v.put("target", "/");
+            v.put("retryable", false);
+            out.set("warnings", Json.arr());
+            Json.send(ex, 200, out);
+            return;
+        }
+
+        ModelLinter.Result r = ModelSpecReader.lintDocument(doc);
+        ObjectNode out = Json.obj();
+        out.put("valid", r.ok());
+        ArrayNode vs = out.putArray("violations");
+        for (Violation v : r.violations()) {
+            ObjectNode n = vs.addObject();
+            n.put("code", v.code());
+            n.put("category", v.category().wire());
+            Json.putOrNull(n, "message", v.message());
+            // 模型内路径（/fields/3/name、grain[0]），不是查询的 JSON Pointer
+            Json.putOrNull(n, "target", v.target());
+            n.put("retryable", v.retryable());
+        }
+        ArrayNode ws = out.putArray("warnings");
+        for (ValidationWarning w : r.warnings()) {
+            ObjectNode n = ws.addObject();
+            n.put("code", w.code());
+            Json.putOrNull(n, "message", w.message());
+            Json.putOrNull(n, "target", w.target());
         }
         Json.send(ex, 200, out);
     }

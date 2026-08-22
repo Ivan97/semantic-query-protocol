@@ -10,7 +10,7 @@ from pathlib import Path
 
 import pytest
 
-from sqp.validator import lint, load_model
+from sqp.validator import lint, lint_document, load_model
 from sqp.validator.spec import model_from_dict
 
 CONFORMANCE = Path(__file__).resolve().parents[2] / "conformance"
@@ -29,7 +29,7 @@ def _cases():
 
 @pytest.mark.parametrize("model,violations,warnings", _cases())
 def test_lint_conforms(model, violations, warnings):
-    r = lint(model_from_dict(model))
+    r = lint_document(model)
     assert r.keys == violations
     assert r.warning_keys == warnings
 

@@ -202,3 +202,54 @@ service QueryService {
   rpc GetModel(GetModelRequest) returns (ModelSpec);
   rpc FieldValues(FieldValuesRequest) returns (FieldValuesResponse);
 }
+
+// ---------------------------------------------------------------- 控制面
+//
+// 与 QueryService 【分开】，不是洁癖：
+//
+//   安全姿态   数据面是 tenant+actor+purpose + 行级安全 + 只读；
+//              控制面一次写入影响所有租户
+//   变更频率   查询协议要稳定多年；建模概念还在演化
+//   可用性     控制面挂了，已加载的模型照常服务查询；反过来不成立
+//   API 克制   数据面守着「每端点一方法、零重载」，
+//              控制面天然方法多，混在一起会侵蚀这条
+//
+// 两者共用同一份 ModelSpec 契约，但是不同的 service、不同的部署单元。
+// 边界与理由见 docs/design/semantic-layer.md。
+service SemanticControl {
+
+  // lint 一份模型定义，不写入任何东西。
+  //
+  // 补的是一个现存的不对称：Validate 让调用方在提交查询前自检，
+  // 而【模型作者没有对应的东西】—— lint 今天只在服务端启动时跑，
+  // 模型写错要等部署才知道。
+  rpc LintModel(LintModelRequest) returns (LintModelResponse);
+}
+
+message LintModelRequest {
+  // 模型定义的【原始 JSON 文档】，不是 ModelSpec 消息。
+  //
+  // 这不是偷懒。lint 必须看到【作者写的那份文档】而不是归一化之后的结果：
+  //
+  //   * ModelSpec 是 GetModel 的输出投影。把 JSON 转成它再 lint，
+  //     等于 lint 的是转换之后的东西 —— 而最有价值的那几条拒绝
+  //     （函数名拼错、fn 与 bindings 同时出现、常量用了 date）
+  //     在 ModelSpec 里【根本表达不出来】：那种文档转不成 ModelSpec。
+  //   * google.protobuf.Struct 也不行：它的数值一律是 double，
+  //     而 limits.maxBytesScanned 这类 int64 过一遍就不精确了 ——
+  //     与「decimal 用字符串承载」是同一条理由。
+  //
+  // 契约：这个接口【永不抛】。文档读不成 ModelSpec 时返回一条
+  // MODEL_UNPARSEABLE，而不是一个 500 —— 对写模型的人来说，500 毫无帮助。
+  string model_json = 1;
+}
+
+message LintModelResponse {
+  bool             valid      = 1;
+  repeated Error   violations = 2;  // 一次返回全部问题，而不是首个
+  repeated Warning warnings   = 3;
+
+  // 注意 Error.target 在这里是【模型内路径】（/fields/3/name、grain[0]），
+  // 不是查询的 JSON Pointer。同一个字段，两种坐标系 —— 因为被指的东西不同。
+}
+
