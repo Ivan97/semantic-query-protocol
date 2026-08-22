@@ -43,12 +43,14 @@ Java 拆成四个 Maven 模块，依赖单向
 | 分区裁剪约束 | ✅ |
 | 模型定义 lint | ✅ 双语言 |
 | SQL 方言层 | ✅ **仅 Java**（MySQL / Postgres / MaxCompute） |
-| **JDBC 执行器** | ✅ 接 MySQL 与 Postgres 两个引擎，38 条用例各跑两遍 |
+| **JDBC 执行器** | ✅ 接 MySQL 与 Postgres 两个引擎，52 条用例各跑两遍 |
 | **计算字段（`expr`）** | ✅ 双语言。列别名 + 中性函数闭集 7 个 + 逐方言原生绑定逃生口 + 7 条装载期 lint |
 | **控制台服务端** | ✅ 开发用，非生产组件（无鉴权、无限流、只绑回环） |
 | **React 前端** | ✅ 构建通过、契约对齐、端点逐个验证过，界面也被人眼看过一遍（见下） |
 | 生产级执行引擎 | ❌ 见 §8 |
-| **函数支持（JSON / 字符串 / 日期时间）** | ✅ Phase 1 与 2 完成；Phase 3（`DatePart` 抽取）待做，见 [§9](#functions) |
+| **函数支持（JSON / 字符串 / 日期时间）** | ✅ 三个 Phase 全部完成，见 [§9](#functions) |
+| **语义层：粒度与关系** | ✅ `grain` + `relations` + 扇出三态。基数<b>推导</b>不声明；半连接改写；join 消除。见 [设计稿](docs/design/semantic-layer.md) |
+| **控制面** | ⚠️ 只有 `LintModel`（只读）。写入（`PutModel` + `ModelStore`）是下一棒，见 [§10](#next) |
 
 ### 前端的验证边界
 
@@ -121,6 +123,17 @@ cd python && ./.venv/bin/python -m sqp.gateway     # 紧凑绑定网关 :8080
 curl "localhost:8080/v1/models/hotel_trade/rows?select=city&mobile.op=like&mobile=138%25&mobile.escape=%5C&tenant=t&actor=a&purpose=p"
 # 400  OP_NOT_ALLOWED_ON_FIELD @ mobile.op
 ```
+
+---
+
+**文档对账**（这个仓库的文档里有大量定量声明，它们会安静地过时）：
+
+```bash
+python3 scripts/check-docs.py     # 数字 + 全部 md 的相对链接与锚点
+```
+
+本轮它抓到两处：执行用例早已从 38 涨到 52 而 §2 还写着 38，
+`DatePart` 早已做完而 §2 还标着「待做」。**改完东西记得跑一遍。**
 
 ---
 
@@ -684,6 +697,73 @@ string   range = 2;  // "queryBounds" | "dataBounds"
 > 而不是按<b>类型</b>重数一遍。同样，「因此这里永远见不到」这种断言，
 > 要问的是它的前提在不在 —— 而不是它当初写下时对不对。
 
+### 第十六轮：推导出来的东西不会漂移，声明出来的会
+
+做[语义层](docs/design/semantic-layer.md)的 ①②③ 三个阶段
+（grain / relations / 扇出）时，最大的一个判断是<b>什么该声明、什么该推导</b>。
+
+最初的设计里 `cardinality` 是模型作者手写的：
+
+```jsonc
+{ "table": "trade_tag", "cardinality": "toMany" }   // ← 放弃了
+```
+
+放弃的理由是这个仓库已经数清楚的那件事：**手工声明的东西写错了没人知道**。
+它会是下一个 `cluster`、下一个 `BYTE_BUDGET`。改成从粒度推导：
+
+| 关系 | 目标 grain | 连接键 | 推导 |
+|---|---|---|---|
+| `dim_seller` | `{seller_id}` | `{seller_id}` | ⊇ → **toOne** |
+| `trade_tag` | `{mobile, tag}` | `{mobile}` | ⊊ → **toMany** |
+
+推导比声明强在两处：**可验证**（grain 本身有执行用例守着 ——
+`GROUP BY grain HAVING COUNT(*) > 1` 必须为空，两个引擎都跑）、
+**不可能漂移**（没有第二处声明可以和它不一致）。
+
+同一条判断也否掉了「`on` 写成逐方言 SQL 片段」：那样既验不了、又不可移植、
+还推不出基数。`expr.bindings` 存在的理由是「有些计算没有跨引擎形式」，
+而 join 条件不属于那一类。
+
+### 判定只写一处，falsification 时会替你把两层一起点亮
+
+`Fanout.plan()` 被<b>校验器和 SQL 生成器共用</b>（与 `Clustering` 同一个理由）。
+把半连接改写关掉之后，**一致性用例先于执行用例变红** ——
+`FANOUT_RISK @ /where` 直接冒了出来，因为两层读的是同一个判断。
+
+两边各写一份的话，校验器说「会放大」而生成器改写成了半连接（或反过来），
+告警就成了噪音或者漏报，而且<b>没有任何测试会发现</b>。
+
+### 「非法状态不可表示」要分清是哪一层
+
+`Relation.kind` 一开始在构造器里 `requireNonNull` —— 按 §5 那条原则，
+这看着完全正确。结果是：模型漏写 `kind` 时<b>整份文档读不出来</b>，
+退化成一条 `MODEL_UNPARSEABLE @ /`，模型作者<b>看不出问题在哪</b>。
+
+真正想要的是 `MODEL_RELATION_KIND_MISSING @ /physical/relations/0/kind`。
+所以：
+
+> **绑定层要宽到能构造出「有问题的对象」，lint 才有话可说；
+> 拒绝发生在 lint 和生成器，不在构造器。**
+
+这与「非法状态不可表示」不矛盾 —— 那条针对的是<b>运行期会被用到的对象</b>
+（`Predicate`、`Bound`、`QueryStats` 的 BYTE_BUDGET 不变量）。
+模型定义是<b>待审的文档</b>，不是运行期对象。
+`SqlBuilder` 那一侧仍然拒绝：遇到 `kind == null` 直接抛，不替他挑一个 ——
+替他挑等于替他决定「会不会丢行」。
+
+（这处 Java/Python 分歧是跨语言 lint 用例抓到的：Python 允许 null 所以先绿了。）
+
+### 告警的默认是「不响」
+
+给「模型没声明 grain」加过一条 `MODEL_GRAIN_UNDECLARED`，结果两边同样的
+30 条 lint 用例一起红 —— 它对每个存量模型都响。而我引的先例是错的：
+`MODEL_CAPABILITY_INCOMPLETE` 是在「声明了画像**但不完整**」时响，
+完全没声明 engine 时它是静默的。
+
+**判据是「会不会恒响」**：恒响的告警是噪音，噪音会让真正该看的告警被忽略。
+删掉了。而 `MODEL_RELATION_GRAIN_UNDECLARED` 留着 ——
+它只在模型真的声明了关系、且那条关系缺 grain 时才发。
+
 ---
 
 ## 7. 已知的坑（我踩过的）
@@ -695,6 +775,7 @@ string   range = 2;  // "queryBounds" | "dataBounds"
 | MySQL 8.4 移除了 `--skip-character-set-client-handshake` | 连变量形态也没了，服务端堵不住，只能在 init 脚本里 `SET NAMES utf8mb4` |
 | `mvn exec:java` 用的是本地仓库的 jar | 改完 engine-jdbc 后不 `install` 就起 console，跑的还是旧代码。现象是「代码明明改了但行为没变」。`scripts/console.sh` 里已经带上 install |
 | 字符串断言证明不了 SQL 是对的 | 三个此前全绿的缺陷都是执行用例抓出来的，见 §6 末尾 |
+| **构造器 `requireNonNull` 会让 lint 说不出话** | `Relation.kind` 漏写时整份文档读不出来，退化成一条 `MODEL_UNPARSEABLE @ /`，模型作者看不出问题在哪。**模型定义是待审的文档，不是运行期对象** —— 绑定层要宽到能构造出「有问题的对象」，拒绝发生在 lint 和生成器。见 §6 第十六轮 |
 | **改了 record 的形状之后，`mvn` 不 `clean` 会骗你两次** | 加 `ModelSpec` 的第 10 个组件时，(1) `mvn compile` 用旧的 `.class` 报 BUILD SUCCESS，而源码里还有 9 参数调用；(2) 修完之后 `mvn test` 又报一堆 `Unresolved compilation problem: XxxReader cannot be resolved`，指向的类根本没动过。**两次都是 `clean` 之后才看到真相。** 改公共 record / 接口形状时一律 `mvn -o clean test` |
 | **「已全部堵住」这类总结句要按语义重数** | `fill.range` 是第 8 个枚举洞，躲过了当初那次清点，因为清单是按「类型是 enum」列的而它是 `string`。同理「因此这里永远见不到」要问前提在不在 —— 见 §6 第十五轮 |
 | **断言写成「必须大于 0」会把编出来的数字钉牢** | `assert resp.estimated_bytes_scanned > 0` 保护的正是服务端写死的那个 `4_200_000_000`，而 `docs/examples.md` 还把它当真实输出印出来。**给「自述类」字段写断言时，先问这个值是量出来的还是编出来的** —— 见 §6 第十四轮 |
@@ -940,37 +1021,73 @@ MaxCompute 那一份仍然只有字符串断言 —— 这是 §8 里那个已�
 
 ## 10. 下一步的候选
 
-§6 第五到第十轮把「声明了没人执行」那一类洞清了一遍；第十一到十五轮之后，
-[§9 的函数支持](#functions)三个阶段收尾了、别名转义补上了用例、
-`submit` 不再只报首条、成本数字不再撒谎、`fill.range` 这个伪装成字符串的
-枚举洞也堵上了。
+<a id="next"></a>
 
-**联表查询与语义层**的设计已经写下来了：[语义层：粒度、关系与控制面](docs/design/semantic-layer.md)
-（设计稿，未实现 —— 那篇文档开头就声明了这一点）。它把 grain / relations /
-扇出三态 / 多物理绑定 / 控制面边界都定下来了，分五阶段，①②③ 合起来才叫「支持联表」。
+### 正在做：语义层，分五阶段
 
-**其余剩下的没有一件是「照着做就行」的** —— 每一件都要先拍一个板：
+设计与全部决策依据在 [语义层：粒度、关系与控制面](docs/design/semantic-layer.md)。
+**那篇文档每一节都标了自己是「已实现」还是「设计」**，别把它当成现状描述。
 
-1. **引擎画像里加标识符限制** —— 见 §8。别名长度、允许的字符集这些是
-   逐引擎不同的硬限制，现在协议一概不管。做成画像的一项（像 `capabilities`
-   和 `hints` 那样）就能在校验期说清楚。**要拍的板**：这算不算能力差异 ——
-   我在第十二轮的判断是「那是响亮的失败，不值得为它发明限制」，
-   要推翻这个判断得有新证据
-2. **`fill` 到底该不该由服务端补** —— 现在的答案是「交给前端」，写在
-   `Fill` 的类注释里。生成器已经不再静默丢它了（表达不了就抛），
-   所以这不再是个洞，而是一个**未决的设计问题**：跨引擎实现补齐要用窗口函数
-   加日历表，代价不小；不实现则 `timeFill` 这个能力永远是 unsupported
-3. **异步生命周期** —— `Get` / `Watch` 走内存字典，无调度、无超时回收。
-   **要拍的板**：任务存储用什么
-4. **SDK 生成 / Arrow 编码** —— 纯工程，schema 与协议都已就位。
-   **要拍的板**：Arrow 要不要引依赖
-5. **前端补测试** —— 没有 vitest、没有 Playwright，`web/src/api/mock/` 是
-   协议规则的客户端复刻（第五轮那个形状还在）。
-   **你已经明确说过先不做** —— 记在这里免得下一棒又把它排到最前面
-6. **接生产引擎** —— 仍然卡在你的环境与授权上。本地两个引擎已经把
-   「生成的 SQL 到底对不对」这个最大的未验证假设消掉了大半，
-   但 MaxCompute 方言至今一行都没被执行过；
-   `bytesScanned` 与 `Explain` 估算要变成真数字，也得从这里来
+| 阶段 | 状态 |
+|---|---|
+| ① [grain](docs/design/semantic-layer.md#grain) | ✅ 声明 + lint + **两个引擎上的真值验证** |
+| ①b [`LintModel`](docs/design/semantic-layer.md#lint-model) | ✅ `SemanticControl` service + `POST /api/lint-model` |
+| ② [relations](docs/design/semantic-layer.md#relations) | ✅ 推导基数 + JOIN 生成 + join 消除 |
+| ③ [扇出三态](docs/design/semantic-layer.md#fanout) | ✅ 半连接改写 + `FANOUT_RISK` |
+| ⑤ [控制面写入](docs/design/semantic-layer.md#control-plane) | ⬅ **下一个，你已经拍板要做** |
+| ④ [多物理绑定](docs/design/semantic-layer.md#multi-binding) | 纯性能，可后置 |
+
+①②③ 合起来「支持联表查询」已经成立。
+
+### ⑤ 控制面写入 —— 下一棒从这里开始
+
+**要做的：** `PutModel` 的写入语义 + `ModelStore` 接口 + **MySQL 与 PostgreSQL 两个实现**。
+
+**为什么两个实现**（你提的，理由和两个执行引擎是同一条）：
+
+> 一个实现绿只证明「和自己一致」。
+
+存储契约里有一堆容易各写各的地方：乐观并发拿什么比较、JSON 列怎么存怎么读回来、
+唯一约束冲突报什么、事务边界在哪。**两个实现跑同一套用例，才验得出契约本身
+是不是清楚的**。两个引擎已经在 Docker 里，成本几乎为零。
+
+```java
+interface ModelStore {
+    Optional<StoredModel> get(String name);                          // 带 version
+    List<ModelSummary>    list();
+    StoredModel           put(ModelSpec m, String expectedVersion);  // 乐观并发
+    void                  delete(String name, String expectedVersion);
+}
+```
+
+**协议只定义写入语义，不定义审批流与权限模型** —— 后者组织特定。
+判据来自参考文章的一条经验：他们先做上线审批、撞墙（「你根本 CR 不过来」）、
+最后靠机器可校验的规则兜住。
+
+**已经就位、可以直接用的：**
+
+- `LintModel` 已经做完 —— `PutModel` 的「写入前必过 lint」直接调它
+- 失败信封已经能一次报全部 violation（§6 第十三轮）
+- `SemanticControl` service 已经在 `proto/sqp/v1/service.proto` 里，加方法即可
+- 文件实现可以是第三个，但**不能替代**前两个：文件系统没有乐观并发，
+  验不出契约里最容易错的那部分
+
+**未决问题**（设计稿 §9 记着，做之前要拍）：
+
+1. `PutModel` 的并发模型：etag 够不够，还是要显式版本号 + 分支
+2. 关系声明变了，同一个请求的 `queryHash` 该不该变
+   （倾向不变 —— 指纹覆盖的是**请求**不是模型版本，但那样缓存要带模型版本）
+
+### 其余的（每一件都要先拍板）
+
+1. **④ 多物理绑定** —— 一个模型绑多张表（明细 + 预聚合），按分组键选最粗够用的。
+   纯性能，不影响正确性。必须建在 grain 上
+2. **前端补测试** —— **你已经明确说过先不做**，记在这里免得下一棒又排到最前面
+3. **引擎画像里加标识符限制** —— 见 §8。**要推翻我第十二轮的判断得有新证据**
+4. **SDK 生成 / Arrow 编码** —— 要拍：Arrow 要不要引依赖
+5. **异步生命周期** —— 要拍：任务存储用什么
+6. **接生产引擎** —— 卡在你的环境与授权。MaxCompute 方言至今一行都没被执行过；
+   `bytesScanned` 与 `Explain` 估算要变成真数字也得从这里来
 
 ## 11. 一句话总结
 
