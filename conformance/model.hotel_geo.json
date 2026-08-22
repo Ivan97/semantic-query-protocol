@@ -1,0 +1,90 @@
+{
+  "name": "hotel_geo",
+  "displayName": "酒店成交（坐标切分，仅 Postgres）",
+  "weekStart": "monday",
+  "grain": [
+    "mobile"
+  ],
+  "fields": [
+    {
+      "name": "mobile",
+      "kind": "dimension",
+      "type": "string",
+      "selectable": true,
+      "filterable": true,
+      "groupable": false,
+      "allowedOps": [
+        "eq"
+      ]
+    },
+    {
+      "name": "geo_point",
+      "kind": "dimension",
+      "type": "string",
+      "displayName": "坐标",
+      "selectable": false,
+      "filterable": false,
+      "groupable": false,
+      "allowedOps": []
+    },
+    {
+      "name": "lon_prefix",
+      "kind": "dimension",
+      "type": "string",
+      "displayName": "经度整数位",
+      "selectable": true,
+      "filterable": true,
+      "groupable": true,
+      "allowedOps": [
+        "eq",
+        "in"
+      ],
+      "expr": {
+        "fn": "splitPart",
+        "args": [
+          {
+            "field": "geo_point"
+          },
+          {
+            "const": {
+              "t": "string",
+              "v": "."
+            }
+          },
+          {
+            "const": {
+              "t": "int",
+              "v": 1
+            }
+          }
+        ]
+      }
+    },
+    {
+      "name": "gmv",
+      "kind": "measure",
+      "type": "decimal",
+      "displayName": "成交金额",
+      "unit": "CNY",
+      "selectable": true,
+      "filterable": true,
+      "allowedAggs": [
+        "sum"
+      ],
+      "defaultAgg": "sum",
+      "allowedOps": [
+        "gt",
+        "gte"
+      ]
+    }
+  ],
+  "limits": {
+    "maxSize": 1000,
+    "maxOffset": 100000,
+    "timeoutMs": 120000,
+    "maxBytesScanned": 500000000000
+  },
+  "physical": {
+    "table": "hotel_trade"
+  }
+}

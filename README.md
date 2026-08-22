@@ -53,8 +53,8 @@ cd web && npm install && npm run dev                  # 控制台前端 :5173
 单独运行：
 
 ```bash
-cd java   && mvn test                                  # 694 项
-cd python && ./.venv/bin/python -m pytest -q           # 478 项
+cd java   && mvn test                                  # 757 项
+cd python && ./.venv/bin/python -m pytest -q           # 479 项
 cd python && ./.venv/bin/python -m sqp.server          # gRPC 服务，默认 :50051
 cd python && ./.venv/bin/python -m sqp.gateway         # 紧凑绑定 HTTP 网关，默认 :8080
 ```
@@ -236,11 +236,11 @@ gRPC 在 status 非 OK 时会丢弃响应体，而错误信封（含 JSON Pointe
 ## 测试
 
 ```
-Java   694 项  （protocol 404 + sdk 49 + engine-jdbc 222 + console 19）
-Python 478 项
+Java   757 项  （protocol 404 + sdk 49 + engine-jdbc 285 + console 19）
+Python 479 项
 ```
 
-`conformance/` 里 **211 条跨语言用例**驱动两个实现（另有 60 条执行用例仅 Java 侧跑）。
+`conformance/` 里 **211 条跨语言用例**驱动两个实现（另有 73 条执行用例仅 Java 侧跑）。
 其余是各语言自有的专项测试：schema 对账、gRPC / 网关、writer 的 round-trip 与幂等。
 
 两个实现在全部 211 条用例上逐字节一致：紧凑绑定连**脱糖产出的规范形式**

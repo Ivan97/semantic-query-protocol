@@ -57,6 +57,18 @@
       ]
     },
     {
+      "name": "note",
+      "kind": "dimension",
+      "type": "string",
+      "selectable": true,
+      "filterable": true,
+      "groupable": true,
+      "allowedOps": [
+        "endsWith",
+        "startsWith"
+      ]
+    },
+    {
       "name": "gmv",
       "kind": "measure",
       "type": "decimal",
@@ -67,6 +79,7 @@
       "allowedAggs": [
         "sum",
         "max",
+        "min",
         "avg",
         "count",
         "countDistinct"

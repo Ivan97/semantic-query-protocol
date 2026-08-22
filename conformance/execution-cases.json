@@ -3900,6 +3900,812 @@
           ]
         ]
       }
+    },
+    {
+      "name": "op/gt-on-a-date",
+      "why": "【补的是执行覆盖，不是新功能】：这个取值此前在 60 条执行用例里一次都没被真引擎跑过 —— 也就是它的逐方言翻译从没被验证过。count 就是这么掉出 bug 的（输出 schema 是 decimal + CNY）。 order_time > 2026-01-12：只剩 02-02 与 03-10 那四行。",
+      "model": "hotel_trade",
+      "dialects": [
+        "mysql",
+        "postgres"
+      ],
+      "query": {
+        "model": "hotel_trade",
+        "select": [
+          {
+            "kind": "dimension",
+            "field": "city",
+            "as": "city"
+          },
+          {
+            "kind": "measure",
+            "measure": "gmv",
+            "as": "gmv"
+          }
+        ],
+        "where": {
+          "type": "gt",
+          "field": "order_time",
+          "value": {
+            "t": "date",
+            "v": "2026-01-12"
+          }
+        },
+        "orderBy": [
+          {
+            "ref": "gmv",
+            "direction": "desc"
+          }
+        ],
+        "page": {
+          "limit": 10
+        }
+      },
+      "expect": {
+        "schema": [
+          {
+            "name": "city",
+            "kind": "dimension",
+            "type": "string"
+          },
+          {
+            "name": "gmv",
+            "kind": "measure",
+            "type": "decimal",
+            "unit": "CNY",
+            "displayName": "成交金额"
+          }
+        ],
+        "rows": [
+          [
+            "杭州",
+            "2000.00"
+          ],
+          [
+            "上海",
+            "600.00"
+          ]
+        ]
+      }
+    },
+    {
+      "name": "op/lt-on-a-date",
+      "why": "【补的是执行覆盖，不是新功能】：这个取值此前在 60 条执行用例里一次都没被真引擎跑过 —— 也就是它的逐方言翻译从没被验证过。count 就是这么掉出 bug 的（输出 schema 是 decimal + CNY）。 order_time < 2026-01-12：01-05 与 01-06 那四行，合计 3600。",
+      "model": "hotel_trade",
+      "dialects": [
+        "mysql",
+        "postgres"
+      ],
+      "query": {
+        "model": "hotel_trade",
+        "select": [
+          {
+            "kind": "dimension",
+            "field": "city",
+            "as": "city"
+          },
+          {
+            "kind": "measure",
+            "measure": "gmv",
+            "as": "gmv"
+          }
+        ],
+        "where": {
+          "type": "lt",
+          "field": "order_time",
+          "value": {
+            "t": "date",
+            "v": "2026-01-12"
+          }
+        },
+        "orderBy": [
+          {
+            "ref": "gmv",
+            "direction": "desc"
+          }
+        ],
+        "page": {
+          "limit": 10
+        }
+      },
+      "expect": {
+        "schema": [
+          {
+            "name": "city",
+            "kind": "dimension",
+            "type": "string"
+          },
+          {
+            "name": "gmv",
+            "kind": "measure",
+            "type": "decimal",
+            "unit": "CNY",
+            "displayName": "成交金额"
+          }
+        ],
+        "rows": [
+          [
+            "北京",
+            "2600.00"
+          ],
+          [
+            "上海",
+            "1000.00"
+          ]
+        ]
+      }
+    },
+    {
+      "name": "op/lte-includes-the-boundary",
+      "why": "【补的是执行覆盖，不是新功能】：这个取值此前在 60 条执行用例里一次都没被真引擎跑过 —— 也就是它的逐方言翻译从没被验证过。count 就是这么掉出 bug 的（输出 schema 是 decimal + CNY）。 lte 与 lt 的差就是 01-12 那两行（900 + 400）。合计 4900 = 种子表里 2026-01 的月合计 —— 一个独立的交叉验算。",
+      "model": "hotel_trade",
+      "dialects": [
+        "mysql",
+        "postgres"
+      ],
+      "query": {
+        "model": "hotel_trade",
+        "select": [
+          {
+            "kind": "dimension",
+            "field": "city",
+            "as": "city"
+          },
+          {
+            "kind": "measure",
+            "measure": "gmv",
+            "as": "gmv"
+          }
+        ],
+        "where": {
+          "type": "lte",
+          "field": "order_time",
+          "value": {
+            "t": "date",
+            "v": "2026-01-12"
+          }
+        },
+        "orderBy": [
+          {
+            "ref": "gmv",
+            "direction": "desc"
+          }
+        ],
+        "page": {
+          "limit": 10
+        }
+      },
+      "expect": {
+        "schema": [
+          {
+            "name": "city",
+            "kind": "dimension",
+            "type": "string"
+          },
+          {
+            "name": "gmv",
+            "kind": "measure",
+            "type": "decimal",
+            "unit": "CNY",
+            "displayName": "成交金额"
+          }
+        ],
+        "rows": [
+          [
+            "北京",
+            "3000.00"
+          ],
+          [
+            "上海",
+            "1900.00"
+          ]
+        ]
+      }
+    },
+    {
+      "name": "op/ne-on-an-int",
+      "why": "【补的是执行覆盖，不是新功能】：这个取值此前在 60 条执行用例里一次都没被真引擎跑过 —— 也就是它的逐方言翻译从没被验证过。count 就是这么掉出 bug 的（输出 schema 是 decimal + CNY）。 seller_id != 1001：1002 的 2300 加 1003 的 1500，合计 3800。【NULL 语义】seller_id 没有空值，所以这里不涉及 <> 对 NULL 的处理。",
+      "model": "hotel_trade",
+      "dialects": [
+        "mysql",
+        "postgres"
+      ],
+      "query": {
+        "model": "hotel_trade",
+        "select": [
+          {
+            "kind": "dimension",
+            "field": "city",
+            "as": "city"
+          },
+          {
+            "kind": "measure",
+            "measure": "gmv",
+            "as": "gmv"
+          }
+        ],
+        "where": {
+          "type": "ne",
+          "field": "seller_id",
+          "value": {
+            "t": "int",
+            "v": 1001
+          }
+        },
+        "orderBy": [
+          {
+            "ref": "gmv",
+            "direction": "desc"
+          }
+        ],
+        "page": {
+          "limit": 10
+        }
+      },
+      "expect": {
+        "schema": [
+          {
+            "name": "city",
+            "kind": "dimension",
+            "type": "string"
+          },
+          {
+            "name": "gmv",
+            "kind": "measure",
+            "type": "decimal",
+            "unit": "CNY",
+            "displayName": "成交金额"
+          }
+        ],
+        "rows": [
+          [
+            "上海",
+            "1500.00"
+          ],
+          [
+            "杭州",
+            "1300.00"
+          ],
+          [
+            "北京",
+            "1000.00"
+          ]
+        ]
+      }
+    },
+    {
+      "name": "granularity/day",
+      "why": "【补的是执行覆盖，不是新功能】：这个取值此前在 60 条执行用例里一次都没被真引擎跑过 —— 也就是它的逐方言翻译从没被验证过。count 就是这么掉出 bug 的（输出 schema 是 decimal + CNY）。 五天：01-05 2000、01-06 1600、01-12 1300、02-02 1300、03-10 1300，合计 7500 与基准一致。",
+      "model": "hotel_trade",
+      "dialects": [
+        "mysql",
+        "postgres"
+      ],
+      "query": {
+        "model": "hotel_trade",
+        "select": [
+          {
+            "kind": "dimension",
+            "field": "order_time",
+            "granularity": "day",
+            "as": "d"
+          },
+          {
+            "kind": "measure",
+            "measure": "gmv",
+            "as": "gmv"
+          }
+        ],
+        "orderBy": [
+          {
+            "ref": "d",
+            "direction": "asc"
+          }
+        ],
+        "page": {
+          "limit": 10
+        }
+      },
+      "expect": {
+        "schema": [
+          {
+            "name": "d",
+            "kind": "dimension",
+            "type": "date"
+          },
+          {
+            "name": "gmv",
+            "kind": "measure",
+            "type": "decimal",
+            "unit": "CNY",
+            "displayName": "成交金额"
+          }
+        ],
+        "rows": [
+          [
+            "2026-01-05",
+            "2000.00"
+          ],
+          [
+            "2026-01-06",
+            "1600.00"
+          ],
+          [
+            "2026-01-12",
+            "1300.00"
+          ],
+          [
+            "2026-02-02",
+            "1300.00"
+          ],
+          [
+            "2026-03-10",
+            "1300.00"
+          ]
+        ]
+      }
+    },
+    {
+      "name": "granularity/quarter",
+      "why": "【补的是执行覆盖，不是新功能】：这个取值此前在 60 条执行用例里一次都没被真引擎跑过 —— 也就是它的逐方言翻译从没被验证过。count 就是这么掉出 bug 的（输出 schema 是 decimal + CNY）。 三个季度：2025Q1 11、2025Q4 140、2026Q1 305。【这条能区分 quarter 与 month】：按月分组会得到四组（2025-01、2025-12、2026-01），按季度是三组，而且 12 月那四行落在 2025-10-01 上。 【比 hour 粗的粒度返回的是日期形态】（`2025-01-01` 而不是 `2025-01-01 00:00:00`）：一个季度/一年就是一个日期，两个引擎一致。hour 则保留时分（见 granularity/hour）。",
+      "model": "hotel_visit",
+      "dialects": [
+        "mysql",
+        "postgres"
+      ],
+      "query": {
+        "model": "hotel_visit",
+        "select": [
+          {
+            "kind": "dimension",
+            "field": "visit_time",
+            "granularity": "quarter",
+            "as": "q"
+          },
+          {
+            "kind": "measure",
+            "measure": "visits",
+            "as": "v"
+          }
+        ],
+        "orderBy": [
+          {
+            "ref": "q",
+            "direction": "asc"
+          }
+        ],
+        "page": {
+          "limit": 10
+        }
+      },
+      "expect": {
+        "schema": [
+          {
+            "name": "q",
+            "kind": "dimension",
+            "type": "timestamp"
+          },
+          {
+            "name": "v",
+            "kind": "measure",
+            "type": "int",
+            "displayName": "访问量"
+          }
+        ],
+        "rows": [
+          [
+            "2025-01-01",
+            "11"
+          ],
+          [
+            "2025-10-01",
+            "140"
+          ],
+          [
+            "2026-01-01",
+            "305"
+          ]
+        ]
+      }
+    },
+    {
+      "name": "granularity/year",
+      "why": "【补的是执行覆盖，不是新功能】：这个取值此前在 60 条执行用例里一次都没被真引擎跑过 —— 也就是它的逐方言翻译从没被验证过。count 就是这么掉出 bug 的（输出 schema 是 decimal + CNY）。 两年：2025 的 151（11+20+30+40+50）与 2026 的 305（60+75+80+90），合计 456。按月分组会得到三组，按年是两组。 【比 hour 粗的粒度返回的是日期形态】（`2025-01-01` 而不是 `2025-01-01 00:00:00`）：一个季度/一年就是一个日期，两个引擎一致。hour 则保留时分（见 granularity/hour）。",
+      "model": "hotel_visit",
+      "dialects": [
+        "mysql",
+        "postgres"
+      ],
+      "query": {
+        "model": "hotel_visit",
+        "select": [
+          {
+            "kind": "dimension",
+            "field": "visit_time",
+            "granularity": "year",
+            "as": "y"
+          },
+          {
+            "kind": "measure",
+            "measure": "visits",
+            "as": "v"
+          }
+        ],
+        "orderBy": [
+          {
+            "ref": "y",
+            "direction": "asc"
+          }
+        ],
+        "page": {
+          "limit": 10
+        }
+      },
+      "expect": {
+        "schema": [
+          {
+            "name": "y",
+            "kind": "dimension",
+            "type": "timestamp"
+          },
+          {
+            "name": "v",
+            "kind": "measure",
+            "type": "int",
+            "displayName": "访问量"
+          }
+        ],
+        "rows": [
+          [
+            "2025-01-01",
+            "151"
+          ],
+          [
+            "2026-01-01",
+            "305"
+          ]
+        ]
+      }
+    },
+    {
+      "name": "granularity/hour",
+      "why": "【补的是执行覆盖，不是新功能】：这个取值此前在 60 条执行用例里一次都没被真引擎跑过 —— 也就是它的逐方言翻译从没被验证过。count 就是这么掉出 bug 的（输出 schema 是 decimal + CNY）。 九个访问时刻各在不同的小时里，取访问量最大的三个：06:40→06:00、18:20→18:00、12:00→12:00。【分钟必须被截掉】—— 不截的话这三行的时间戳会带上 40/20 分。",
+      "model": "hotel_visit",
+      "dialects": [
+        "mysql",
+        "postgres"
+      ],
+      "query": {
+        "model": "hotel_visit",
+        "select": [
+          {
+            "kind": "dimension",
+            "field": "visit_time",
+            "granularity": "hour",
+            "as": "h"
+          },
+          {
+            "kind": "measure",
+            "measure": "visits",
+            "as": "v"
+          }
+        ],
+        "orderBy": [
+          {
+            "ref": "v",
+            "direction": "desc"
+          }
+        ],
+        "page": {
+          "limit": 3
+        }
+      },
+      "expect": {
+        "schema": [
+          {
+            "name": "h",
+            "kind": "dimension",
+            "type": "timestamp"
+          },
+          {
+            "name": "v",
+            "kind": "measure",
+            "type": "int",
+            "displayName": "访问量"
+          }
+        ],
+        "rows": [
+          [
+            "2026-01-04 06:00:00",
+            "90"
+          ],
+          [
+            "2026-01-03 18:00:00",
+            "80"
+          ],
+          [
+            "2026-01-02 12:00:00",
+            "75"
+          ]
+        ]
+      }
+    },
+    {
+      "name": "agg/min",
+      "why": "【补的是执行覆盖，不是新功能】：这个取值此前在 60 条执行用例里一次都没被真引擎跑过 —— 也就是它的逐方言翻译从没被验证过。count 就是这么掉出 bug 的（输出 schema 是 decimal + CNY）。 各城市最小的一单：北京 400、杭州 500、上海 600。【与 max 刻意取不同的行】：北京的 max 是 1200 而 min 是 400，两个算子搞混的话这个数会变。",
+      "model": "hotel_trade_agg",
+      "dialects": [
+        "mysql",
+        "postgres"
+      ],
+      "query": {
+        "model": "hotel_trade_agg",
+        "select": [
+          {
+            "kind": "dimension",
+            "field": "city",
+            "as": "city"
+          },
+          {
+            "kind": "measure",
+            "measure": "gmv",
+            "agg": "min",
+            "as": "lo"
+          }
+        ],
+        "orderBy": [
+          {
+            "ref": "lo",
+            "direction": "asc"
+          }
+        ],
+        "page": {
+          "limit": 10
+        }
+      },
+      "expect": {
+        "schema": [
+          {
+            "name": "city",
+            "kind": "dimension",
+            "type": "string"
+          },
+          {
+            "name": "lo",
+            "kind": "measure",
+            "type": "decimal",
+            "unit": "CNY",
+            "displayName": "成交金额"
+          }
+        ],
+        "rows": [
+          [
+            "北京",
+            "400.00"
+          ],
+          [
+            "杭州",
+            "500.00"
+          ],
+          [
+            "上海",
+            "600.00"
+          ]
+        ]
+      }
+    },
+    {
+      "name": "text/ends-with-is-not-starts-with",
+      "why": "【补的是执行覆盖】endsWith 此前一次都没被真引擎跑过。note 以「晚」结尾的三单：连住三晚 1200 + 700、连住两晚 1000，合计 2900。\n\n【用例设计上踩过一次】：最初写的是后缀「早餐」，而这份种子数据里每个 note 的前缀和后缀都匹配同一批行 —— 也就是把 endsWith 翻译成 startsWith 那条用例照样全绿，什么都没证明。\n\n换成「晚」：startsWith「晚」匹配 0 行，所以翻译成前缀会得到空集。再配一条 text/ends-with-does-not-match-the-middle 排除翻译成「包含」。",
+      "model": "hotel_trade_agg",
+      "dialects": [
+        "mysql",
+        "postgres"
+      ],
+      "query": {
+        "model": "hotel_trade_agg",
+        "select": [
+          {
+            "kind": "measure",
+            "measure": "gmv",
+            "as": "gmv"
+          }
+        ],
+        "where": {
+          "type": "endsWith",
+          "field": "note",
+          "pattern": "晚"
+        },
+        "page": {
+          "limit": 10
+        }
+      },
+      "expect": {
+        "schema": [
+          {
+            "name": "gmv",
+            "kind": "measure",
+            "type": "decimal",
+            "unit": "CNY",
+            "displayName": "成交金额"
+          }
+        ],
+        "rows": [
+          [
+            "2900.00"
+          ]
+        ]
+      }
+    },
+    {
+      "name": "order/nulls-first",
+      "why": "【补的是执行覆盖，不是新功能】：这个取值此前在 60 条执行用例里一次都没被真引擎跑过 —— 也就是它的逐方言翻译从没被验证过。count 就是这么掉出 bug 的（输出 schema 是 decimal + CNY）。 channel 有两行是 NULL（合计 1000）。nulls=first 要求那一组排在最前，而默认（last）会把它排在最后 —— 两者的行序不同，所以这条能把「nulls 被忽略」照出来。",
+      "model": "hotel_trade",
+      "dialects": [
+        "mysql",
+        "postgres"
+      ],
+      "query": {
+        "model": "hotel_trade",
+        "select": [
+          {
+            "kind": "dimension",
+            "field": "channel",
+            "as": "ch"
+          },
+          {
+            "kind": "measure",
+            "measure": "gmv",
+            "as": "gmv"
+          }
+        ],
+        "orderBy": [
+          {
+            "ref": "ch",
+            "direction": "asc",
+            "nulls": "first"
+          }
+        ],
+        "page": {
+          "limit": 10
+        }
+      },
+      "expect": {
+        "schema": [
+          {
+            "name": "ch",
+            "kind": "dimension",
+            "type": "string"
+          },
+          {
+            "name": "gmv",
+            "kind": "measure",
+            "type": "decimal",
+            "unit": "CNY",
+            "displayName": "成交金额"
+          }
+        ],
+        "rows": [
+          [
+            null,
+            "1000.00"
+          ],
+          [
+            "app",
+            "4300.00"
+          ],
+          [
+            "h5",
+            "2200.00"
+          ]
+        ]
+      }
+    },
+    {
+      "name": "text/ends-with-does-not-match-the-middle",
+      "why": "与上一条配对：「住」出现在「连住三晚」的<b>中间</b>，所以 endsWith 必须匹配 0 行。翻译成「包含」（`LIKE '%住%'`）的话这里会得到 2900 —— 而上一条无论如何都是 2900，单独看它区分不了这两种错法。",
+      "model": "hotel_trade_agg",
+      "dialects": [
+        "mysql",
+        "postgres"
+      ],
+      "query": {
+        "model": "hotel_trade_agg",
+        "select": [
+          {
+            "kind": "measure",
+            "measure": "gmv",
+            "as": "gmv"
+          }
+        ],
+        "where": {
+          "type": "endsWith",
+          "field": "note",
+          "pattern": "住"
+        },
+        "page": {
+          "limit": 10
+        }
+      },
+      "expect": {
+        "schema": [
+          {
+            "name": "gmv",
+            "kind": "measure",
+            "type": "decimal",
+            "unit": "CNY",
+            "displayName": "成交金额"
+          }
+        ],
+        "rows": [
+          [
+            null
+          ]
+        ]
+      }
+    },
+    {
+      "name": "fn/split-part-postgres-only",
+      "why": "【补的是执行覆盖】splitPart 是闭集里最后一个从没被真引擎跑过的取值。\n\n【只跑 Postgres 是刻意的，不是偷懒】：MySQL 把它声明为 unsupported —— SUBSTRING_INDEX 那套凑法在越界时给最后一段，而 split_part 给空串，不等价的近似实现正是本协议要挡的东西。所以带这个字段的模型在 MySQL 上【装不起来】，也就没有「在 MySQL 上跑一遍」这回事。\n\n按 '.' 切坐标取整数位：116 → 北京的四单 3000、120 → 杭州的三单 2000、121 → 上海的三单 2500，合计 7500。【这三个数与城市合计完全重合，是一次独立的交叉验算】—— 切错位置（比如取第 2 段）会得到完全不同的分组。",
+      "model": "hotel_geo",
+      "dialects": [
+        "postgres"
+      ],
+      "query": {
+        "model": "hotel_geo",
+        "select": [
+          {
+            "kind": "dimension",
+            "field": "lon_prefix",
+            "as": "lon"
+          },
+          {
+            "kind": "measure",
+            "measure": "gmv",
+            "as": "gmv"
+          }
+        ],
+        "orderBy": [
+          {
+            "ref": "lon",
+            "direction": "asc"
+          }
+        ],
+        "page": {
+          "limit": 10
+        }
+      },
+      "expect": {
+        "schema": [
+          {
+            "name": "lon",
+            "kind": "dimension",
+            "type": "string",
+            "displayName": "经度整数位"
+          },
+          {
+            "name": "gmv",
+            "kind": "measure",
+            "type": "decimal",
+            "unit": "CNY",
+            "displayName": "成交金额"
+          }
+        ],
+        "rows": [
+          [
+            "116",
+            "3000.00"
+          ],
+          [
+            "120",
+            "2000.00"
+          ],
+          [
+            "121",
+            "2500.00"
+          ]
+        ]
+      }
     }
   ]
 }

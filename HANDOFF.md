@@ -25,8 +25,8 @@ gRPC 服务端 + HTTP 网关 + SQL 方言层 + 跨语言一致性套件。
 ## 2. 当前状态
 
 ```
-Java   694 项测试   Python 478 项测试   全绿
-271 条一致性用例（211 条跨语言 + 60 条执行，执行侧跑两个引擎）
+Java   757 项测试   Python 479 项测试   全绿
+284 条一致性用例（211 条跨语言 + 73 条执行，执行侧跑两个引擎）
 91 个错误码 / 7 个告警码，90 个被用例覆盖（未覆盖的只有 OFFSET_EXCEEDS_MAX，见 §8）
 Java 拆成四个 Maven 模块，依赖单向
 ```
@@ -43,7 +43,7 @@ Java 拆成四个 Maven 模块，依赖单向
 | 分区裁剪约束 | ✅ |
 | 模型定义 lint | ✅ 双语言 |
 | SQL 方言层 | ✅ **仅 Java**（MySQL / Postgres / MaxCompute） |
-| **JDBC 执行器** | ✅ 接 MySQL 与 Postgres 两个引擎，60 条用例各跑两遍 |
+| **JDBC 执行器** | ✅ 接 MySQL 与 Postgres 两个引擎，73 条用例各跑两遍 |
 | **计算字段（`expr`）** | ✅ 双语言。列别名 + 中性函数闭集 7 个 + 逐方言原生绑定逃生口 + 7 条装载期 lint |
 | **控制台服务端** | ✅ 开发用，非生产组件（无鉴权、无限流、只绑回环） |
 | **React 前端** | ✅ 构建通过、契约对齐、端点逐个验证过，界面也被人眼看过一遍（见下） |
@@ -128,6 +128,15 @@ curl "localhost:8080/v1/models/hotel_trade/rows?select=city&mobile.op=like&mobil
 
 ---
 
+**闭集取值的执行覆盖率**（哪些取值从没被真引擎跑过）：
+
+```bash
+cd java && mvn -pl engine-jdbc test -Dtest=ExecutionCoverageTest
+```
+
+它守的是一条没人管过的维度。上一轮 `count` 就是零覆盖，第一次考它就掉出
+一个 bug（输出 schema 是 `decimal` + `CNY`）。**新增枚举值时它会红。**
+
 **文档对账**（这个仓库的文档里有大量定量声明，它们会安静地过时）：
 
 ```bash
@@ -145,7 +154,7 @@ python3 scripts/check-docs.py     # 数字 + 全部 md 的相对链接与锚点
 schema/          JSON Schema —— 可执行契约，不是文档摆设
 engines/         引擎画像，由 Java Dialect 导出
 proto/sqp/v1/    protobuf 定义 + gRPC 服务
-conformance/     211 条跨语言用例 + 60 条执行用例 + 6 个模型 fixture   ← 核心资产
+conformance/     211 条跨语言用例 + 73 条执行用例 + 7 个模型 fixture   ← 核心资产
 java/            四个 Maven 模块（见 §2）
   protocol/        协议层。不知道任何引擎的存在
   sdk/             接口与信封 DTO
@@ -937,6 +946,59 @@ proto 里因此用 `optional string` 而不是裸 `string`：proto3 的裸 strin
 修法在同一个方法里早有先例（时间分量抽取 → `INT` 且清掉 unit），
 只是没人走到过计数这条路。<b>没被用例碰过的路，写没写对是不知道的。</b>
 
+### 第二十轮：错误码的覆盖率有人管，闭集取值的没有
+
+上一轮给 `count` 补第一条执行用例，立刻掉出一个 bug。顺着这条线量了一遍
+<b>闭集取值的执行覆盖率</b> —— 也就是「哪些取值从没被真引擎跑过」：
+
+| | 覆盖 |
+|---|---|
+| `CompareOp` | 6 个里只跑过 <b>2</b> 个（`ne`/`gt`/`lt`/`lte` 零覆盖） |
+| `Granularity` | 6 个里只跑过 <b>2</b> 个 |
+| `Agg` | 缺 `min` |
+| `TextOp` | 缺 `endsWith` |
+| `NullOrder` | 缺 `first` |
+| `Fn` | 缺 `splitPart` |
+
+<b>12 个取值的逐方言翻译，从来没在真数据库上跑过。</b> 而协议的全部价值主张
+就是「翻译得对」—— 错误码的覆盖率早就有人管（`ErrorCodeDocTest`），
+这一维度没人管。
+
+补齐之后把审计做成了常驻测试（`ExecutionCoverageTest`），
+并且带一张<b>豁免表加一条「豁免是不是已经过期」的检查</b>：
+过期的豁免会把真正的缺口藏起来，而那正是这类审计最容易腐烂的方式。
+现在豁免表是<b>空的</b>。
+
+### 审计算错比不审计更糟
+
+第一版审计在 JSON 文本里搜字符串，把 `sum` 报成「未覆盖」——
+因为它多数时候是 `defaultAgg` 被省略了。
+
+这种错法很坏：它会让人去补一批<b>本来就有</b>的用例，
+而真正的缺口混在噪音里看不出来。改成走真正的读取器
+（`QueryReader` / `ModelSpecReader`），聚合解析复用 `Measures.aggOf` ——
+与 SQL 生成器读同一份，于是「审计以为跑了什么」与「实际跑了什么」不会漂移。
+
+（同一轮里证伪脚本也犯过一次同类错误：从全文而不是 `[ERROR]` 行里抓用例名，
+把跑过的用例全算成了红的。<b>验证工具自己也需要被验证。</b>）
+
+### 一条用例可能连自己考的是什么都没考
+
+`endsWith` 的第一版用例写的是「note 以『早餐』结尾」。跑绿了。
+
+但这份种子数据里<b>每个 note 的前缀和后缀匹配的是同一批行</b>
+（含早餐 / 协议价 / 连住三晚 …）—— 也就是说把 `endsWith` 翻译成
+`startsWith`，那条用例<b>照样全绿</b>。
+
+换成两条配对的：
+
+| | 期望 | 排除的错法 |
+|---|---|---|
+| 后缀「晚」 | 2900 | `startsWith「晚」` 匹配 0 行 |
+| 后缀「住」 | <b>空</b> | 「住」在词中间，`contains` 会得到 2900 |
+
+单独任何一条都不够。<b>写完一条用例要问：哪种错法能让它照样绿？</b>
+
 ---
 
 ## 7. 已知的坑（我踩过的）
@@ -948,6 +1010,7 @@ proto 里因此用 `optional string` 而不是裸 `string`：proto3 的裸 strin
 | MySQL 8.4 移除了 `--skip-character-set-client-handshake` | 连变量形态也没了，服务端堵不住，只能在 init 脚本里 `SET NAMES utf8mb4` |
 | `mvn exec:java` 用的是本地仓库的 jar | 改完 engine-jdbc 后不 `install` 就起 console，跑的还是旧代码。现象是「代码明明改了但行为没变」。`scripts/console.sh` 里已经带上 install |
 | 字符串断言证明不了 SQL 是对的 | 三个此前全绿的缺陷都是执行用例抓出来的，见 §6 末尾 |
+| **一条用例可能连自己考的是什么都没考** | `endsWith` 用「早餐」写的用例全绿，而这份数据里每个 note 的前缀后缀匹配同一批行 —— 翻译成 `startsWith` 也绿。写完要问：<b>哪种错法能让它照样绿？</b> |
 | **读取器会填默认值，判 `!= null` 就等于全拒** | `Projection.Measure.scope` 缺省被填成 `PAGE`，而预聚合选表判的是 `scope != null` —— 于是它一次都没生效，128 条执行用例照样全绿。判默认值要判<b>具体的值</b>，不是判空 |
 | **Java 不会因为丢弃返回值报错** | 把 `register()` 改成返回新实例、指望编译器指出全部调用点 —— 编译过了，五处循环静默变成空注册表。拦住它的是一致性用例，不是编译器 |
 | **两张 `ErrorCategory` 映射表不会因为漏改而变红** | Python 侧 `_GRPC_STATUS` 与 `_CATEGORY_PB` 按类别取值，新增 `CONFLICT` 时两张都得改 —— 漏一张要等真出这类错误才在生产上炸成 `KeyError`，而那时它已经把一个本该 409 的响应变成了 500。补了一条断言两表覆盖全部枚举值的用例 |
