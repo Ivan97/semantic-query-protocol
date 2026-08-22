@@ -29,6 +29,26 @@ _TEMPORAL_TYPES = {ValueType.DATE, ValueType.TIMESTAMP}
 #: （越界、多值展开各有各的答案）。默认拒绝，将来要支持就补进闭集并写清语义。
 _JSON_PATH = re.compile(r"^\$(\.[A-Za-z_][A-Za-z0-9_]*)+$")
 
+#: 模型名的合法形态 —— 也就是**「两个模型是不是同一个」由谁说了算**。
+#:
+#: 这条规则来自一次实测。同一份写入在两个引擎上结果不同::
+#:
+#:     写入 trade / Trade / tràde / "trade "
+#:
+#:     MySQL    (utf8mb4_0900_ai_ci)  Trade 与 tràde 被判为 trade 的重复
+#:     Postgres (默认)                四个是四个不同的模型
+#:
+#: 也就是同一次 ``CreateModel``，一边是版本冲突、一边新建了个模型，
+#: 而两边都毫无异常。**存储的排序规则不该决定协议的同一性。**
+#:
+#: 修法不是去钉排序规则（那只是把决定权换个地方藏），而是**让歧义压根不合法**：
+#: 名字里根本没有大写和重音，折叠与否就无从谈起。
+#: 与 ``JoinKind`` 不给默认值是同一条思路。
+_MODEL_NAME = re.compile(r"^[a-z][a-z0-9_]{0,63}$")
+
+_MODEL_NAME_RULE = ("lowercase ASCII letters, digits and underscore, "
+                    "starting with a letter, at most 64 characters")
+
 #: 保留参数名，hint 不得与之冲突（紧凑绑定里它们是保留字）。
 _RESERVED_NAMES = frozenset({
     "select", "orderBy", "limit", "cursor", "tenant", "actor", "purpose",
@@ -61,6 +81,7 @@ def lint(model: ModelSpec) -> ModelLintResult:
     v = Violations()
     warnings: list[ValidationWarning] = []
 
+    _name(model, v)
     _grain(model, v)
     _relations(model, v, warnings)
     _fields(model, v)
@@ -93,6 +114,27 @@ def lint_document(doc: dict) -> ModelLintResult:
         v.add(ErrorCode.MODEL_UNPARSEABLE, "/", str(e))
         return ModelLintResult(v.items, [])
     return lint(model)
+
+
+def _name(model: ModelSpec, v: Violations) -> None:
+    """模型名。
+
+    放在 lint 而不是只放在写入路径上，是因为模型作者该在**写的时候**知道，
+    而不是等提交被拒 —— ``LintModel`` 是他手上唯一的自检工具。
+
+    规则本身与它的来历见 :data:`_MODEL_NAME`。
+    """
+    if model.name is not None and _MODEL_NAME.match(model.name):
+        return
+    v.add(
+        ErrorCode.MODEL_NAME_INVALID, "name",
+        f'Model name "{model.name}" is not usable as an identity. '
+        f"A name must be {_MODEL_NAME_RULE}. Uppercase and accented letters are "
+        "excluded because storage engines disagree about whether they are the same "
+        'name: MySQL\'s default collation treats "Trade" and "tràde" as duplicates '
+        'of "trade", PostgreSQL treats them as three distinct models — '
+        "and neither reports anything.",
+    )
 
 
 def _grain(model: ModelSpec, v: Violations) -> None:

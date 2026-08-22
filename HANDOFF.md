@@ -25,9 +25,9 @@ gRPC 服务端 + HTTP 网关 + SQL 方言层 + 跨语言一致性套件。
 ## 2. 当前状态
 
 ```
-Java   550 项测试   Python 440 项测试   全绿
-240 条一致性用例（188 条跨语言 + 52 条执行，执行侧跑两个引擎）
-77 个错误码 / 7 个告警码，76 个被用例覆盖（未覆盖的只有 OFFSET_EXCEEDS_MAX，见 §8）
+Java   635 项测试   Python 465 项测试   全绿
+251 条一致性用例（199 条跨语言 + 52 条执行，执行侧跑两个引擎）
+82 个错误码 / 7 个告警码，81 个被用例覆盖（未覆盖的只有 OFFSET_EXCEEDS_MAX，见 §8）
 Java 拆成四个 Maven 模块，依赖单向
 ```
 
@@ -50,7 +50,7 @@ Java 拆成四个 Maven 模块，依赖单向
 | 生产级执行引擎 | ❌ 见 §8 |
 | **函数支持（JSON / 字符串 / 日期时间）** | ✅ 三个 Phase 全部完成，见 [§9](#functions) |
 | **语义层：粒度与关系** | ✅ `grain` + `relations` + 扇出三态。基数<b>推导</b>不声明；半连接改写；join 消除。见 [设计稿](docs/design/semantic-layer.md) |
-| **控制面** | ⚠️ 只有 `LintModel`（只读）。写入（`PutModel` + `ModelStore`）是下一棒，见 [§10](#next) |
+| **控制面** | ✅ `LintModel` + 写入三方法 + `ModelStore`（MySQL / Postgres / 内存三实现跑同一套用例）。**未接通数据面** —— 见 [§10](#next) |
 
 ### 前端的验证边界
 
@@ -143,7 +143,7 @@ python3 scripts/check-docs.py     # 数字 + 全部 md 的相对链接与锚点
 schema/          JSON Schema —— 可执行契约，不是文档摆设
 engines/         引擎画像，由 Java Dialect 导出
 proto/sqp/v1/    protobuf 定义 + gRPC 服务
-conformance/     188 条跨语言用例 + 52 条执行用例 + 5 个模型 fixture   ← 核心资产
+conformance/     199 条跨语言用例 + 52 条执行用例 + 5 个模型 fixture   ← 核心资产
 java/            四个 Maven 模块（见 §2）
   protocol/        协议层。不知道任何引擎的存在
   sdk/             接口与信封 DTO
@@ -764,6 +764,67 @@ string   range = 2;  // "queryBounds" | "dataBounds"
 删掉了。而 `MODEL_RELATION_GRAIN_UNDECLARED` 留着 ——
 它只在模型真的声明了关系、且那条关系缺 grain 时才发。
 
+### 第十七轮：契约要照着实测的分歧挑，不是照着「怎么写顺手」
+
+做 [⑤ 控制面写入](docs/design/semantic-layer.md#control-plane) 时，
+动手写 `ModelStore` 之前先拿探针在两个引擎上量了一遍。
+**六处分歧，其中四处两边都不报错**：
+
+| 探针 | MySQL | Postgres |
+|---|---|---|
+| JSON 列往返 | `1.50`→`1.5`、键重排 | `jsonb` 重排但**保留 `1.50`** |
+| 名字同一性 | `Trade`、`tràde` 判为 `trade` 的重复 | 是三个不同的模型 |
+| `ORDER BY name` | `[a_b, ab, ab_c, ab0c]` | `[a_b, ab, ab0c, ab_c]` |
+| `TIMESTAMP` | 精度到**秒**，静默截断 | 微秒 |
+| `affectedRows` | `useAffectedRows=true` 时内容没变返回 0 | 恒为匹配行数 |
+| `RETURNING` | 不支持 | 支持 |
+
+头两条最狠。JSON 列那条意味着「同一份模型在两个存储上读回来是两串<b>不同的字节</b>」——
+版本号如果是对存回来的字节做散列，两个实现会给出不同的版本号。
+名字那条意味着 `CreateModel("Trade")` 一边是版本冲突、一边新建了个模型。
+
+于是契约是<b>照着这六处挑出来的</b>：不用 JSON 列、不用 `RETURNING`、
+不用 `ORDER BY name`、不用 `version = version + 1`、不用数据库时钟。
+结果是两个 JDBC 实现只在 DDL 与判重两处不同，其余 SQL 逐字相同 ——
+
+> **可移植的子集大，是因为不可移植的部分被逐条挑出去了。**
+> 顺着每个引擎最顺手的写法写，两个实现会几乎没有共同点，
+> 那时接口就只是两段各写各的代码上面糊的一层名字。
+
+### 「加一条规则」和「让歧义压根不合法」是两种修法
+
+名字那条本来可以修在存储层：把 MySQL 的列钉成 `utf8mb4_0900_as_cs` 就完了。
+**放弃了** —— 那只是把「谁决定两个模型是不是同一个」从一个隐式的地方
+挪到另一个隐式的地方，下一个实现（文件、etcd、某个 KV）又会自己发明一套。
+
+改成让 `Trade` 这种名字<b>在协议层就不合法</b>：名字里根本没有大写和重音，
+折叠与否就无从谈起。与 [`kind` 不给默认值](docs/design/semantic-layer.md#relations)
+是同一条思路 —— 与其替调用方挑一个解释，不如让那个需要解释的输入压根不合法。
+
+（存储层的排序规则<b>仍然</b>钉着。规则保护新写入，排序规则保护存储自己的
+同一性概念：万一将来规则放宽，存储的语义不该跟着<b>静默</b>改变。两层都有用例。）
+
+### 证伪脚本本身也会说谎
+
+写完 16 条存储用例，48 项（3 个实现 × 16）一次就全绿 —— 而<b>一条不会失败的
+用例什么都没证明</b>。于是写了个脚本，把实现逐条改回「每个引擎最顺手的写法」，
+看声称守着它的用例是不是真的会红。
+
+七条变异里<b>两条没红</b>：
+
+1. **`list()` 加 `ORDER BY name`** —— 因为应用层那次排序还在，SQL 的顺序被盖掉了。
+   变异写错了，真正的「信任 SQL」是<b>同时</b>去掉 Java 排序。
+2. **判重只看 SQLState** —— 这条是真没覆盖。`sqp_model` 上唯一的唯一约束就是主键，
+   所以只看 `23000` 今天恰好也对。注释把「防御性选择」写成了「必需」。
+
+第二条的修法不是删注释，是<b>给它一个真会红的用例</b>：直接拿真实的错误码对
+（1062 重复键 / 1452 外键 / 1048 非空，SQLState 全是 23000）造异常。
+
+而脚本自己还有个 bug：同一文件改两处时按正序还原，把「改了一半」的中间态
+写回了盘上。**发现它是因为工具提示文件变了** —— 不是因为测试红了，
+那次全绿正是因为残留的那处改动被应用层排序盖掉了。
+> 证伪工具没有第二个证伪工具守着，只能靠盯着它的副作用。
+
 ---
 
 ## 7. 已知的坑（我踩过的）
@@ -775,6 +836,8 @@ string   range = 2;  // "queryBounds" | "dataBounds"
 | MySQL 8.4 移除了 `--skip-character-set-client-handshake` | 连变量形态也没了，服务端堵不住，只能在 init 脚本里 `SET NAMES utf8mb4` |
 | `mvn exec:java` 用的是本地仓库的 jar | 改完 engine-jdbc 后不 `install` 就起 console，跑的还是旧代码。现象是「代码明明改了但行为没变」。`scripts/console.sh` 里已经带上 install |
 | 字符串断言证明不了 SQL 是对的 | 三个此前全绿的缺陷都是执行用例抓出来的，见 §6 末尾 |
+| **两张 `ErrorCategory` 映射表不会因为漏改而变红** | Python 侧 `_GRPC_STATUS` 与 `_CATEGORY_PB` 按类别取值，新增 `CONFLICT` 时两张都得改 —— 漏一张要等真出这类错误才在生产上炸成 `KeyError`，而那时它已经把一个本该 409 的响应变成了 500。补了一条断言两表覆盖全部枚举值的用例 |
+| **`docs/architecture.md` 的逐文件用例数只有总数有人对** | 加 11 条 lint 用例时总数改对了，`lint-cases.json ... 44 条` 那一行原地留着。`scripts/check-docs.py` 现在逐行对 |
 | **构造器 `requireNonNull` 会让 lint 说不出话** | `Relation.kind` 漏写时整份文档读不出来，退化成一条 `MODEL_UNPARSEABLE @ /`，模型作者看不出问题在哪。**模型定义是待审的文档，不是运行期对象** —— 绑定层要宽到能构造出「有问题的对象」，拒绝发生在 lint 和生成器。见 §6 第十六轮 |
 | **改了 record 的形状之后，`mvn` 不 `clean` 会骗你两次** | 加 `ModelSpec` 的第 10 个组件时，(1) `mvn compile` 用旧的 `.class` 报 BUILD SUCCESS，而源码里还有 9 参数调用；(2) 修完之后 `mvn test` 又报一堆 `Unresolved compilation problem: XxxReader cannot be resolved`，指向的类根本没动过。**两次都是 `clean` 之后才看到真相。** 改公共 record / 接口形状时一律 `mvn -o clean test` |
 | **「已全部堵住」这类总结句要按语义重数** | `fill.range` 是第 8 个枚举洞，躲过了当初那次清点，因为清单是按「类型是 enum」列的而它是 `string`。同理「因此这里永远见不到」要问前提在不在 —— 见 §6 第十五轮 |
@@ -1023,10 +1086,11 @@ MaxCompute 那一份仍然只有字符串断言 —— 这是 §8 里那个已�
 
 <a id="next"></a>
 
-### 正在做：语义层，分五阶段
+### 语义层：五个阶段做完了四个半
 
 设计与全部决策依据在 [语义层：粒度、关系与控制面](docs/design/semantic-layer.md)。
-**那篇文档每一节都标了自己是「已实现」还是「设计」**，别把它当成现状描述。
+**那篇文档每一节都标了自己是「已实现」还是「设计」**，别把它当成现状描述 ——
+它开头那段总述已经过时过一次。
 
 | 阶段 | 状态 |
 |---|---|
@@ -1034,49 +1098,28 @@ MaxCompute 那一份仍然只有字符串断言 —— 这是 §8 里那个已�
 | ①b [`LintModel`](docs/design/semantic-layer.md#lint-model) | ✅ `SemanticControl` service + `POST /api/lint-model` |
 | ② [relations](docs/design/semantic-layer.md#relations) | ✅ 推导基数 + JOIN 生成 + join 消除 |
 | ③ [扇出三态](docs/design/semantic-layer.md#fanout) | ✅ 半连接改写 + `FANOUT_RISK` |
-| ⑤ [控制面写入](docs/design/semantic-layer.md#control-plane) | ⬅ **下一个，你已经拍板要做** |
+| ⑤ [控制面写入](docs/design/semantic-layer.md#control-plane) | ✅ 三方法 + `ModelStore` 三实现 + HTTP 面 |
 | ④ [多物理绑定](docs/design/semantic-layer.md#multi-binding) | 纯性能，可后置 |
 
-①②③ 合起来「支持联表查询」已经成立。
+### ⑤ 欠着的两件 —— 下一棒大概从这里开始
 
-### ⑤ 控制面写入 —— 下一棒从这里开始
+**1. 数据面从 `ModelStore` 读模型。**
 
-**要做的：** `PutModel` 的写入语义 + `ModelStore` 接口 + **MySQL 与 PostgreSQL 两个实现**。
+今天 `ModelRegistry` 从文件加载，控制面写进去的东西<b>数据面看不见</b> ——
+也就是说控制面现在是**自洽但未接通**的。这不是隐瞒，是分界：
+⑤ 的范围是写入语义与存储契约，而「模型热加载」是另一件事
+（缓存失效、正在跑的查询怎么办、加载失败怎么回滚）。
 
-**为什么两个实现**（你提的，理由和两个执行引擎是同一条）：
+接通之后才补得上一个**已知的洞**：设计稿 §9 第 3 条定了
+「`queryHash` 不变，缓存键带模型版本」，而模型版本今天进不到 `QueryResponse` 里。
+在那之前，改了模型之后旧结果照样命中缓存。
 
-> 一个实现绿只证明「和自己一致」。
+**2. Python 侧只有 lint，没有 store。**
 
-存储契约里有一堆容易各写各的地方：乐观并发拿什么比较、JSON 列怎么存怎么读回来、
-唯一约束冲突报什么、事务边界在哪。**两个实现跑同一套用例，才验得出契约本身
-是不是清楚的**。两个引擎已经在 Docker 里，成本几乎为零。
-
-```java
-interface ModelStore {
-    Optional<StoredModel> get(String name);                          // 带 version
-    List<ModelSummary>    list();
-    StoredModel           put(ModelSpec m, String expectedVersion);  // 乐观并发
-    void                  delete(String name, String expectedVersion);
-}
-```
-
-**协议只定义写入语义，不定义审批流与权限模型** —— 后者组织特定。
-判据来自参考文章的一条经验：他们先做上线审批、撞墙（「你根本 CR 不过来」）、
-最后靠机器可校验的规则兜住。
-
-**已经就位、可以直接用的：**
-
-- `LintModel` 已经做完 —— `PutModel` 的「写入前必过 lint」直接调它
-- 失败信封已经能一次报全部 violation（§6 第十三轮）
-- `SemanticControl` service 已经在 `proto/sqp/v1/service.proto` 里，加方法即可
-- 文件实现可以是第三个，但**不能替代**前两个：文件系统没有乐观并发，
-  验不出契约里最容易错的那部分
-
-**未决问题**（设计稿 §9 记着，做之前要拍）：
-
-1. `PutModel` 的并发模型：etag 够不够，还是要显式版本号 + 分支
-2. 关系声明变了，同一个请求的 `queryHash` 该不该变
-   （倾向不变 —— 指纹覆盖的是**请求**不是模型版本，但那样缓存要带模型版本）
+跨语言一致性覆盖的是**校验**，写入语义今天只有 Java 一份实现。
+这是刻意的：存储契约的分歧靠**两个引擎**暴露，不靠两种语言 ——
+而三个 Java 实现（MySQL / Postgres / 内存）已经在跑同一套 16 条用例了。
+要不要补 Python 侧，看有没有真实需求。
 
 ### 其余的（每一件都要先拍板）
 
@@ -1085,7 +1128,8 @@ interface ModelStore {
 2. **前端补测试** —— **你已经明确说过先不做**，记在这里免得下一棒又排到最前面
 3. **引擎画像里加标识符限制** —— 见 §8。**要推翻我第十二轮的判断得有新证据**
 4. **SDK 生成 / Arrow 编码** —— 要拍：Arrow 要不要引依赖
-5. **异步生命周期** —— 要拍：任务存储用什么
+5. **异步生命周期** —— 要拍：任务存储用什么。注意 `ModelStore` 已经给了一个
+   「接口 + 多实现 + 同一套用例」的样板，任务存储可以照抄那个形状
 6. **接生产引擎** —— 卡在你的环境与授权。MaxCompute 方言至今一行都没被执行过；
    `bytesScanned` 与 `Explain` 估算要变成真数字也得从这里来
 

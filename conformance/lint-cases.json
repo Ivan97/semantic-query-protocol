@@ -1461,7 +1461,7 @@
         "warnings": []
       }
     },
-{
+    {
       "name": "lint/grain-clean",
       "note": "声明了粒度的干净模型。注意 lint 只能查【结构】—— city 显然不唯一，但这里查不出来。「声明的粒度是不是真的唯一」由执行用例拿两个引擎真跑一遍。",
       "model": {
@@ -1679,7 +1679,7 @@
         "warnings": []
       }
     },
-{
+    {
       "name": "lint/document-unknown-function-is-unparseable",
       "note": "函数名拼错。读取器对这种写法是【直接抛】而不是产生 violation —— 那是刻意的：宽松处理会让 expr 变成 null，字段静默退化成同名裸列，查出来是另一列的值而且一路绿着。但异常只适合启动期；LintModel 面对的是模型作者，接口必须永不抛、一律返回 violation。这条用例钉的就是那层转换。",
       "model": {
@@ -1762,7 +1762,7 @@
         "warnings": []
       }
     },
-{
+    {
       "name": "lint/relation-clean",
       "note": "一条干净的一对一关系。连接键 {seller_id} 覆盖了目标 grain {seller_id}，所以基数推导为 toOne —— 那是【算出来的】，模型里没有这个字段。",
       "model": {
@@ -2191,6 +2191,299 @@
             "target": "/physical/relations/0/grain"
           }
         ]
+      }
+    },
+    {
+      "name": "lint/model-name/plain-lowercase-is-fine",
+      "model": {
+        "name": "trade",
+        "fields": [
+          {
+            "name": "city",
+            "kind": "dimension",
+            "type": "string",
+            "selectable": true,
+            "filterable": true,
+            "groupable": true,
+            "allowedOps": [
+              "eq"
+            ]
+          }
+        ]
+      },
+      "expect": {
+        "violations": [],
+        "warnings": []
+      }
+    },
+    {
+      "name": "lint/model-name/digits-and-underscores-are-fine",
+      "model": {
+        "name": "hotel_trade_2",
+        "fields": [
+          {
+            "name": "city",
+            "kind": "dimension",
+            "type": "string",
+            "selectable": true,
+            "filterable": true,
+            "groupable": true,
+            "allowedOps": [
+              "eq"
+            ]
+          }
+        ]
+      },
+      "expect": {
+        "violations": [],
+        "warnings": []
+      }
+    },
+    {
+      "name": "lint/model-name/uppercase-is-refused",
+      "model": {
+        "name": "Trade",
+        "fields": [
+          {
+            "name": "city",
+            "kind": "dimension",
+            "type": "string",
+            "selectable": true,
+            "filterable": true,
+            "groupable": true,
+            "allowedOps": [
+              "eq"
+            ]
+          }
+        ]
+      },
+      "expect": {
+        "violations": [
+          {
+            "code": "MODEL_NAME_INVALID",
+            "target": "name"
+          }
+        ],
+        "warnings": []
+      }
+    },
+    {
+      "name": "lint/model-name/accented-letters-are-refused",
+      "model": {
+        "name": "tràde",
+        "fields": [
+          {
+            "name": "city",
+            "kind": "dimension",
+            "type": "string",
+            "selectable": true,
+            "filterable": true,
+            "groupable": true,
+            "allowedOps": [
+              "eq"
+            ]
+          }
+        ]
+      },
+      "expect": {
+        "violations": [
+          {
+            "code": "MODEL_NAME_INVALID",
+            "target": "name"
+          }
+        ],
+        "warnings": []
+      }
+    },
+    {
+      "name": "lint/model-name/trailing-space-is-refused",
+      "model": {
+        "name": "trade ",
+        "fields": [
+          {
+            "name": "city",
+            "kind": "dimension",
+            "type": "string",
+            "selectable": true,
+            "filterable": true,
+            "groupable": true,
+            "allowedOps": [
+              "eq"
+            ]
+          }
+        ]
+      },
+      "expect": {
+        "violations": [
+          {
+            "code": "MODEL_NAME_INVALID",
+            "target": "name"
+          }
+        ],
+        "warnings": []
+      }
+    },
+    {
+      "name": "lint/model-name/leading-digit-is-refused",
+      "model": {
+        "name": "1trade",
+        "fields": [
+          {
+            "name": "city",
+            "kind": "dimension",
+            "type": "string",
+            "selectable": true,
+            "filterable": true,
+            "groupable": true,
+            "allowedOps": [
+              "eq"
+            ]
+          }
+        ]
+      },
+      "expect": {
+        "violations": [
+          {
+            "code": "MODEL_NAME_INVALID",
+            "target": "name"
+          }
+        ],
+        "warnings": []
+      }
+    },
+    {
+      "name": "lint/model-name/dash-is-refused",
+      "model": {
+        "name": "trade-x",
+        "fields": [
+          {
+            "name": "city",
+            "kind": "dimension",
+            "type": "string",
+            "selectable": true,
+            "filterable": true,
+            "groupable": true,
+            "allowedOps": [
+              "eq"
+            ]
+          }
+        ]
+      },
+      "expect": {
+        "violations": [
+          {
+            "code": "MODEL_NAME_INVALID",
+            "target": "name"
+          }
+        ],
+        "warnings": []
+      }
+    },
+    {
+      "name": "lint/model-name/empty-is-refused",
+      "model": {
+        "name": "",
+        "fields": [
+          {
+            "name": "city",
+            "kind": "dimension",
+            "type": "string",
+            "selectable": true,
+            "filterable": true,
+            "groupable": true,
+            "allowedOps": [
+              "eq"
+            ]
+          }
+        ]
+      },
+      "expect": {
+        "violations": [
+          {
+            "code": "MODEL_NAME_INVALID",
+            "target": "name"
+          }
+        ],
+        "warnings": []
+      }
+    },
+    {
+      "name": "lint/model-name/cjk-is-refused",
+      "model": {
+        "name": "交易",
+        "fields": [
+          {
+            "name": "city",
+            "kind": "dimension",
+            "type": "string",
+            "selectable": true,
+            "filterable": true,
+            "groupable": true,
+            "allowedOps": [
+              "eq"
+            ]
+          }
+        ]
+      },
+      "expect": {
+        "violations": [
+          {
+            "code": "MODEL_NAME_INVALID",
+            "target": "name"
+          }
+        ],
+        "warnings": []
+      }
+    },
+    {
+      "name": "lint/model-name/over-64-chars-is-refused",
+      "model": {
+        "name": "ttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttt",
+        "fields": [
+          {
+            "name": "city",
+            "kind": "dimension",
+            "type": "string",
+            "selectable": true,
+            "filterable": true,
+            "groupable": true,
+            "allowedOps": [
+              "eq"
+            ]
+          }
+        ]
+      },
+      "expect": {
+        "violations": [
+          {
+            "code": "MODEL_NAME_INVALID",
+            "target": "name"
+          }
+        ],
+        "warnings": []
+      }
+    },
+    {
+      "name": "lint/model-name/exactly-64-chars-is-fine",
+      "model": {
+        "name": "tttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttt",
+        "fields": [
+          {
+            "name": "city",
+            "kind": "dimension",
+            "type": "string",
+            "selectable": true,
+            "filterable": true,
+            "groupable": true,
+            "allowedOps": [
+              "eq"
+            ]
+          }
+        ]
+      },
+      "expect": {
+        "violations": [],
+        "warnings": []
       }
     }
   ]

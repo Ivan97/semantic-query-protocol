@@ -111,7 +111,34 @@ def main() -> int:
         missing += 0 if ok else 1
         print(('  OK   ' if ok else '  MISS '), claim)
 
+    missing += check_breakdown(arch, cases)
     return 1 if (bad or missing) else 0
+
+
+def check_breakdown(arch: str, cases: dict[str, int]) -> int:
+    """docs/architecture.md 里那张<b>逐文件</b>的用例清单。
+
+    只对总数是不够的：加 11 条 lint 用例时总数被改对了，而
+    ``lint-cases.json  模型定义 lint  44 条`` 那一行原地留着 ——
+    总数对得上，分项是错的，而没有任何东西会因此变红。
+
+    这就是这个脚本存在的那类失败：**安静地过时**。
+    """
+    print()
+    missing = 0
+    for name, n in sorted(cases.items()):
+        if 'execution' in name:
+            continue
+        m = re.search(re.escape(name) + r'\s+\S.*?(\d+) 条', arch)
+        if m is None:
+            print(f'  MISS  architecture.md 里没有 {name} 那一行')
+            missing += 1
+        elif int(m.group(1)) != n:
+            print(f'  MISS  architecture.md: {name} 写着 {m.group(1)} 条，实际 {n} 条')
+            missing += 1
+        else:
+            print(f'  OK    architecture.md: {name} {n} 条')
+    return missing
 
 
 if __name__ == '__main__':

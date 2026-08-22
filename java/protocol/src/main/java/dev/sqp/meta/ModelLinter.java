@@ -58,6 +58,7 @@ public final class ModelLinter {
         Violations v = new Violations();
         List<ValidationWarning> warnings = new ArrayList<>();
 
+        lintName(model, v);
         lintGrain(model, v);
         lintRelations(model, v, warnings);
         lintFields(model, v);
@@ -67,6 +68,26 @@ public final class ModelLinter {
         lintEngine(model, v, warnings);
 
         return new Result(v.list(), warnings);
+    }
+
+    /**
+     * 模型名。
+     *
+     * <p>放在 lint 而不是只放在写入路径上，是因为模型作者该在<b>写的时候</b>知道，
+     * 而不是等提交被拒。{@code LintModel} 是他手上唯一的自检工具。
+     *
+     * <p>规则本身与它的来历见 {@link ModelName} —— 一句话：
+     * 「两个模型是不是同一个」不能由存储的排序规则决定。
+     */
+    private static void lintName(ModelSpec model, Violations v) {
+        if (ModelName.isValid(model.name())) return;
+        v.add(ErrorCode.MODEL_NAME_INVALID, "name",
+              "Model name \"" + model.name() + "\" is not usable as an identity. "
+              + "A name must be " + ModelName.RULE + ". Uppercase and accented letters are "
+              + "excluded because storage engines disagree about whether they are the same "
+              + "name: MySQL's default collation treats \"Trade\" and \"tràde\" as duplicates "
+              + "of \"trade\", PostgreSQL treats them as three distinct models — "
+              + "and neither reports anything.");
     }
 
     /**

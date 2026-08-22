@@ -41,6 +41,13 @@ service QueryService {
 ```protobuf
 service SemanticControl {
   rpc LintModel(LintModelRequest) returns (LintModelResponse);
+
+  rpc CreateModel(CreateModelRequest) returns (ModelWriteResponse);
+  rpc UpdateModel(UpdateModelRequest) returns (ModelWriteResponse);
+  rpc DeleteModel(DeleteModelRequest) returns (DeleteModelResponse);
+  rpc GetModelDefinition(GetModelDefinitionRequest) returns (ModelDefinition);
+  rpc ListModelDefinitions(ListModelDefinitionsRequest)
+      returns (ListModelDefinitionsResponse);
 }
 ```
 
@@ -84,6 +91,119 @@ message LintModelRequest { string model_json = 1; }
 
 HTTP 侧对应 `POST /api/lint-model`，请求体**就是模型定义文档本身**，
 不是一个包着它的信封：模型作者手上有的就是那个 JSON 文件，让他再包一层没有意义。
+
+### 写入：CreateModel / UpdateModel / DeleteModel
+
+<a id="model-write"></a>
+
+一句话就是全部：
+
+> **写入前必过 lint，而且 lint 不过就一个字节都不落盘。**
+
+「校验了」和「校验挡住了写入」是两件事，而且前者**看起来**就像后者 ——
+一个先写后校验的实现同样会返回一串 violation。所以参考实现里每一条拒绝之后
+都要再问一句存储里有没有东西。
+
+协议**只定义写入语义，不定义审批流与权限模型** —— 后者组织特定。判据来自
+一条实践经验：先做上线审批、撞墙（「你根本 CR 不过来」）、最后靠机器可校验的
+规则兜住。可移植的是那些规则，不是流程。
+
+#### 为什么是两个方法而不是一个 `PutModel`
+
+与本页开头那张表里的「每端点一方法，零重载」同一条。`Create` 与 `Update` 的
+失败模式完全不同（名字被占用 vs 版本过期），挤进一个方法靠
+「`expected_version` 空不空」分岔，调用方就得先猜自己进了哪条路。
+
+#### 版本号
+
+```protobuf
+message ModelDefinition {
+  string name       = 1;
+  string model_json = 2;   // 作者写的那份，逐字节
+  string version    = 3;
+  string updated_at = 4;
+}
+```
+
+**调用方应当把它当成不透明的**：原样收、原样回，不解析、不自增。
+服务端算下一个版本 —— 调用方算的话就绕开了并发检查。
+
+不用内容散列的理由是 **ABA**：改成 B 又改回 A 之后散列回到原值，
+一个拿着旧散列的写入会被**放行**。单调计数器没有这个形状。
+
+**没有「无条件写入」这个选项。** `expected_version` 在 `Update` 与 `Delete`
+上都是必需的，空了报 `MODEL_VERSION_REQUIRED`。无条件写入会在
+「别人刚改过、你没看见」时静默生效，而本协议的核心主张就是宽松的默认值会
+**无声地**失败。真要强制覆盖，先读一次拿当前版本 —— 那一步是显式的。
+
+**也没有「内容相同就当没写」这条特例。** 版本冲突就是版本冲突。因为
+「内容相同」不是一个可移植的概念 —— 空白、键序、`1.50` 与 `1.5` 算不算同一份
+文档，取决于谁来比。要么引入一个跨语言的归一化定义（那是另一整套契约），
+要么承认比不了。这里选后者。
+
+#### 模型名的合法形态
+
+`^[a-z][a-z0-9_]{0,63}$`。小写 ASCII 字母、数字、下划线，字母开头，最长 64。
+
+这条规则来自一次实测。同一份写入在两个引擎上结果不同：
+
+| 写入 | MySQL（`utf8mb4_0900_ai_ci`） | PostgreSQL（默认） |
+|---|---|---|
+| `trade` | 建了 | 建了 |
+| `Trade` | **判为 `trade` 的重复** | 另一个模型 |
+| `tràde` | **判为 `trade` 的重复** | 另一个模型 |
+| `trade ` | 另一个模型 | 另一个模型 |
+
+也就是说 `CreateModel("Trade")` 在一个存储上是版本冲突、在另一个上是新建，
+**而两边都毫无异常**。「两个模型是不是同一个」不能由存储的排序规则决定。
+
+修法不是去钉排序规则（那只是把决定权换个地方藏），而是**让歧义压根不合法** ——
+名字里根本没有大写和重音，折叠与否就无从谈起。与 `kind` 不给默认值是同一条思路。
+
+（参考实现**仍然**把 MySQL 那一列的排序规则钉成 `utf8mb4_0900_as_cs`。
+规则保护新写入，排序规则保护存储自己的同一性概念：万一将来规则放宽，
+存储的语义不该跟着**静默**改变。）
+
+#### 存储契约
+
+写入意味着要有地方存，所以有一个 `ModelStore` 接口和**两个实现**（MySQL 与
+PostgreSQL）。理由和[两个执行引擎](../HANDOFF.md)是同一条：
+
+> 一个实现绿只证明「和自己一致」。
+
+动手前先在两个引擎上量了一遍，量出**六处分歧，其中四处两边都不报错**。
+契约是照着这六处挑出来的：
+
+| 探针 | MySQL | Postgres | 契约怎么堵 |
+|---|---|---|---|
+| JSON 列往返 | `1.50`→`1.5`、键重排 | `jsonb` 重排但保留 `1.50` | 文档存 `TEXT` |
+| 名字同一性 | `Trade` 判为重复 | 是另一个模型 | 上面那条名字规则 |
+| `ORDER BY name` | `ab_c` 在 `ab0c` 前 | 正好相反 | 列表在应用层排序 |
+| `TIMESTAMP` | 默认到**秒** | 微秒 | DDL 写 `TIMESTAMP(6)` |
+| `affectedRows` | `useAffectedRows=true` 时内容没变返回 0 | 恒为匹配行数 | 版本号每次必变 |
+| `RETURNING` | 不支持 | 支持 | 新版本由应用层算 |
+
+**可移植的子集大，是因为不可移植的部分被逐条挑出去了。** 顺着每个引擎最顺手的
+写法写，两个实现会几乎没有共同点 —— 那样的话，接口就只是两段各写各的代码上面
+糊的一层名字。
+
+同一份用例清单打在三个实现上（两个引擎 + 一个内存实现）。内存实现**不能替代**
+前两个：它没有真正的并发写入，而乐观并发恰恰是这个契约里最容易各写各的那部分。
+
+HTTP 侧走 **`/api/model-definitions`**，与数据面的 `/api/models` **刻意分开** ——
+那边返回的是投影（物理绑定、行过滤都摘掉了），这边是作者写的原文。
+同一个 URL 上放两个资源，迟早有人把 `GET` 到的东西 `PUT` 回来，
+而那会安静地丢掉整段 `physical`。
+
+| | |
+|---|---|
+| `GET /api/model-definitions` | 列表，不带文档 |
+| `GET /api/model-definitions/{name}` | 原文 + 版本 |
+| `POST /api/model-definitions` | 新建，请求体**就是模型文档本身** |
+| `PUT /api/model-definitions/{name}` | 覆盖，版本走 `If-Match` |
+| `DELETE /api/model-definitions/{name}` | 删除，版本走 `If-Match` |
+
+版本号走 **`If-Match`**：HTTP 里这件事本来就有标准写法，自己在 body 里再发明一个字段没有理由。缺了这个头就是 `MODEL_VERSION_REQUIRED`。
 
 ---
 
@@ -319,6 +439,7 @@ message Error {
 | `INVALID_REQUEST` | 400 | `INVALID_ARGUMENT` | 否 |
 | `PERMISSION_DENIED` | 403 | `PERMISSION_DENIED` | 否 |
 | `RESOURCE_EXHAUSTED` | 429 | `RESOURCE_EXHAUSTED` | 是 |
+| `CONFLICT` | 409 | `ABORTED` | 是 |
 | `TIMEOUT` | 504 | `DEADLINE_EXCEEDED` | 是 |
 | `UNAVAILABLE` | 503 | `UNAVAILABLE` | 是 |
 | `INTERNAL` | 500 | `INTERNAL` | 否 |
@@ -420,6 +541,20 @@ sqp-grpc-equivalent  INVALID_ARGUMENT
 
 求值算法、钳位规则、除零约定见 [语义细则](semantics.md)。
 
+### 控制面写入
+
+这一组由 `CreateModel` / `UpdateModel` / `DeleteModel` 产生，
+不是查询错误也不是 lint 错误 —— 它们描述的是**写入这一步**的结果。
+语义见 [写入](#model-write)。
+
+| code | category | 触发条件 |
+|---|---|---|
+| `MODEL_ALREADY_EXISTS` | `INVALID_REQUEST` | `CreateModel` 的名字已被占用。改已有的模型走 `UpdateModel` |
+| `MODEL_NOT_FOUND` | `INVALID_REQUEST` | 改/删一个不存在的模型 |
+| `MODEL_NAME_MISMATCH` | `INVALID_REQUEST` | `UpdateModel` 指定的名字与文档里的 `name` 不一致。不拦的话，一份被改了名的文档会去**覆盖另一个模型** —— 只要那个模型的版本号碰巧对得上 |
+| `MODEL_VERSION_REQUIRED` | `INVALID_REQUEST` | 改/删没带版本号。**没有「无条件写入」这个选项**是刻意的 |
+| `MODEL_VERSION_CONFLICT` | `CONFLICT` | 存储里的版本不是你带来的那个。**可重试** —— 但正确的重试是「重读、合并、再写」，不是原样重发 |
+
 ### 执行提示
 
 | code | target 示例 | 触发条件 |
@@ -472,15 +607,15 @@ sqp-grpc-equivalent  INVALID_ARGUMENT
 |---|---|
 | `MODEL_PARTITION_FIELD_UNUSABLE` | **必需分区键指向不可过滤、或无可裁剪运算符的字段** —— 该模型每次查询都会被拒 |
 | `MODEL_PARTITION_FIELD_UNKNOWN` | 分区键引用了不存在的字段 |
-| `MODEL_RELATION_INCOMPLETE` | `/physical/relations/0` | 关系缺了名字、目标表或连接列对 |
-| `MODEL_RELATION_KIND_MISSING` | `/physical/relations/0/kind` | 关系没声明 `kind`。**没有默认值是刻意的** —— `inner` 与 `left` 的差别是会不会静默丢行 |
-| `MODEL_RELATION_DUPLICATE_NAME` | `/physical/relations/1/name` | 两条关系重名，`field.from` 靠名字指过去就指不准 |
-| `MODEL_RELATION_LOCAL_UNKNOWN` | `/physical/relations/0/on/0/local` | 连接键指向一个模型里不存在的字段 |
-| `MODEL_FIELD_FROM_UNKNOWN` | `/fields/3/from` | 字段声明来自一条不存在的关系 |
-| `MODEL_UNPARSEABLE` | `/` | 模型文档根本读不成一个 `ModelSpec`（函数名拼错、`fn` 与 `bindings` 同时出现、常量用了 date）。读取器对这些是**直接抛**的 —— 那适合启动期，但 `LintModel` 面对的是模型作者，**接口必须永不抛** |
-| `MODEL_GRAIN_FIELD_UNKNOWN` | `grain[0]` | `grain` 指向一个模型里不存在的字段。粒度是关系推导、预聚合选择、`countDistinct` 语义的共同地基，指错等于地基是空的 |
-| `MODEL_GRAIN_NOT_A_DIMENSION` | `grain[0]` | `grain` 里放了指标。指标是被聚合的量，不是行的标识 |
-| `MODEL_GRAIN_DUPLICATE_FIELD` | `grain[1]` | 同一字段在 `grain` 里出现两次 |
+| `MODEL_RELATION_INCOMPLETE` | 关系缺了名字、目标表或连接列对 |
+| `MODEL_RELATION_KIND_MISSING` | 关系没声明 `kind`。**没有默认值是刻意的** —— `inner` 与 `left` 的差别是会不会静默丢行 |
+| `MODEL_RELATION_DUPLICATE_NAME` | 两条关系重名，`field.from` 靠名字指过去就指不准 |
+| `MODEL_RELATION_LOCAL_UNKNOWN` | 连接键指向一个模型里不存在的字段 |
+| `MODEL_FIELD_FROM_UNKNOWN` | 字段声明来自一条不存在的关系 |
+| `MODEL_UNPARSEABLE` | 模型文档根本读不成一个 `ModelSpec`（函数名拼错、`fn` 与 `bindings` 同时出现、常量用了 date）。读取器对这些是**直接抛**的 —— 那适合启动期，但 `LintModel` 面对的是模型作者，**接口必须永不抛** |
+| `MODEL_GRAIN_FIELD_UNKNOWN` | `grain` 指向一个模型里不存在的字段。粒度是关系推导、预聚合选择、`countDistinct` 语义的共同地基，指错等于地基是空的 |
+| `MODEL_GRAIN_NOT_A_DIMENSION` | `grain` 里放了指标。指标是被聚合的量，不是行的标识 |
+| `MODEL_GRAIN_DUPLICATE_FIELD` | 同一字段在 `grain` 里出现两次 |
 | `MODEL_DUPLICATE_FIELD` | 字段名重复 |
 | `MODEL_AGG_ON_DIMENSION` | 维度声明了 allowedAggs / defaultAgg |
 | `MODEL_GROUPABLE_MEASURE` | 指标被标为 groupable |
@@ -497,6 +632,7 @@ sqp-grpc-equivalent  INVALID_ARGUMENT
 | `MODEL_FUNCTION_ARG_INVALID` | 实参形态不对：未知字段、引用了另一个计算字段、该给常量却给了字段、JSON 路径超出中性子集、`coalesce` 各分支类型不一、字符常量含引号或反斜杠 |
 | `MODEL_EXPR_TYPE_MISMATCH` | `expr` 算出来的类型与字段声明的 `type` 不符 |
 | `MODEL_EXPR_BINDING_MISSING` | 逐方言原生绑定里没有当前引擎那一份 —— 这个模型装不到该引擎上 |
+| `MODEL_NAME_INVALID` | 模型名不是 `^[a-z][a-z0-9_]{0,63}$`。大写与重音被排除，因为**存储引擎对它们算不算同一个名字意见不一**：MySQL 默认排序规则把 `Trade`/`tràde` 判为 `trade` 的重复，PostgreSQL 认为是三个模型，而两边都不报错 |
 | `MODEL_EXPR_COLUMN_INVALID` | `expr.column` 指向的物理列有问题。最要紧的一条是**不许指向分区列** —— 那会跳过分区值格式化，SQL 合法、执行成功、**一行都查不到** |
 | `MODEL_HINT_RANGE_INVERTED` | hint 的 min 大于 max |
 

@@ -211,4 +211,50 @@ public final class ErrorCode {
     public static final String EXTENSION_OP_UNDECLARED   = "EXTENSION_OP_UNDECLARED";
     public static final String EXTENSION_ARITY_MISMATCH  = "EXTENSION_ARITY_MISMATCH";
     public static final String RESERVED_OP_NAME          = "RESERVED_OP_NAME";
+
+    // —— 控制面写入 ——
+
+    /**
+     * 模型名不符合 {@link dev.sqp.meta.ModelName} 的规则。
+     *
+     * <p>这条码来自一次实测：{@code Trade} 与 {@code tràde} 在 MySQL 默认排序规则
+     * （{@code utf8mb4_0900_ai_ci}）下<b>都是 {@code trade} 的重复</b>，
+     * 在 Postgres 下是三个不同的模型。也就是同一次 {@code CreateModel}，
+     * 一边报冲突、一边建了个新模型，而两边都不报错。
+     *
+     * <p>所以「两个模型是不是同一个」不能交给存储的排序规则决定。
+     * 修法不是去钉排序规则（那只是把决定权换个地方藏），而是<b>让歧义压根不合法</b>。
+     */
+    public static final String MODEL_NAME_INVALID     = "MODEL_NAME_INVALID";
+
+    /**
+     * {@code UpdateModel} 里指定的名字与文档里的 {@code name} 不一致。
+     *
+     * <p>不拦的话，一份被改了名字的文档会去<b>覆盖另一个模型</b> ——
+     * 只要那个模型的版本号碰巧对得上（两个都是版本 1 时相当常见）。
+     * 作者以为在改 A，实际清掉了 B，而且没有任何提示。
+     *
+     * <p>改名不是一次更新，是 delete + create 两次显式操作。
+     */
+    public static final String MODEL_NAME_MISMATCH    = "MODEL_NAME_MISMATCH";
+
+    /** {@code CreateModel} 的名字已经被占用了。改已有的模型要走 {@code UpdateModel}。 */
+    public static final String MODEL_ALREADY_EXISTS   = "MODEL_ALREADY_EXISTS";
+
+    /**
+     * 乐观并发失败：存储里的版本不是你带来的那个。
+     *
+     * <p>类别是 {@link ErrorCategory#CONFLICT}，<b>可重试</b> ——
+     * 但正确的重试是「重读、合并、再写」，不是原样重发。
+     */
+    public static final String MODEL_VERSION_CONFLICT = "MODEL_VERSION_CONFLICT";
+
+    /**
+     * 改/删没带版本号。
+     *
+     * <p>没有「无条件写入」这个选项是刻意的：它会在「别人刚改过、你没看见」时
+     * <b>静默生效</b>。真要强制覆盖，先读一次拿到当前版本 ——
+     * 那一步是显式的，而显式正是这里要的全部东西。
+     */
+    public static final String MODEL_VERSION_REQUIRED = "MODEL_VERSION_REQUIRED";
 }

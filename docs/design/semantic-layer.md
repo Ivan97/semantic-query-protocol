@@ -9,15 +9,17 @@
 > | [② relations](#relations) | ✅ **已实现** | 声明 + 推导基数 + JOIN 生成 + join 消除 |
 > | [③ 扇出三态](#fanout) | ✅ **已实现** | 半连接改写 / `FANOUT_RISK` / join 消除 |
 > | [④ 多物理绑定](#multi-binding) | 设计 | 预聚合选择 |
-> | [⑤ 控制面写入](#control-plane) | 设计 | `PutModel` / `ModelStore` |
+> | [⑤ 控制面写入](#control-plane) | ✅ **已实现** | `CreateModel`/`UpdateModel`/`DeleteModel` + `ModelStore` 三个实现 |
 >
 > 本仓库其余文档描述的都是**已实现**的东西 —— 这是刻意的，
 > [§6 的十五轮](../../HANDOFF.md)里有一半的洞都源自「文档说有、代码里没有」。
 > 这篇是唯一带着未实现内容的文档，所以单独放在 `docs/design/` 下，
 > **并且每一节都要标清自己是哪一档**。
 >
-> 未实现的现状：`PhysicalBinding(String table, List<PartitionKey>)` 仍是单表，
-> `SqlBuilder` 一句 `JOIN` 都不生成，`FANOUT_RISK` 告警码一处都产生不出来。
+> **现在只剩 [④ 多物理绑定](#multi-binding) 一节是纯设计。** 其余各节描述的都是
+> 已经落地并有用例守着的东西 —— 但**每一节的状态以它自己的标注为准**，
+> 别以这段话为准，这段话本身就过时过一次（它曾经说「`SqlBuilder` 一句 `JOIN`
+> 都不生成」，而那句在 ② 落地之后原地留了好几轮）。
 
 ---
 
@@ -296,7 +298,7 @@ rpc LintModel (LintModelRequest) returns (LintModelResponse);
 
 ---
 
-## 7. 控制面的边界
+## 7. 控制面的边界 —— ✅ 写入已实现
 
 <a id="control-plane"></a>
 
@@ -311,21 +313,67 @@ rpc LintModel (LintModelRequest) returns (LintModelResponse);
 | 层 | 内容 | 判断 |
 |---|---|---|
 | 校验契约 | `LintModel`、`ModelSpec` schema | **进协议**。已经有了，只差入口 |
-| 写入语义 | `PutModel`：幂等、乐观并发（version/etag）、写入前必过 lint、失败一次返回全部 violation | **可以进**，但只定义语义，不定义审批流与权限模型 |
+| 写入语义 | `CreateModel` / `UpdateModel` / `DeleteModel`：乐观并发、写入前必过 lint、失败一次返回全部 violation | ✅ **已实现**。只定义语义，不定义审批流与权限模型 |
 | 治理平台 | 词根字典、本体审批、血缘、扫描任务、RAG 投影 | **不进**。组织特定 —— 换个公司词根分类和审批组全不一样 |
 
-### 模型存储：一个接口，两个实现
+### 落地时最重要的一件事：契约是探针量出来的，不是想出来的
 
-写入意味着要有地方存。形状照 [`Dialect`](../dialect.md) 抄：**一个接口，多个实现**。
+<a id="store-probe"></a>
+
+动手前先在 MySQL 8.4 与 PostgreSQL 17 上量了一遍，**六处分歧，其中四处两边都不报错**：
+
+| 探针 | MySQL | Postgres | 契约怎么堵 |
+|---|---|---|---|
+| JSON 列往返 | `1.50`→`1.5`、键重排、去重 | `json` 原样；`jsonb` 重排但**保留 `1.50`** | 文档存 `TEXT` |
+| 名字同一性 | `Trade`、`tràde` 判为 `trade` 的重复 | 是三个不同的模型 | 名字规则见下 |
+| `ORDER BY name` | `[a_b, ab, ab_c, ab0c]` | `[a_b, ab, ab0c, ab_c]` | 列表在应用层排序 |
+| `TIMESTAMP` | 精度到**秒**，静默截断 | 微秒 | DDL 写 `TIMESTAMP(6)` |
+| `affectedRows` | `useAffectedRows=true` 时内容没变返回 0 | 恒为匹配行数 | 版本号每次必变 |
+| `RETURNING` | 不支持 | 支持 | 新版本由应用层算 |
+
+**头两条最狠。** JSON 列那条意味着「同一份模型在两个存储上读回来是两串不同的
+字节」——而如果版本号是对存回来的字节做散列，两个实现会给出**不同的版本号**。
+名字那条意味着 `CreateModel("Trade")` 一边是版本冲突、一边新建了个模型。
+
+由此得到一条比契约本身更值得记的结论：
+
+> **可移植的子集大，是因为不可移植的部分被逐条挑出去了。**
+> 顺着每个引擎最顺手的写法写，两个实现会几乎没有共同点 ——
+> 那样的话，接口就只是两段各写各的代码上面糊的一层名字。
+
+### 模型名：让歧义压根不合法
+
+`^[a-z][a-z0-9_]{0,63}$`。
+
+修法**不是**去钉存储的排序规则 —— 那只是把「谁决定两个模型是不是同一个」
+从一个隐式的地方挪到另一个隐式的地方，下一个实现（文件、etcd、某个 KV）
+又会自己发明一套。真正的修法是把歧义本身消掉：名字里根本没有大写和重音，
+折叠与否就无从谈起。
+
+与 [`kind` 不给默认值](#relations)是同一条思路 —— 与其替调用方挑一个解释，
+不如让那个需要解释的输入压根不合法。
+
+（参考实现**仍然**把 MySQL 那一列的排序规则钉成 `utf8mb4_0900_as_cs`：
+规则保护新写入，排序规则保护存储自己的同一性概念。两层都有用例守着。）
+
+### 模型存储：一个接口，三个实现
+
+形状照 [`Dialect`](../dialect.md) 抄：**一个接口，多个实现**。
 
 ```java
 interface ModelStore {
-    Optional<StoredModel> get(String name);          // 带 version
+    void                  initialize();
+    Optional<StoredModel> get(String name);
     List<ModelSummary>    list();
-    StoredModel           put(ModelSpec m, String expectedVersion);  // 乐观并发
+    StoredModel           create(String name, String document);
+    StoredModel           update(String name, String document, String expectedVersion);
     void                  delete(String name, String expectedVersion);
 }
 ```
+
+**`create` 与 `update` 是两个方法**，不是一个 `put` 靠 `expectedVersion` 空不空
+分岔 —— 两者的失败模式完全不同（名字被占用 vs 版本过期），
+挤在一起调用方就得先猜自己进了哪条路。`PutModel` 这个名字连带着放弃了。
 
 **两个实现：MySQL 与 PostgreSQL。** 不是为了「多支持一种数据库」——
 理由和[两个执行引擎](../../HANDOFF.md)是同一条：
@@ -336,9 +384,30 @@ interface ModelStore {
 唯一约束冲突报什么、事务边界在哪。**两个实现跑同一套用例，才验得出契约本身是不是清楚的。**
 本仓库已经有这两个引擎在 Docker 里，成本几乎为零。
 
+第三个实现是**内存**的，它不持久，也不是「第三种存储」。它存在有两个理由：
+让契约有一个不依赖任何引擎的参照（某条用例只有靠 SQL 才通得过的话，
+那是契约本身泄漏了实现细节），以及让控制台不必先有一个数据库才跑得起来。
+它**不能替代**前两个：内存与文件都没有真正的并发写入，
+而乐观并发恰恰是这个契约里最容易各写各的那部分。
+
 > 模型是 spec 不是行，所以 GitOps（文件 + PR + CI 跑 lint）本来就成立，
-> 而且是很多组织会选的路。`ModelStore` 不排斥它 —— 文件实现是第三个实现，
-> 但它**不能替代**前两个：文件系统没有乐观并发，验不出契约里最容易出错的那部分。
+> 而且是很多组织会选的路。`ModelStore` 不排斥它。
+
+### 版本号：单调计数器，不是内容散列
+
+十进制正整数字符串，从 `"1"` 开始，每次成功写入加一。**调用方应当把它当成
+不透明的**：原样收、原样回，不解析、不自增。
+
+不用内容散列的理由是 **ABA**：改成 B 又改回 A 之后散列回到原值，
+一个拿着旧散列的写入会被**放行**。单调计数器没有这个形状。
+
+而形态之所以要写死在契约里（而不是「不透明 token，各实现自便」），
+是因为**一致性用例断言不了一个各发各的 token** ——
+而这个接口存在的全部理由就是被多个实现同时满足。
+
+**没有「无条件写入」，也没有「内容相同就当没写」。** 前者会在
+「别人刚改过、你没看见」时静默生效；后者需要一个跨语言的「两份文档算不算相同」
+定义（空白、键序、`1.50` 与 `1.5`），那是另一整套契约。
 
 ### 控制面与数据面不该是同一个 service
 
@@ -378,9 +447,17 @@ interface ModelStore {
 
 1. **关系链深度**：一跳够不够？多跳的 grain 推导要不要传递？
 2. **`FANOUT_RISK` 是告警还是可配置为拒绝**？实测说告警够，但严格租户可能想拒。
-3. **关系是否参与指纹**：模型改了关系声明，同一个请求的 `queryHash` 该不该变？
-   （倾向不变 —— 指纹覆盖的是**请求**，不是模型版本。但那样缓存就得带模型版本。）
-4. **`PutModel` 的并发模型**：etag 够不够，还是需要显式版本号 + 分支。
+3. ~~**关系是否参与指纹**~~ —— **已定：`queryHash` 不变。**
+   指纹覆盖的是**请求**，不是模型版本；模型改了关系声明，同一个请求还是同一个请求。
+   代价是**缓存键必须带模型版本**，否则模型改完之后旧结果照样命中。
+
+   ⑤ 让模型版本第一次真实存在，但**数据面还拿不到它** ——
+   数据面的 `ModelRegistry` 今天是从文件加载的，与 `ModelStore` 没有连起来。
+   所以「`QueryResponse` 带上模型版本」这一步<b>没做</b>，它卡在
+   「数据面从 `ModelStore` 读模型」上，见 [§10](#phases)。
+   在那之前，跨模型变更的缓存失效**是一个已知的洞**，写在这里免得它被忘掉。
+4. ~~**`PutModel` 的并发模型**~~ —— **已定：显式单调版本号，不做分支。**
+   etag 单独不够（ABA）；分支是工作流，按 [§7](#control-plane) 的划线不进协议。
 
 ---
 
@@ -394,7 +471,17 @@ interface ModelStore {
 | ①b | [`LintModel`](#lint-model) | ✅ 已实现 |
 | ② | [relations](#relations) + 推导 cardinality + `FieldSpec.from` + JOIN 生成 | ✅ 已实现 |
 | ③ | [扇出三态](#fanout) | ✅ 已实现 |
+| ⑤ | [控制面写入](#control-plane) + `ModelStore` 三实现 | ✅ 已实现 |
 | ④ | [多物理绑定](#multi-binding) | 纯性能，可后置 |
-| ⑤ | 控制面写入语义 | 依赖契约稳定 |
 
 ①②③ 合起来才叫「支持联表查询」。
+
+### ⑤ 之后欠着的两件
+
+1. **数据面从 `ModelStore` 读模型。** 今天 `ModelRegistry` 从文件加载，
+   控制面写进去的东西数据面看不见 —— 也就是说控制面现在是<b>自洽但未接通</b>的。
+   接通之后 §9 第 3 条那个缓存洞才补得上（`QueryResponse` 带模型版本）。
+2. **Python 侧只有 lint，没有 store。** 跨语言一致性覆盖的是<b>校验</b>，
+   而写入语义今天只有 Java 一份实现。这不是遗漏 ——
+   存储契约的分歧靠<b>两个引擎</b>暴露，不靠两种语言，
+   而三个 Java 实现已经在跑同一套用例了。要不要补 Python 侧看有没有真实需求。

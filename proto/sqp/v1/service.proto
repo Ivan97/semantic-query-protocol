@@ -29,6 +29,14 @@ enum ErrorCategory {
   ERROR_CATEGORY_INVALID_REQUEST   = 1;  // gRPC INVALID_ARGUMENT   / HTTP 400
   ERROR_CATEGORY_PERMISSION_DENIED = 2;  // gRPC PERMISSION_DENIED  / HTTP 403
   ERROR_CATEGORY_RESOURCE_EXHAUSTED = 3; // gRPC RESOURCE_EXHAUSTED / HTTP 429
+  // 乐观并发失败 —— 你读到的那一版已经被别人改过了。
+  //
+  // 【可重试，而且是这个枚举里唯一「重试的正确做法不是原样重发」的那个】：
+  // 重读、把自己的改动叠上去、再写一次。原样重发只会再冲突一次。
+  //
+  // 没有它的话，版本冲突只能挤进 INVALID_REQUEST/400 —— 而 400 的含义是
+  // 「你的请求本身有毛病」，会让调用方去检查参数，那是完全错误的方向。
+  ERROR_CATEGORY_CONFLICT          = 7;  // gRPC ABORTED           / HTTP 409
   ERROR_CATEGORY_TIMEOUT           = 4;  // gRPC DEADLINE_EXCEEDED  / HTTP 504
   ERROR_CATEGORY_UNAVAILABLE       = 5;  // gRPC UNAVAILABLE        / HTTP 503
   ERROR_CATEGORY_INTERNAL          = 6;  // gRPC INTERNAL           / HTTP 500
@@ -224,7 +232,120 @@ service SemanticControl {
   // 而【模型作者没有对应的东西】—— lint 今天只在服务端启动时跑，
   // 模型写错要等部署才知道。
   rpc LintModel(LintModelRequest) returns (LintModelResponse);
+
+  // —— 写入 ——
+  //
+  // 【写入前必过 lint，而且 lint 不过就一个字节都不落盘。】
+  // 这是这一组方法唯一的核心主张。
+  //
+  // 协议只定义写入语义，【不定义审批流与权限模型】—— 后者组织特定。
+  // 判据来自一条实践经验：先做上线审批、撞墙（「你根本 CR 不过来」）、
+  // 最后靠机器可校验的规则兜住。可移植的是那些规则，不是流程。
+
+  // 新建。名字被占用时返回 MODEL_ALREADY_EXISTS。
+  rpc CreateModel(CreateModelRequest) returns (ModelWriteResponse);
+
+  // 覆盖一份已存在的模型，带乐观并发。
+  //
+  // 【Create 与 Update 是两个方法，不是一个 PutModel 靠字段空不空分岔】——
+  // 与「每端点一方法，零重载」同一条。两者的失败模式完全不同
+  // （名字被占用 vs 版本过期），挤在一个方法里，调用方就得先猜自己进了哪条路。
+  rpc UpdateModel(UpdateModelRequest) returns (ModelWriteResponse);
+
+  // 删除。version 是【必需的】，没有「无条件删除」这个选项。
+  rpc DeleteModel(DeleteModelRequest) returns (DeleteModelResponse);
+
+  // 取【作者写的那份文档】，连同它的版本。
+  //
+  // 与数据面的 GetModel 不是一回事：那个返回 ModelSpec —— 一个【投影】，
+  // 物理绑定、行过滤都被摘掉了。控制面要的是原文，因为你接下来要改它再写回去。
+  rpc GetModelDefinition(GetModelDefinitionRequest) returns (ModelDefinition);
+
+  // 列出全部模型。【不带文档】—— 几百个模型的控制面，
+  // 列表一次拖回几 MB JSON 只为了显示名字，是个默认就错的形状。
+  rpc ListModelDefinitions(ListModelDefinitionsRequest)
+      returns (ListModelDefinitionsResponse);
 }
+
+// 一份存下来的模型定义。
+message ModelDefinition {
+  string name = 1;
+
+  // 作者写的那份 JSON，【逐字节原样】。
+  //
+  // 不存进引擎的 JSON 列型，理由是实测出来的：两个引擎的 JSON 列都会重排键，
+  // MySQL 还把 1.50 归一成 1.5 而 Postgres 的 jsonb 保留 1.50 ——
+  // 【两边的归一化结果彼此不同】。同一份模型在两个存储上读回来是两串不同的字节，
+  // 而且没有任何报错。
+  //
+  // 保真还有一条直接的用处：lint 的 violation 用 JSON Pointer 指进这份文档。
+  string model_json = 2;
+
+  // 乐观并发用的版本号。
+  //
+  // 【调用方应当把它当成不透明的】：原样收、原样回，不解析、不自增。
+  // 服务端算下一个版本，调用方算的话就绕开了并发检查。
+  //
+  // 不用内容散列的理由是 ABA：改成 B 又改回 A 之后散列回到原值，
+  // 一个拿着旧散列的写入会被【放行】。单调计数器没有这个形状。
+  string version = 3;
+
+  // 最后一次成功写入的时刻，RFC 3339。
+  string updated_at = 4;
+}
+
+message ModelSummary {
+  string name       = 1;
+  string version    = 2;
+  string updated_at = 3;
+}
+
+message CreateModelRequest {
+  // 与 LintModelRequest 同样是【原始 JSON 文档】，理由也一样。
+  string model_json = 1;
+}
+
+message UpdateModelRequest {
+  // 要改的是哪个模型。
+  //
+  // 【单独收一遍，不只从文档里取】：只从文档取的话，一份被改了名的文档会去
+  // 覆盖另一个模型 —— 只要那个模型的版本号碰巧对得上，而两个都是版本 1 时
+  // 这相当常见。作者以为在改 A，实际清掉了 B。对不上时报 MODEL_NAME_MISMATCH。
+  //
+  // 改名不是一次更新，是 delete + create 两次显式操作。
+  string name = 1;
+
+  string model_json = 2;
+
+  // 你读到的那个版本。【必需】—— 空的话报 MODEL_VERSION_REQUIRED。
+  //
+  // 没有「无条件写入」这个选项是刻意的：它会在「别人刚改过、你没看见」时
+  // 静默生效，而本协议的核心主张就是宽松的默认值会【无声地】失败。
+  string expected_version = 3;
+}
+
+message DeleteModelRequest {
+  string name             = 1;
+  string expected_version = 2;   // 同样必需
+}
+
+// 写入的结果。
+//
+// 不变量：violations 为空 当且仅当 model 存在。
+// 两个字段各说各的话，读一个字段的客户端和读另一个的会看到两个不同的故事。
+message ModelWriteResponse {
+  ModelDefinition  model      = 1;   // 成功时存在
+  repeated Error   violations = 2;   // 失败时【全部】问题，不是首条
+  repeated Warning warnings   = 3;   // 写成功了也可能有告警
+}
+
+message DeleteModelResponse {
+  repeated Error violations = 1;   // 空表示删掉了
+}
+
+message GetModelDefinitionRequest   { string name = 1; }
+message ListModelDefinitionsRequest {}
+message ListModelDefinitionsResponse { repeated ModelSummary models = 1; }
 
 message LintModelRequest {
   // 模型定义的【原始 JSON 文档】，不是 ModelSpec 消息。

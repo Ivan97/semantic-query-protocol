@@ -18,6 +18,14 @@ class ErrorCategory(Enum):
     INVALID_REQUEST = ("INVALID_REQUEST", 400, "INVALID_ARGUMENT", False)
     PERMISSION_DENIED = ("PERMISSION_DENIED", 403, "PERMISSION_DENIED", False)
     RESOURCE_EXHAUSTED = ("RESOURCE_EXHAUSTED", 429, "RESOURCE_EXHAUSTED", True)
+    #: 乐观并发失败 —— 你读到的那一版已经被别人改过了。
+    #:
+    #: **可重试，而且是这个枚举里唯一「重试的正确做法不是原样重发」的那个**：
+    #: 重读、把自己的改动叠上去、再写一次。原样重发只会再冲突一次。
+    #:
+    #: 没有它的话，版本冲突只能挤进 INVALID_REQUEST/400 —— 而 400 的含义是
+    #: 「你的请求本身有毛病」，会让调用方去检查参数，那是完全错误的方向。
+    CONFLICT = ("CONFLICT", 409, "ABORTED", True)
     TIMEOUT = ("TIMEOUT", 504, "DEADLINE_EXCEEDED", True)
     UNAVAILABLE = ("UNAVAILABLE", 503, "UNAVAILABLE", True)
     INTERNAL = ("INTERNAL", 500, "INTERNAL", False)
@@ -167,6 +175,30 @@ class ErrorCode:
     EXTENSION_OP_UNDECLARED = "EXTENSION_OP_UNDECLARED"
     EXTENSION_ARITY_MISMATCH = "EXTENSION_ARITY_MISMATCH"
     RESERVED_OP_NAME = "RESERVED_OP_NAME"
+
+    # —— 控制面写入 ——
+
+    #: 模型名不符合规则。来自实测：``Trade`` 与 ``tràde`` 在 MySQL 默认排序规则下
+    #: **都是 trade 的重复**，在 Postgres 下是三个不同的模型 ——
+    #: 同一次写入，一边报冲突、一边建了个新模型，而两边都不报错。
+    #: 所以「两个模型是不是同一个」不能交给存储的排序规则决定。
+    MODEL_NAME_INVALID = "MODEL_NAME_INVALID"
+
+    #: ``UpdateModel`` 指定的名字与文档里的 ``name`` 不一致。不拦的话，
+    #: 一份被改了名的文档会去**覆盖另一个模型** —— 只要那个模型的版本号碰巧
+    #: 对得上（两个都是版本 1 时相当常见）。改名是 delete + create。
+    MODEL_NAME_MISMATCH = "MODEL_NAME_MISMATCH"
+
+    #: ``CreateModel`` 的名字已经被占用了。
+    MODEL_ALREADY_EXISTS = "MODEL_ALREADY_EXISTS"
+
+    #: 乐观并发失败。类别是 CONFLICT，**可重试** —— 但正确的重试是
+    #: 「重读、合并、再写」，不是原样重发。
+    MODEL_VERSION_CONFLICT = "MODEL_VERSION_CONFLICT"
+
+    #: 改/删没带版本号。没有「无条件写入」这个选项是刻意的：
+    #: 它会在「别人刚改过、你没看见」时**静默生效**。
+    MODEL_VERSION_REQUIRED = "MODEL_VERSION_REQUIRED"
 
 
 class WarningCode:

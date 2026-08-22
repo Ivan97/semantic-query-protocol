@@ -48,6 +48,20 @@ public final class ConsoleServer {
     private final QueryHandlers queries;
     private final FieldValues fieldValues;
 
+    /**
+     * 控制面的模型定义存储。
+     *
+     * <p>参考实现用<b>内存实现</b>，因为控制台是给人试的，不该要求先有一个库。
+     * 生产里换成 {@code MySqlModelStore} / {@code PostgresModelStore} —— 
+     * 那两个跑的是同一套一致性用例，换过去不改任何调用点。
+     *
+     * <p>而且控制面<b>本来就该是另一个部署单元</b>（安全姿态、变更频率、
+     * 可用性耦合全都不同），挂在同一个进程上只是图省事。
+     * 见 {@code docs/design/semantic-layer.md}。
+     */
+    private final ModelDefinitions definitions =
+            new ModelDefinitions(new dev.sqp.control.InMemoryModelStore());
+
     ConsoleServer(Catalog catalog) {
         this.catalog = catalog;
         for (String family : Catalog.dialectNames()) {
@@ -95,6 +109,12 @@ public final class ConsoleServer {
             if (path.equals("/api/health") && method.equals("GET")) { health(ex); return; }
             if (path.equals("/api/engines") && method.equals("GET")) { engines(ex); return; }
             if (path.equals("/api/models") && method.equals("GET")) { models(ex); return; }
+
+            // 控制面。路径与数据面的 /api/models 【刻意分开】：
+            // 那边返回的是投影（物理绑定、行过滤都摘掉了），这边是作者写的原文。
+            // 同一个 URL 上放两个资源，迟早有人把 GET 到的东西 PUT 回来 ——
+            // 那会安静地丢掉整段 physical。
+            if (definitions.route(ex, path, method)) return;
 
             if (path.startsWith("/api/models/") && method.equals("GET")) {
                 String rest = path.substring("/api/models/".length());
