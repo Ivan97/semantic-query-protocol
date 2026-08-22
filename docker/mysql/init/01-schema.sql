@@ -92,3 +92,33 @@ CREATE TABLE hotel_visit (
   visits         INT            NOT NULL,
   KEY idx_visit_time (visit_time)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
+
+-- 关系（join）用的两张表。按「能让错误的翻译变红」反推出来的。
+--
+-- dim_seller 【故意不全】：只有 1001 和 1002，缺 1003。
+--   inner join 会把 1003 的三单静默丢掉 —— 迟到维度、参照完整性缺口在真实
+--   数仓里极其常见，而 inner join 让事实【无声消失】正是本协议最在意的那类错误。
+--   left 7500 / inner 6000，差 1500，一眼看得出。
+--
+-- trade_tag 是一对多，且【留了 5 单没有标签】：
+--   一个订单挂多个标签 → 关联之后 SUM 被放大；没标签的订单在 inner 下消失。
+--   每种错法一个不同的数：
+--     7500  基准（不 join）
+--     6000  dim_seller inner（丢了 1003）
+--     4300  打过标签的订单去重后的真实合计
+--     6500  trade_tag inner（扇出放大）
+--     9700  trade_tag left（扇出 + 未打标签的行）
+--     3200  完全没有标签的那 5 单
+--   六个数两两不同 —— 错在哪一步都能从数字反推出来。
+CREATE TABLE dim_seller (
+  seller_id      INT            NOT NULL,
+  seller_tier    VARCHAR(8)     NOT NULL,
+  region         VARCHAR(16)    NOT NULL,
+  PRIMARY KEY (seller_id)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
+
+CREATE TABLE trade_tag (
+  mobile         VARCHAR(20)    NOT NULL,
+  tag            VARCHAR(16)    NOT NULL,
+  PRIMARY KEY (mobile, tag)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;

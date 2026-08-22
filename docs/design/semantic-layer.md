@@ -6,7 +6,8 @@
 > |---|---|---|
 > | [① grain](#grain) | ✅ **已实现** | 声明 + lint + 两个引擎上的真值验证 |
 > | [①b LintModel](#lint-model) | ✅ **已实现** | 控制面第一个方法，`SemanticControl` service |
-> | [②③④](#relations) | 设计 | relations / 扇出 / 多物理绑定 |
+> | [② relations](#relations) | ✅ **已实现** | 声明 + 推导基数 + JOIN 生成 + join 消除 |
+> | [③④](#fanout) | 设计 | 扇出三态 / 多物理绑定 |
 > | [⑤ 控制面写入](#control-plane) | 设计 | `PutModel` / `ModelStore` |
 >
 > 本仓库其余文档描述的都是**已实现**的东西 —— 这是刻意的，
@@ -86,7 +87,7 @@ SELECT <grain>, COUNT(*) FROM <table> GROUP BY <grain> HAVING COUNT(*) > 1
 
 ---
 
-## 2. 关系：relations
+## 2. 关系：relations —— ✅ 已实现
 
 <a id="relations"></a>
 
@@ -107,9 +108,24 @@ SELECT <grain>, COUNT(*) FROM <table> GROUP BY <grain> HAVING COUNT(*) > 1
 字段声明自己属于哪个关系：
 
 ```jsonc
-{ "name": "seller_tier", "kind": "dimension", "type": "string",
-  "from": "seller", "expr": { "column": "tier" } }
+{ "name": "seller_tier", "kind": "dimension", "type": "string", "from": "seller" }
 ```
+
+**落地时多出两件当初没想到的：**
+
+1. **列限定的判据是「模型有没有声明关系」，不是「这次查询用没用到」。**
+   `dim_seller` 里也有 `seller_id`，未限定的引用<b>是有歧义的</b> ——
+   而歧义与否取决于目标表的列清单，那是生成器看不到的东西。
+   代价是那个模型的 SQL 形状整体变了，所以关系放在<b>单独的 fixture</b>
+   （`hotel_trade_rel`）上，`hotel_trade` 一个字节不动。
+2. **`kind` 允许读成 null**，交给 lint 报 `MODEL_RELATION_KIND_MISSING`。
+   一开始在构造器里 `requireNonNull`，结果整份文档读不出来、退化成一条
+   `MODEL_UNPARSEABLE` —— 模型作者看不出问题在哪。
+   而 `SqlBuilder` 那一侧遇到 null <b>拒绝生成</b>，不替他挑一个。
+   （这处 Java/Python 分歧是跨语言 lint 用例抓到的。）
+
+**join 消除也在这一阶段落地了**：模型声明三条关系、查询一条都没碰时，
+生成的 SQL 里一个 `JOIN` 都没有。对 toOne 这是性能，对 toMany 这是<b>正确性</b>。
 
 ### 2.1 为什么 `on` 是字段名对，不是 SQL 片段
 
@@ -354,7 +370,7 @@ interface ModelStore {
 |---|---|---|
 | ① | [grain](#grain) 声明 + lint + **执行用例验证它真的是主键** | ✅ 已实现 |
 | ①b | [`LintModel`](#lint-model) | ✅ 已实现 |
-| ② | [relations](#relations) + 推导 cardinality + `FieldSpec.from` + JOIN 生成 | 依赖① |
+| ② | [relations](#relations) + 推导 cardinality + `FieldSpec.from` + JOIN 生成 | ✅ 已实现 |
 | ③ | [扇出三态](#fanout) | 依赖② |
 | ④ | [多物理绑定](#multi-binding) | 纯性能，可后置 |
 | ⑤ | 控制面写入语义 | 依赖契约稳定 |

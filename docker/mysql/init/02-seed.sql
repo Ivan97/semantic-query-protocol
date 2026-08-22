@@ -82,3 +82,18 @@ INSERT INTO hotel_visit (visit_time, city, visits) VALUES
   ('2026-01-02 12:00:00', '杭州', 75),  -- Fri
   ('2026-01-03 18:20:00', '杭州', 80),  -- Sat
   ('2026-01-04 06:40:00', '杭州', 90);  -- Sun
+
+-- 刻意只有 1001 / 1002 —— 1003 在维表里【不存在】。见 01-schema.sql 的说明。
+INSERT INTO dim_seller (seller_id, seller_tier, region) VALUES
+  (1001, 'S', 'east'),
+  (1002, 'A', 'east');
+
+-- 一对多。5 单有标签（001/002/003/005/008），另外 5 单一个都没有。
+INSERT INTO trade_tag (mobile, tag) VALUES
+  ('13800000001', 'business'),
+  ('13800000001', 'late'),
+  ('13800000002', 'business'),
+  ('13800000003', 'coupon'),
+  ('13800000005', 'business'),
+  ('13800000005', 'coupon'),
+  ('13800000008', 'late');

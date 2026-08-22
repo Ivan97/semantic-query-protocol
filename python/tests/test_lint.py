@@ -34,7 +34,8 @@ def test_lint_conforms(model, violations, warnings):
     assert r.warning_keys == warnings
 
 
-@pytest.mark.parametrize("name", ["hotel_trade", "hotel_trade_mc", "hotel_trade_part"])
+@pytest.mark.parametrize("name", ["hotel_trade", "hotel_trade_mc", "hotel_trade_part",
+                                 "hotel_visit", "hotel_trade_rel"])
 def test_shipped_models_are_clean(name):
     """本仓库自带的模型必须 lint 干净 —— 用例夹具自己先立得住。"""
     r = lint(load_model(CONFORMANCE / f"model.{name}.json"))

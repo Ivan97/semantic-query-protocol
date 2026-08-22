@@ -1761,6 +1761,437 @@
         ],
         "warnings": []
       }
+    },
+{
+      "name": "lint/relation-clean",
+      "note": "一条干净的一对一关系。连接键 {seller_id} 覆盖了目标 grain {seller_id}，所以基数推导为 toOne —— 那是【算出来的】，模型里没有这个字段。",
+      "model": {
+        "name": "m",
+        "fields": [
+          {
+            "name": "seller_id",
+            "kind": "dimension",
+            "type": "int",
+            "selectable": true,
+            "filterable": true,
+            "groupable": true,
+            "allowedOps": [
+              "eq"
+            ]
+          },
+          {
+            "name": "gmv",
+            "kind": "measure",
+            "type": "decimal",
+            "selectable": true,
+            "allowedAggs": [
+              "sum"
+            ],
+            "defaultAgg": "sum",
+            "allowedOps": [
+              "gt"
+            ]
+          }
+        ],
+        "physical": {
+          "table": "t",
+          "relations": [
+            {
+              "name": "seller",
+              "table": "dim_seller",
+              "grain": [
+                "seller_id"
+              ],
+              "on": [
+                {
+                  "local": "seller_id",
+                  "foreign": "seller_id"
+                }
+              ],
+              "kind": "left"
+            }
+          ]
+        }
+      },
+      "expect": {
+        "violations": [],
+        "warnings": []
+      }
+    },
+    {
+      "name": "lint/relation-kind-missing",
+      "note": "kind 没有默认值是刻意的：inner 与 left 的差别是【会不会静默丢行】。维表不全时 inner 让事实无声消失（实测 left 7500 / inner 6000）。给它一个默认值等于替模型作者做了一个「少 1500 块钱」的决定。",
+      "model": {
+        "name": "m",
+        "fields": [
+          {
+            "name": "seller_id",
+            "kind": "dimension",
+            "type": "int",
+            "selectable": true,
+            "filterable": true,
+            "groupable": true,
+            "allowedOps": [
+              "eq"
+            ]
+          },
+          {
+            "name": "gmv",
+            "kind": "measure",
+            "type": "decimal",
+            "selectable": true,
+            "allowedAggs": [
+              "sum"
+            ],
+            "defaultAgg": "sum",
+            "allowedOps": [
+              "gt"
+            ]
+          }
+        ],
+        "physical": {
+          "table": "t",
+          "relations": [
+            {
+              "name": "seller",
+              "table": "dim_seller",
+              "grain": [
+                "seller_id"
+              ],
+              "on": [
+                {
+                  "local": "seller_id",
+                  "foreign": "seller_id"
+                }
+              ]
+            }
+          ]
+        }
+      },
+      "expect": {
+        "violations": [
+          {
+            "code": "MODEL_RELATION_KIND_MISSING",
+            "target": "/physical/relations/0/kind"
+          }
+        ],
+        "warnings": []
+      }
+    },
+    {
+      "name": "lint/relation-duplicate-name",
+      "note": "两条关系重名。field.from 靠名字指过去，重名就指不准。",
+      "model": {
+        "name": "m",
+        "fields": [
+          {
+            "name": "seller_id",
+            "kind": "dimension",
+            "type": "int",
+            "selectable": true,
+            "filterable": true,
+            "groupable": true,
+            "allowedOps": [
+              "eq"
+            ]
+          },
+          {
+            "name": "gmv",
+            "kind": "measure",
+            "type": "decimal",
+            "selectable": true,
+            "allowedAggs": [
+              "sum"
+            ],
+            "defaultAgg": "sum",
+            "allowedOps": [
+              "gt"
+            ]
+          }
+        ],
+        "physical": {
+          "table": "t",
+          "relations": [
+            {
+              "name": "seller",
+              "table": "dim_seller",
+              "grain": [
+                "seller_id"
+              ],
+              "on": [
+                {
+                  "local": "seller_id",
+                  "foreign": "seller_id"
+                }
+              ],
+              "kind": "left"
+            },
+            {
+              "name": "seller",
+              "table": "dim_other",
+              "grain": [
+                "seller_id"
+              ],
+              "on": [
+                {
+                  "local": "seller_id",
+                  "foreign": "seller_id"
+                }
+              ],
+              "kind": "left"
+            }
+          ]
+        }
+      },
+      "expect": {
+        "violations": [
+          {
+            "code": "MODEL_RELATION_DUPLICATE_NAME",
+            "target": "/physical/relations/1/name"
+          }
+        ],
+        "warnings": []
+      }
+    },
+    {
+      "name": "lint/relation-local-field-unknown",
+      "note": "连接键的 local 指向一个模型里不存在的字段。注意 foreign 这一侧【查不了】——目标表不是一个模型，这一层没有它的列清单。能验的都验，验不了的写清楚。",
+      "model": {
+        "name": "m",
+        "fields": [
+          {
+            "name": "seller_id",
+            "kind": "dimension",
+            "type": "int",
+            "selectable": true,
+            "filterable": true,
+            "groupable": true,
+            "allowedOps": [
+              "eq"
+            ]
+          },
+          {
+            "name": "gmv",
+            "kind": "measure",
+            "type": "decimal",
+            "selectable": true,
+            "allowedAggs": [
+              "sum"
+            ],
+            "defaultAgg": "sum",
+            "allowedOps": [
+              "gt"
+            ]
+          }
+        ],
+        "physical": {
+          "table": "t",
+          "relations": [
+            {
+              "name": "seller",
+              "table": "dim_seller",
+              "grain": [
+                "seller_id"
+              ],
+              "on": [
+                {
+                  "local": "no_such_field",
+                  "foreign": "seller_id"
+                }
+              ],
+              "kind": "left"
+            }
+          ]
+        }
+      },
+      "expect": {
+        "violations": [
+          {
+            "code": "MODEL_RELATION_LOCAL_UNKNOWN",
+            "target": "/physical/relations/0/on/0/local"
+          }
+        ],
+        "warnings": []
+      }
+    },
+    {
+      "name": "lint/relation-incomplete",
+      "note": "关系缺了连接列对，什么都连不起来。",
+      "model": {
+        "name": "m",
+        "fields": [
+          {
+            "name": "seller_id",
+            "kind": "dimension",
+            "type": "int",
+            "selectable": true,
+            "filterable": true,
+            "groupable": true,
+            "allowedOps": [
+              "eq"
+            ]
+          },
+          {
+            "name": "gmv",
+            "kind": "measure",
+            "type": "decimal",
+            "selectable": true,
+            "allowedAggs": [
+              "sum"
+            ],
+            "defaultAgg": "sum",
+            "allowedOps": [
+              "gt"
+            ]
+          }
+        ],
+        "physical": {
+          "table": "t",
+          "relations": [
+            {
+              "name": "seller",
+              "table": "dim_seller",
+              "kind": "left"
+            }
+          ]
+        }
+      },
+      "expect": {
+        "violations": [
+          {
+            "code": "MODEL_RELATION_INCOMPLETE",
+            "target": "/physical/relations/0"
+          }
+        ],
+        "warnings": []
+      }
+    },
+    {
+      "name": "lint/field-from-unknown-relation",
+      "note": "字段声明来自一条不存在的关系 —— 那一列取不出来。",
+      "model": {
+        "name": "m",
+        "fields": [
+          {
+            "name": "seller_id",
+            "kind": "dimension",
+            "type": "int",
+            "selectable": true,
+            "filterable": true,
+            "groupable": true,
+            "allowedOps": [
+              "eq"
+            ]
+          },
+          {
+            "name": "gmv",
+            "kind": "measure",
+            "type": "decimal",
+            "selectable": true,
+            "allowedAggs": [
+              "sum"
+            ],
+            "defaultAgg": "sum",
+            "allowedOps": [
+              "gt"
+            ]
+          },
+          {
+            "name": "tier",
+            "kind": "dimension",
+            "type": "string",
+            "from": "nosuchrel",
+            "selectable": true,
+            "allowedOps": []
+          }
+        ],
+        "physical": {
+          "table": "t",
+          "relations": [
+            {
+              "name": "seller",
+              "table": "dim_seller",
+              "grain": [
+                "seller_id"
+              ],
+              "on": [
+                {
+                  "local": "seller_id",
+                  "foreign": "seller_id"
+                }
+              ],
+              "kind": "left"
+            }
+          ]
+        }
+      },
+      "expect": {
+        "violations": [
+          {
+            "code": "MODEL_FIELD_FROM_UNKNOWN",
+            "target": "/fields/2/from"
+          }
+        ],
+        "warnings": []
+      }
+    },
+    {
+      "name": "lint/relation-without-grain-is-assumed-to-many",
+      "note": "关系没声明目标 grain：基数只能【保守地按一对多处理】——说不出「目标表一行代表什么」，就没有依据断言「最多匹配一行」。默认拒绝那一侧。这条告警不是恒响的：只在真的声明了关系、且那条缺 grain 时才发。",
+      "model": {
+        "name": "m",
+        "fields": [
+          {
+            "name": "seller_id",
+            "kind": "dimension",
+            "type": "int",
+            "selectable": true,
+            "filterable": true,
+            "groupable": true,
+            "allowedOps": [
+              "eq"
+            ]
+          },
+          {
+            "name": "gmv",
+            "kind": "measure",
+            "type": "decimal",
+            "selectable": true,
+            "allowedAggs": [
+              "sum"
+            ],
+            "defaultAgg": "sum",
+            "allowedOps": [
+              "gt"
+            ]
+          }
+        ],
+        "physical": {
+          "table": "t",
+          "relations": [
+            {
+              "name": "seller",
+              "table": "dim_seller",
+              "on": [
+                {
+                  "local": "seller_id",
+                  "foreign": "seller_id"
+                }
+              ],
+              "kind": "left"
+            }
+          ]
+        }
+      },
+      "expect": {
+        "violations": [],
+        "warnings": [
+          {
+            "code": "MODEL_RELATION_GRAIN_UNDECLARED",
+            "target": "/physical/relations/0/grain"
+          }
+        ]
+      }
     }
   ]
 }

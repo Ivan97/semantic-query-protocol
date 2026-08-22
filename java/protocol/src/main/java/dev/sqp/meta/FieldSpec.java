@@ -35,7 +35,8 @@ public record FieldSpec(
         Set<String> allowedOps,
         Set<Agg> allowedAggs,
         Agg defaultAgg,
-        FieldExpr expr) {
+        FieldExpr expr,
+        String from) {
 
     public FieldSpec {
         Objects.requireNonNull(name, "FieldSpec.name");

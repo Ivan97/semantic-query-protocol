@@ -132,6 +132,25 @@ public final class ErrorCode {
      */
     public static final String MODEL_UNPARSEABLE               = "MODEL_UNPARSEABLE";
 
+    // —— 关系（join）——
+    /** 关系缺了必需的东西：名字、目标表、或连接列对。 */
+    public static final String MODEL_RELATION_INCOMPLETE        = "MODEL_RELATION_INCOMPLETE";
+    /**
+     * 关系没有声明 {@code kind}。
+     *
+     * <p><b>没有默认值是刻意的</b>：{@code inner} 与 {@code left} 的差别是
+     * <b>会不会静默丢行</b>。维表不全时（迟到维度、参照完整性缺口，
+     * 在真实数仓里极其常见）{@code inner} 让事实无声消失。
+     * 给它一个默认值等于替模型作者做了一个「少一笔钱」的决定。
+     */
+    public static final String MODEL_RELATION_KIND_MISSING      = "MODEL_RELATION_KIND_MISSING";
+    /** 两条关系重名。{@code FieldSpec.from} 靠名字指过去，重名就指不准。 */
+    public static final String MODEL_RELATION_DUPLICATE_NAME    = "MODEL_RELATION_DUPLICATE_NAME";
+    /** {@code on.local} 指向一个模型里不存在的字段。 */
+    public static final String MODEL_RELATION_LOCAL_UNKNOWN     = "MODEL_RELATION_LOCAL_UNKNOWN";
+    /** 字段的 {@code from} 指向一条不存在的关系 —— 那一列取不出来。 */
+    public static final String MODEL_FIELD_FROM_UNKNOWN         = "MODEL_FIELD_FROM_UNKNOWN";
+
     public static final String MODEL_GRAIN_FIELD_UNKNOWN       = "MODEL_GRAIN_FIELD_UNKNOWN";
 
     /**

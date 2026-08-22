@@ -25,9 +25,9 @@ gRPC 服务端 + HTTP 网关 + SQL 方言层 + 跨语言一致性套件。
 ## 2. 当前状态
 
 ```
-Java   511 项测试   Python 410 项测试   全绿
-222 条一致性用例（176 条跨语言 + 46 条执行，执行侧跑两个引擎）
-72 个错误码 / 6 个告警码，71 个被用例覆盖（未覆盖的只有 OFFSET_EXCEEDS_MAX，见 §8）
+Java   528 项测试   Python 420 项测试   全绿
+234 条一致性用例（183 条跨语言 + 51 条执行，执行侧跑两个引擎）
+77 个错误码 / 7 个告警码，76 个被用例覆盖（未覆盖的只有 OFFSET_EXCEEDS_MAX，见 §8）
 Java 拆成四个 Maven 模块，依赖单向
 ```
 
@@ -130,7 +130,7 @@ curl "localhost:8080/v1/models/hotel_trade/rows?select=city&mobile.op=like&mobil
 schema/          JSON Schema —— 可执行契约，不是文档摆设
 engines/         引擎画像，由 Java Dialect 导出
 proto/sqp/v1/    protobuf 定义 + gRPC 服务
-conformance/     176 条跨语言用例 + 46 条执行用例 + 4 个模型 fixture   ← 核心资产
+conformance/     183 条跨语言用例 + 51 条执行用例 + 5 个模型 fixture   ← 核心资产
 java/            四个 Maven 模块（见 §2）
   protocol/        协议层。不知道任何引擎的存在
   sdk/             接口与信封 DTO

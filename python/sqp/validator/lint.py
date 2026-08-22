@@ -62,6 +62,7 @@ def lint(model: ModelSpec) -> ModelLintResult:
     warnings: list[ValidationWarning] = []
 
     _grain(model, v)
+    _relations(model, v, warnings)
     _fields(model, v)
     _expressions(model, v)
     _operators(model, v)
@@ -129,6 +130,57 @@ def _grain(model: ModelSpec, v: Violations) -> None:
                   f'grain references measure "{name}". A measure is an aggregated '
                   "quantity, not a row identity — only dimensions can answer "
                   '"what does one row represent".')
+
+
+def _relations(model: ModelSpec, v: Violations,
+               warnings: list[ValidationWarning]) -> None:
+    """关系声明。
+
+    这里查得了**结构**：名字不重、目标表在、连接列对在、kind 显式、
+    on.local 指向真实字段、字段的 from 指向真实关系。
+
+    查不了的是**目标表那一侧**——它不是一个模型，这里没有它的列清单。
+    foreign 写错了只有执行期才知道。这是这一层的固有边界，
+    与 expr.bindings 的内容验不了同源：能验的都验，验不了的写清楚。
+    """
+    if model.physical is None:
+        return
+    names: set[str] = set()
+
+    for i, r in enumerate(model.physical.relations):
+        ptr = f"/physical/relations/{i}"
+
+        if not r.name or not r.table or not r.on:
+            v.add(ErrorCode.MODEL_RELATION_INCOMPLETE, ptr,
+                  "Relation needs a name, a table and at least one join column pair.")
+            continue
+        if r.name in names:
+            v.add(ErrorCode.MODEL_RELATION_DUPLICATE_NAME, f"{ptr}/name",
+                  f'Two relations are both named "{r.name}"; field.from points by '
+                  "name, so it cannot resolve.")
+        names.add(r.name)
+        if r.kind is None:
+            v.add(ErrorCode.MODEL_RELATION_KIND_MISSING, f"{ptr}/kind",
+                  f'Relation "{r.name}" must declare kind explicitly (inner | left). '
+                  "inner drops rows when the target table is incomplete — that "
+                  "decision belongs to the model author, not to a default.")
+        for j, c in enumerate(r.on):
+            if model.field(c.local) is None:
+                v.add(ErrorCode.MODEL_RELATION_LOCAL_UNKNOWN, f"{ptr}/on/{j}/local",
+                      f'Relation "{r.name}" joins on "{c.local}", which is not a '
+                      "field of this model.")
+        if not r.grain:
+            warnings.append(ValidationWarning(
+                WarningCode.MODEL_RELATION_GRAIN_UNDECLARED, f"{ptr}/grain",
+                f'Relation "{r.name}" declares no target grain, so it is treated as '
+                "toMany — without knowing what one row of the target represents "
+                "there is no basis to claim at most one match."))
+
+    for i, f in enumerate(model.fields):
+        if f.from_ is not None and f.from_ not in names:
+            v.add(ErrorCode.MODEL_FIELD_FROM_UNKNOWN, f"/fields/{i}/from",
+                  f'Field "{f.name}" comes from relation "{f.from_}", '
+                  "which is not declared.")
 
 
 def _fields(model: ModelSpec, v: Violations) -> None:

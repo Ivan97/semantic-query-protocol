@@ -137,9 +137,55 @@ message PartitionKey {
 
 // 物理绑定。**纯服务端配置，不出现在 GetModel 的响应中** ——
 // 客户端不该知道底下是哪张表、哪个分区列。
+// 连接类型。【没有默认值】—— 模型作者必须显式选一个，
+// 所以 UNSPECIFIED 是一个会被 lint 拒绝的状态，不是一个可用的默认。
+//
+// 因为这两者的差别是【会不会静默丢行】：维表不全时（迟到维度、
+// 参照完整性缺口，真实数仓里极其常见）INNER 让事实无声消失。
+// 本仓库的 dim_seller 故意缺一个商家：left 7500 / inner 6000。
+enum JoinKind {
+  JOIN_KIND_UNSPECIFIED = 0;  // lint 会拒
+  JOIN_KIND_INNER = 1;
+  JOIN_KIND_LEFT  = 2;
+}
+
+// 一对连接列。用「对」而不是两个平行数组：后者可以长度不等，
+// 那是一个不该表示得出来的状态。
+message JoinColumn {
+  string local   = 1;  // 本模型的【字段名】
+  string foreign = 2;  // 目标表的【列名】—— 目标表不是模型，它没有字段
+}
+
+// 一条关系（join）。纯服务端配置 —— 调用方看到的只是一个普通字段，
+// 不知道它来自另一张表。
+//
+// on 是【字段名对】而不是逐方言 SQL 片段：可验证（lint 期就能查字段存在）、
+// 可移植（一份声明三个方言都能生成）、可推导（基数从它和 grain 算出来）。
+// expr.bindings 存在的理由是「有些计算没有跨引擎形式」，而 join 条件不属于
+// 那一类 ——「A 表这几个字段等于 B 表这几个字段」在三个引擎里是同一件事。
+//
+// 【基数不在这里】：它从 on 的 foreign 是否覆盖 grain 推导出来。
+// 手工声明的基数写错了没人知道，会是下一个「声明了没人执行」；
+// 从粒度推导则可验证（粒度本身有执行用例守着）且不可能漂移。
+message Relation {
+  string            name    = 1;  // 模型内引用它的名字，字段的 from 指向它
+  string            table   = 2;
+  string            alias   = 3;  // 缺省与 name 相同
+  // 目标表的粒度。这里是【列名】。缺省时基数保守地按 toMany 处理：
+  // 说不出「目标表一行代表什么」，就没有依据断言「最多匹配一行」。
+  repeated string   grain   = 4;
+  repeated JoinColumn on    = 5;
+  JoinKind          kind    = 6;
+}
+
 message PhysicalBinding {
   string                table          = 1;
   repeated PartitionKey partition_keys = 2;
+  // 主表别名。声明了 relations 之后所有列都会被限定到它 ——
+  // 被 join 的表里可能有同名列（dim_seller 就有 seller_id），
+  // 未限定的引用是有歧义的。缺省 "t"。
+  string                alias          = 3;
+  repeated Relation     relations      = 4;
 }
 
 message ModelSpec {

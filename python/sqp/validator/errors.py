@@ -106,6 +106,16 @@ class ErrorCode:
     #: 那适合启动期，但 LintModel 面对的是模型作者，接口必须永不抛、
     #: 一律返回 violation。这个码就是那层转换的落点。
     MODEL_UNPARSEABLE = "MODEL_UNPARSEABLE"
+    #: 关系缺了必需的东西：名字、目标表、或连接列对。
+    MODEL_RELATION_INCOMPLETE = "MODEL_RELATION_INCOMPLETE"
+    #: 关系没声明 kind。没有默认值是刻意的：inner 与 left 的差别是会不会静默丢行。
+    MODEL_RELATION_KIND_MISSING = "MODEL_RELATION_KIND_MISSING"
+    #: 两条关系重名。field.from 靠名字指过去，重名就指不准。
+    MODEL_RELATION_DUPLICATE_NAME = "MODEL_RELATION_DUPLICATE_NAME"
+    #: on.local 指向一个模型里不存在的字段。
+    MODEL_RELATION_LOCAL_UNKNOWN = "MODEL_RELATION_LOCAL_UNKNOWN"
+    #: 字段的 from 指向一条不存在的关系——那一列取不出来。
+    MODEL_FIELD_FROM_UNKNOWN = "MODEL_FIELD_FROM_UNKNOWN"
     #: grain 里的字段名在模型里不存在。粒度是后面一整串推导的地基
     #: （关系的 cardinality、预聚合表能不能用、countDistinct 数的是什么），
     #: 指向一个不存在的字段等于地基是空的。
@@ -174,6 +184,10 @@ class WarningCode:
     FANOUT_RISK = "FANOUT_RISK"
     #: 引擎画像未覆盖全部能力，未声明的默认视为不支持。
     MODEL_CAPABILITY_INCOMPLETE = "MODEL_CAPABILITY_INCOMPLETE"
+    #: 关系没声明目标表的 grain，因此基数只能保守地按一对多处理。
+    #: 说不出「目标表一行代表什么」，就没有依据断言「最多匹配一行」。
+    #: 这一条不是恒响的：只在模型真的声明了关系、且那条关系缺 grain 时才发。
+    MODEL_RELATION_GRAIN_UNDECLARED = "MODEL_RELATION_GRAIN_UNDECLARED"
 
 
 @dataclass(frozen=True, slots=True)

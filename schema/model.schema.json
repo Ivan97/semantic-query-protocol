@@ -147,6 +147,10 @@
         "defaultAgg": {
           "$ref": "#/$defs/agg"
         },
+        "from": {
+          "description": "这个字段来自哪条关系。缺省表示来自主表。与 expr 一样是纯服务端配置，不出现在 GetModel 的响应里——调用方看到的只是一个普通字段，不该知道它来自另一张表。",
+          "type": "string"
+        },
         "expr": {
           "description": "计算字段的取值表达式。属于物理绑定（方言四分法 ④）：和表名、分区列一样是纯服务端配置，不出现在 GetModel 的响应里。调用方看到的仍是一个普通字段。fn 走中性函数闭集（可移植），bindings 走逐方言原生 SQL（显式的引擎绑定），二者互斥。",
           "$ref": "#/$defs/fieldExpr"
@@ -314,6 +318,17 @@
         "table": {
           "type": "string"
         },
+        "alias": {
+          "description": "主表在 SQL 里的别名。声明了 relations 之后所有列都会被限定到它 —— 被 join 的表里可能有同名列（dim_seller 就有 seller_id），未限定的引用是有歧义的。缺省 t。",
+          "type": "string"
+        },
+        "relations": {
+          "description": "关系（join）。纯服务端配置——调用方看到的只是一个普通字段，不知道它来自另一张表。基数【不在这里声明】：它从连接键是否覆盖目标表的 grain 推导出来，因为手工声明的基数写错了没人知道。设计见 docs/design/semantic-layer.md。",
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/relation"
+          }
+        },
         "partitionKeys": {
           "type": "array",
           "items": {
@@ -337,6 +352,68 @@
               }
             }
           }
+        }
+      }
+    },
+    "relation": {
+      "description": "一条关系。on 是【字段名对】而不是逐方言 SQL 片段：可验证（lint 期就能查字段存在）、可移植（一份声明三个方言都能生成）、可推导（基数从它和 grain 算出来）。join 条件不属于「没有跨引擎形式」那一类——「A 表这几个字段等于 B 表这几个字段」在三个引擎里是同一件事。",
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "name",
+        "table",
+        "on",
+        "kind"
+      ],
+      "properties": {
+        "name": {
+          "description": "模型内引用它的名字。字段的 from 指向它。",
+          "type": "string"
+        },
+        "table": {
+          "type": "string"
+        },
+        "alias": {
+          "description": "缺省与 name 相同。",
+          "type": "string"
+        },
+        "grain": {
+          "description": "目标表的粒度。这里是【列名】而不是字段名——目标表不是一个模型，它没有字段。缺省时基数保守地按 toMany 处理：说不出「目标表一行代表什么」，就没有依据断言「最多匹配一行」。",
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "uniqueItems": true
+        },
+        "on": {
+          "description": "连接列对。用「对」而不是两个平行数组：后者可以长度不等，那是一个不该表示得出来的状态。",
+          "type": "array",
+          "minItems": 1,
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "local",
+              "foreign"
+            ],
+            "properties": {
+              "local": {
+                "description": "本模型的【字段名】，走与查询路径同一份列解析。",
+                "type": "string"
+              },
+              "foreign": {
+                "description": "目标表的【列名】。",
+                "type": "string"
+              }
+            }
+          }
+        },
+        "kind": {
+          "description": "没有默认值是刻意的：inner 与 left 的差别是会不会静默丢行。维表不全时（迟到维度、参照完整性缺口，真实数仓里极其常见）inner 让事实无声消失——本仓库的 dim_seller 故意缺一个商家，left 7500 / inner 6000。给它一个默认值等于替模型作者做了一个「少 1500 块钱」的决定。",
+          "enum": [
+            "inner",
+            "left"
+          ]
         }
       }
     },

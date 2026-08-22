@@ -56,7 +56,7 @@ public final class SqlBuilder {
         // 放到语句之前会被当成注释静默丢弃
         sql.append("SELECT ").append(dialect.selectHints(q.options().hints()))
            .append(selectList(q, model, groupBy, params));
-        sql.append("\n  FROM ").append(table(model));
+        sql.append("\n  FROM ").append(fromClause(q, model));
 
         // WHERE / HAVING 由字段性质推导，不由调用方标记
         List<Predicate> wheres = new ArrayList<>();
@@ -181,6 +181,90 @@ public final class SqlBuilder {
         return dialect.aggregate(aggOf(m, model), inner);
     }
 
+    /**
+     * FROM 子句 —— 主表，加上<b>这次查询实际用到的</b>那些关系。
+     *
+     * <p><b>只 join 用得到的</b>：一个模型可以声明五条关系，某次查询只碰了一条，
+     * 那另外四条就不该出现在 SQL 里。对 {@code toOne} 这是性能问题，
+     * 对 {@code toMany} 这是<b>正确性</b>问题 —— 白白 join 一张一对多的表
+     * 会让聚合凭空放大（实测 7500 → 6500）。
+     *
+     * <p><b>判据是「模型有没有声明关系」，不是「这次查询用没用到」。</b>
+     * 一旦声明了关系，主表就带别名、所有列都限定 —— 因为
+     * {@code dim_seller} 里也有 {@code seller_id}，未限定的引用<b>是有歧义的</b>，
+     * 而歧义与否取决于目标表的列清单，那是这一层看不到的东西。
+     *
+     * <p>代价是这个模型的 SQL 形状整体变了。所以本仓库把关系放在<b>单独的
+     * fixture</b>（{@code hotel_trade_rel}）上，{@code hotel_trade} 一个字节不动 ——
+     * 46 条执行用例与一批字符串断言都钉在它现在的形状上。
+     * {@code hotel_trade_part} / {@code hotel_visit} 也是同一个模式。
+     */
+    private String fromClause(Query q, ModelSpec model) {
+        if (model.physical() == null || !model.physical().hasRelations()) return table(model);
+        Set<String> used = usedRelations(q, model);
+
+        String base = model.physical().alias();
+        StringBuilder sb = new StringBuilder(table(model)).append(" ").append(dialect.quote(base));
+        for (Relation r : model.physical().relations()) {
+            if (!used.contains(r.name())) continue;
+            String t = r.table().contains(".") ? r.table() : dialect.quote(r.table());
+            List<String> on = new ArrayList<>();
+            for (JoinColumn c : r.on()) {
+                on.add(column(model, c.local())
+                       + " = " + dialect.quote(r.alias()) + "." + dialect.quote(c.foreign()));
+            }
+            if (r.kind() == null) {
+                // lint 已经拒了这种模型，走到这里说明它被绕过去了。
+                // 替他挑一个默认值等于替他决定「会不会丢行」——宁可大声报错
+                throw new IllegalArgumentException(
+                        "relation \"" + r.name() + "\" has no join kind; inner and left "
+                        + "differ in whether unmatched facts silently disappear, so this "
+                        + "builder will not pick one.");
+            }
+            sb.append("\n  ").append(r.kind() == JoinKind.LEFT ? "LEFT JOIN" : "INNER JOIN")
+              .append(" ").append(t).append(" ").append(dialect.quote(r.alias()))
+              .append(" ON ").append(String.join(" AND ", on));
+        }
+        return sb.toString();
+    }
+
+    /** 这次查询碰到了哪些关系 —— select / where / orderBy 里引用的字段决定。 */
+    private static Set<String> usedRelations(Query q, ModelSpec model) {
+        if (model.physical() == null || !model.physical().hasRelations()) return Set.of();
+        Set<String> out = new LinkedHashSet<>();
+        for (String field : referencedFields(q)) {
+            model.field(field).map(FieldSpec::from).ifPresent(from -> {
+                if (from != null) out.add(from);
+            });
+        }
+        return out;
+    }
+
+    private static Set<String> referencedFields(Query q) {
+        Set<String> out = new LinkedHashSet<>();
+        for (Projection p : q.select()) {
+            switch (p) {
+                case Projection.Dimension d -> out.add(d.field());
+                case Projection.Measure m -> {
+                    out.add(m.measure());
+                    collectFields(m.where(), out);
+                }
+            }
+        }
+        collectFields(q.where(), out);
+        return out;
+    }
+
+    private static void collectFields(Predicate p, Set<String> out) {
+        if (p == null) return;
+        switch (p) {
+            case Predicate.And a -> a.operands().forEach(x -> collectFields(x, out));
+            case Predicate.Or o -> o.operands().forEach(x -> collectFields(x, out));
+            case Predicate.Not n -> collectFields(n.operand(), out);
+            case Predicate.Leaf l -> out.add(l.field());
+        }
+    }
+
     private String table(ModelSpec model) {
         String t = model.physical() != null && model.physical().table() != null
                 ? model.physical().table() : model.name();
@@ -210,9 +294,25 @@ public final class SqlBuilder {
 
     private String column(ModelSpec model, String field) {
         FieldSpec f = model.field(field).orElse(null);
+        // 关系字段：列来自被 join 的那张表，必须限定到它的别名。
+        // 计算字段的 expr 引用的是【本模型的】列，所以那条路不走这里
+        if (f != null && f.from() != null && model.physical() != null) {
+            Relation r = model.physical().relation(f.from());
+            if (r != null) {
+                String col = f.isComputed() && f.expr() instanceof FieldExpr.Column c
+                        ? c.column() : field;
+                return dialect.quote(r.alias()) + "." + dialect.quote(col);
+            }
+        }
         if (f != null && f.isComputed()) return computed(model, f);
         PartitionKey pk = partitionKey(model, field);
-        return dialect.quote(pk != null && !pk.column().isEmpty() ? pk.column() : field);
+        String col = dialect.quote(pk != null && !pk.column().isEmpty() ? pk.column() : field);
+        // 声明了关系就一律限定到主表别名：被 join 的表里可能有同名列
+        // （dim_seller 就有 seller_id），未限定的引用是有歧义的
+        if (model.physical() != null && model.physical().hasRelations()) {
+            return dialect.quote(model.physical().alias()) + "." + col;
+        }
+        return col;
     }
 
     /** 计算字段的表达式。外层一律加括号 —— 它可能被塞进 {@code SUM(...)} 或比较式里。 */

@@ -179,7 +179,26 @@ public final class ModelSpecReader {
                 pks.add(new PartitionKey(text(k, "field", ""), text(k, "column", ""),
                         text(k, "format", null), k.path("required").asBoolean(false)));
             }
-            physical = new PhysicalBinding(text(ph, "table", null), pks);
+            List<Relation> rels = new ArrayList<>();
+            JsonNode rs = ph.get("relations");
+            if (rs != null) for (JsonNode r : rs) {
+                List<String> rg = new ArrayList<>();
+                JsonNode rgn = r.get("grain");
+                if (rgn != null) for (JsonNode x : rgn) rg.add(x.asText());
+
+                List<JoinColumn> on = new ArrayList<>();
+                JsonNode onn = r.get("on");
+                if (onn != null) for (JsonNode c : onn) {
+                    on.add(new JoinColumn(text(c, "local", ""), text(c, "foreign", "")));
+                }
+                // kind 没有默认值 —— 读不出来就是 null，lint 会拒。
+                // 给它默认 left 等于替模型作者做了一个「会不会丢行」的决定
+                rels.add(new Relation(text(r, "name", ""), text(r, "table", ""),
+                        text(r, "alias", null), rg, on,
+                        JoinKind.fromWire(text(r, "kind", null))));
+            }
+            physical = new PhysicalBinding(text(ph, "table", null), pks,
+                    text(ph, "alias", null), rels);
         }
 
         List<String> grain = new ArrayList<>();
@@ -217,7 +236,8 @@ public final class ModelSpecReader {
                 allowedOps,
                 allowedAggs,
                 Agg.fromWire(text(f, "defaultAgg", null)),
-                expr(f.get("expr"), text(f, "name", "")));
+                expr(f.get("expr"), text(f, "name", "")),
+                text(f, "from", null));
     }
 
     /**

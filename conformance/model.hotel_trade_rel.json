@@ -1,0 +1,183 @@
+{
+  "name": "hotel_trade_rel",
+  "displayName": "酒店交易（带关系）",
+  "weekStart": "monday",
+  "grain": [
+    "mobile"
+  ],
+  "fields": [
+    {
+      "name": "mobile",
+      "kind": "dimension",
+      "type": "string",
+      "selectable": true,
+      "filterable": true,
+      "groupable": false,
+      "allowedOps": [
+        "eq",
+        "in"
+      ]
+    },
+    {
+      "name": "seller_id",
+      "kind": "dimension",
+      "type": "int",
+      "selectable": true,
+      "filterable": true,
+      "groupable": true,
+      "allowedOps": [
+        "eq",
+        "in"
+      ]
+    },
+    {
+      "name": "city",
+      "kind": "dimension",
+      "type": "string",
+      "selectable": true,
+      "filterable": true,
+      "groupable": true,
+      "allowedOps": [
+        "eq",
+        "in"
+      ]
+    },
+    {
+      "name": "seller_tier",
+      "kind": "dimension",
+      "type": "string",
+      "displayName": "商家等级",
+      "from": "seller",
+      "selectable": true,
+      "filterable": true,
+      "groupable": true,
+      "allowedOps": [
+        "eq",
+        "in",
+        "isNull"
+      ]
+    },
+    {
+      "name": "region",
+      "kind": "dimension",
+      "type": "string",
+      "from": "seller",
+      "selectable": true,
+      "filterable": true,
+      "groupable": true,
+      "allowedOps": [
+        "eq",
+        "in"
+      ]
+    },
+    {
+      "name": "tier_required",
+      "kind": "dimension",
+      "type": "string",
+      "displayName": "商家等级（inner）",
+      "from": "seller_required",
+      "expr": {
+        "column": "seller_tier"
+      },
+      "selectable": true,
+      "filterable": true,
+      "groupable": true,
+      "allowedOps": [
+        "eq",
+        "in"
+      ]
+    },
+    {
+      "name": "tag",
+      "kind": "dimension",
+      "type": "string",
+      "displayName": "订单标签",
+      "from": "tags",
+      "selectable": true,
+      "filterable": true,
+      "groupable": true,
+      "allowedOps": [
+        "eq",
+        "in"
+      ]
+    },
+    {
+      "name": "gmv",
+      "kind": "measure",
+      "type": "decimal",
+      "unit": "CNY",
+      "displayName": "成交金额",
+      "selectable": true,
+      "filterable": true,
+      "allowedAggs": [
+        "sum",
+        "avg",
+        "max",
+        "count"
+      ],
+      "defaultAgg": "sum",
+      "allowedOps": [
+        "gt",
+        "gte"
+      ]
+    }
+  ],
+  "limits": {
+    "maxSize": 1000,
+    "maxOffset": 100000,
+    "timeoutMs": 120000,
+    "maxBytesScanned": 500000000000
+  },
+  "physical": {
+    "table": "hotel_trade",
+    "alias": "t",
+    "relations": [
+      {
+        "name": "seller",
+        "table": "dim_seller",
+        "alias": "s",
+        "grain": [
+          "seller_id"
+        ],
+        "on": [
+          {
+            "local": "seller_id",
+            "foreign": "seller_id"
+          }
+        ],
+        "kind": "left"
+      },
+      {
+        "name": "seller_required",
+        "table": "dim_seller",
+        "alias": "sr",
+        "grain": [
+          "seller_id"
+        ],
+        "on": [
+          {
+            "local": "seller_id",
+            "foreign": "seller_id"
+          }
+        ],
+        "kind": "inner"
+      },
+      {
+        "name": "tags",
+        "table": "trade_tag",
+        "alias": "g",
+        "grain": [
+          "mobile",
+          "tag"
+        ],
+        "on": [
+          {
+            "local": "mobile",
+            "foreign": "mobile"
+          }
+        ],
+        "kind": "inner"
+      }
+    ]
+  }
+}

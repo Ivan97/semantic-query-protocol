@@ -1162,6 +1162,135 @@
           ["杭州", "2000.00"]
         ]
       }
+    },
+    {
+      "name": "relation/to-one-left-keeps-every-fact-row",
+      "why": "一对一关系（连接键覆盖了目标表的 grain）不放大聚合：三个桶合计仍是 7500，与不 join 完全一致。dim_seller 【故意只有 1001/1002】，所以 1003 的三单落进 NULL 桶——left 的意义就在这里：维表不全时事实仍然在。",
+      "model": "hotel_trade_rel",
+      "dialects": ["mysql", "postgres"],
+      "query": {
+        "model": "hotel_trade_rel",
+        "select": [
+          { "kind": "dimension", "field": "seller_tier", "as": "tier" },
+          { "kind": "measure", "measure": "gmv", "as": "gmv" }
+        ],
+        "orderBy": [{ "ref": "gmv", "direction": "desc" }],
+        "page": { "limit": 10 }
+      },
+      "expect": {
+        "schema": [
+          { "name": "tier", "kind": "dimension", "type": "string", "displayName": "商家等级" },
+          { "name": "gmv", "kind": "measure", "type": "decimal", "unit": "CNY" }
+        ],
+        "rows": [
+          ["S", "3700.00"],
+          ["A", "2300.00"],
+          [null, "1500.00"]
+        ]
+      }
+    },
+    {
+      "name": "relation/to-one-inner-silently-drops-unmatched-facts",
+      "why": "同一张维表、同一个连接键，只把 kind 换成 inner —— 1003 的三单【消失了】，合计从 7500 变成 6000。维表不全在真实数仓里极其常见（迟到维度、参照完整性缺口），而 inner join 让事实无声消失。所以 kind 没有默认值：给它一个默认值等于替模型作者做了一个「少 1500 块钱」的决定。",
+      "model": "hotel_trade_rel",
+      "dialects": ["mysql", "postgres"],
+      "query": {
+        "model": "hotel_trade_rel",
+        "select": [
+          { "kind": "dimension", "field": "tier_required", "as": "tier" },
+          { "kind": "measure", "measure": "gmv", "as": "gmv" }
+        ],
+        "orderBy": [{ "ref": "gmv", "direction": "desc" }],
+        "page": { "limit": 10 }
+      },
+      "expect": {
+        "schema": [
+          { "name": "tier", "kind": "dimension", "type": "string", "displayName": "商家等级（inner）" },
+          { "name": "gmv", "kind": "measure", "type": "decimal", "unit": "CNY" }
+        ],
+        "rows": [
+          ["S", "3700.00"],
+          ["A", "2300.00"]
+        ]
+      }
+    },
+    {
+      "name": "relation/to-many-rows-are-right-but-not-addable",
+      "why": "一对多（连接键 {mobile} 没覆盖 grain {mobile,tag}）。这三行【每一行单看都完全正确】——business 确实是 3000、late 确实是 1900——但它们的和是 6500，而打过标签的订单去重后只有 4300。结果不是错的，是【不可加的】。这正是 FANOUT_RISK 该说的话，见 ③。",
+      "model": "hotel_trade_rel",
+      "dialects": ["mysql", "postgres"],
+      "query": {
+        "model": "hotel_trade_rel",
+        "select": [
+          { "kind": "dimension", "field": "tag", "as": "tag" },
+          { "kind": "measure", "measure": "gmv", "as": "gmv" }
+        ],
+        "orderBy": [{ "ref": "gmv", "direction": "desc" }],
+        "page": { "limit": 10 }
+      },
+      "expect": {
+        "schema": [
+          { "name": "tag", "kind": "dimension", "type": "string", "displayName": "订单标签" },
+          { "name": "gmv", "kind": "measure", "type": "decimal", "unit": "CNY" }
+        ],
+        "rows": [
+          ["business", "3000.00"],
+          ["late", "1900.00"],
+          ["coupon", "1600.00"]
+        ]
+      }
+    },
+    {
+      "name": "relation/unused-relations-are-eliminated",
+      "why": "模型声明了三条关系，这次查询一条都没碰 —— 生成的 SQL 里就不该出现任何 JOIN。对 toOne 这只是性能，对 toMany 这是【正确性】：白白 join 一张一对多的表会让聚合凭空放大（7500 → 6500）。结果与 hotel_trade 上的同一条查询逐值相同，这就是判据。",
+      "model": "hotel_trade_rel",
+      "dialects": ["mysql", "postgres"],
+      "query": {
+        "model": "hotel_trade_rel",
+        "select": [
+          { "kind": "dimension", "field": "city", "as": "city" },
+          { "kind": "measure", "measure": "gmv", "as": "gmv" }
+        ],
+        "orderBy": [{ "ref": "gmv", "direction": "desc" }],
+        "page": { "limit": 10 }
+      },
+      "expect": {
+        "schema": [
+          { "name": "city", "kind": "dimension", "type": "string" },
+          { "name": "gmv", "kind": "measure", "type": "decimal", "unit": "CNY" }
+        ],
+        "rows": [
+          ["北京", "3000.00"],
+          ["上海", "2500.00"],
+          ["杭州", "2000.00"]
+        ]
+      }
+    },
+    {
+      "name": "relation/used-only-in-a-predicate-still-joins",
+      "why": "关系字段只出现在谓词里、不出现在投影里 —— 关系仍然要 join，否则条件没处落。这一条同时是 ③ 的前置：这里 tag=business 把每单收敛到一行，所以没有放大；但换成一个匹配多行的条件（比如 tag in (business,late)）就会放大，而那才是半连接改写要解决的。",
+      "model": "hotel_trade_rel",
+      "dialects": ["mysql", "postgres"],
+      "query": {
+        "model": "hotel_trade_rel",
+        "select": [
+          { "kind": "dimension", "field": "city", "as": "city" },
+          { "kind": "measure", "measure": "gmv", "as": "gmv" }
+        ],
+        "where": { "type": "eq", "field": "tag", "value": { "t": "string", "v": "business" } },
+        "orderBy": [{ "ref": "gmv", "direction": "desc" }],
+        "page": { "limit": 10 }
+      },
+      "expect": {
+        "schema": [
+          { "name": "city", "kind": "dimension", "type": "string" },
+          { "name": "gmv", "kind": "measure", "type": "decimal", "unit": "CNY" }
+        ],
+        "rows": [
+          ["北京", "2000.00"],
+          ["上海", "1000.00"]
+        ]
+      }
     }
   ]
 }

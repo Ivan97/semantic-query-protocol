@@ -198,6 +198,14 @@ class FieldSpec:
     #: 非空即**计算字段**：值不来自同名列，而是由表达式算出来。
     #: 这对调用方完全透明 —— 它看到的还是一个普通字段，安全边界与 UI 契约一件不变。
     expr: object | None = None
+    #: 这个字段来自哪条关系。None 表示来自主表。
+    #:
+    #: 属性名带下划线是因为 ``from`` 是 Python 关键字——与 wire 上的 "from"
+    #: 对应。这类刻意的绑定差异本仓库还有两处（as/alias、字面量标签）。
+    #:
+    #: 与 expr 一样是**纯服务端配置**，不出现在 GetModel 的响应里——
+    #: 调用方看到的只是一个普通字段，不该知道它来自另一张表。
+    from_: str | None = None
 
     @property
     def is_computed(self) -> bool:
@@ -246,6 +254,78 @@ class PartitionKey:
     required: bool = False
 
 
+class JoinKind(str, Enum):
+    """连接类型。**没有默认值** —— 模型作者必须显式选一个。
+
+    因为这两者的差别是**会不会静默丢行**：维表不全时（迟到维度、参照完整性
+    缺口，在真实数仓里极其常见）INNER 让事实无声消失。本仓库的 dim_seller
+    故意缺一个商家，就是为了让这个差别有东西可测：left 7500 / inner 6000。
+    """
+
+    INNER = "inner"
+    LEFT = "left"
+
+
+class Cardinality(str, Enum):
+    """关系的基数。**推导出来的，模型里没有这个字段** —— 见 Relation.cardinality。"""
+
+    TO_ONE = "toOne"
+    TO_MANY = "toMany"
+
+
+@dataclass(frozen=True, slots=True)
+class JoinColumn:
+    """一对连接列。
+
+    用「对」而不是两个平行数组：后者可以长度不等，而那是一个**不该表示得出来
+    的状态**。多列 join 时配对关系也一眼可见。
+
+    ``local`` 是**本模型的字段名**，``foreign`` 是**目标表的列名**——
+    目标表不是一个模型，它没有字段。
+    """
+
+    local: str
+    foreign: str
+
+
+@dataclass(frozen=True, slots=True)
+class Relation:
+    """一条关系（join）。**纯服务端配置**——调用方看到的只是一个普通字段。
+
+    ``on`` 是字段名对而不是逐方言 SQL 片段：可验证、可移植、可推导。
+    expr.bindings 存在的理由是「有些计算没有跨引擎形式」，而 join 条件不属于
+    那一类——「A 表这几个字段等于 B 表这几个字段」在三个引擎里是同一件事。
+    """
+
+    name: str
+    table: str
+    alias: str | None = None
+    grain: tuple[str, ...] = ()
+    on: tuple[JoinColumn, ...] = ()
+    kind: JoinKind | None = None
+
+    @property
+    def cardinality(self) -> Cardinality:
+        """一对一还是一对多 —— **从粒度推导，不由模型声明**。
+
+        判据是连接键是否覆盖目标表的粒度::
+
+            dim_seller  grain={seller_id}    键={seller_id}  ⊇ → toOne
+            trade_tag   grain={mobile,tag}   键={mobile}     ⊊ → toMany
+
+        为什么不让模型作者声明：手工声明的基数**写错了没人知道**，
+        它会是下一个「声明了没人执行」。从粒度推导则可验证（粒度本身有执行
+        用例守着）且不可能漂移（没有第二处声明）。
+
+        目标 grain 没声明时保守地当作 toMany：说不出「一行代表什么」，
+        就没有依据断言「最多匹配一行」。
+        """
+        if not self.grain:
+            return Cardinality.TO_MANY
+        keys = {c.foreign for c in self.on}
+        return Cardinality.TO_ONE if keys >= set(self.grain) else Cardinality.TO_MANY
+
+
 @dataclass(frozen=True, slots=True)
 class PhysicalBinding:
     """物理绑定。**纯服务端配置，不出现在对外的模型元数据中** ——
@@ -253,9 +333,21 @@ class PhysicalBinding:
 
     table: str | None = None
     partition_keys: tuple[PartitionKey, ...] = ()
+    alias: str = "t"
+    relations: tuple[Relation, ...] = ()
 
     def required_keys(self) -> list[PartitionKey]:
         return [k for k in self.partition_keys if k.required]
+
+    @property
+    def has_relations(self) -> bool:
+        return bool(self.relations)
+
+    def relation(self, name: str) -> Relation | None:
+        for r in self.relations:
+            if r.name == name:
+                return r
+        return None
 
 
 class WeekStart(str, Enum):
@@ -493,6 +585,7 @@ def model_from_dict(d: dict, engines: dict[str, EngineSpec] | None = None) -> Mo
                 allowed_aggs=aggs,
                 default_agg=Agg(f["defaultAgg"]) if f.get("defaultAgg") else None,
                 expr=_expr(f.get("expr"), f["name"]),
+                from_=f.get("from"),
             )
         )
 
@@ -523,6 +616,21 @@ def model_from_dict(d: dict, engines: dict[str, EngineSpec] | None = None) -> Mo
                 PartitionKey(field=k.get("field", ""), column=k.get("column", ""),
                              format=k.get("format"), required=bool(k.get("required", False)))
                 for k in ph.get("partitionKeys", [])),
+            alias=ph.get("alias") or "t",
+            # kind 没有默认值——读不出来就是 None，lint 会拒。给它默认 left
+            # 等于替模型作者做了一个「会不会丢行」的决定
+            relations=tuple(
+                Relation(
+                    name=r.get("name", ""),
+                    table=r.get("table", ""),
+                    alias=r.get("alias") or r.get("name", ""),
+                    grain=tuple(r.get("grain") or ()),
+                    on=tuple(JoinColumn(local=c.get("local", ""), foreign=c.get("foreign", ""))
+                             for c in r.get("on", [])),
+                    kind=(JoinKind(r["kind"])
+                          if r.get("kind") in JoinKind._value2member_map_ else None),
+                )
+                for r in ph.get("relations", [])),
         )
 
     engine = None

@@ -472,6 +472,11 @@ sqp-grpc-equivalent  INVALID_ARGUMENT
 |---|---|
 | `MODEL_PARTITION_FIELD_UNUSABLE` | **必需分区键指向不可过滤、或无可裁剪运算符的字段** —— 该模型每次查询都会被拒 |
 | `MODEL_PARTITION_FIELD_UNKNOWN` | 分区键引用了不存在的字段 |
+| `MODEL_RELATION_INCOMPLETE` | `/physical/relations/0` | 关系缺了名字、目标表或连接列对 |
+| `MODEL_RELATION_KIND_MISSING` | `/physical/relations/0/kind` | 关系没声明 `kind`。**没有默认值是刻意的** —— `inner` 与 `left` 的差别是会不会静默丢行 |
+| `MODEL_RELATION_DUPLICATE_NAME` | `/physical/relations/1/name` | 两条关系重名，`field.from` 靠名字指过去就指不准 |
+| `MODEL_RELATION_LOCAL_UNKNOWN` | `/physical/relations/0/on/0/local` | 连接键指向一个模型里不存在的字段 |
+| `MODEL_FIELD_FROM_UNKNOWN` | `/fields/3/from` | 字段声明来自一条不存在的关系 |
 | `MODEL_UNPARSEABLE` | `/` | 模型文档根本读不成一个 `ModelSpec`（函数名拼错、`fn` 与 `bindings` 同时出现、常量用了 date）。读取器对这些是**直接抛**的 —— 那适合启动期，但 `LintModel` 面对的是模型作者，**接口必须永不抛** |
 | `MODEL_GRAIN_FIELD_UNKNOWN` | `grain[0]` | `grain` 指向一个模型里不存在的字段。粒度是关系推导、预聚合选择、`countDistinct` 语义的共同地基，指错等于地基是空的 |
 | `MODEL_GRAIN_NOT_A_DIMENSION` | `grain[0]` | `grain` 里放了指标。指标是被聚合的量，不是行的标识 |

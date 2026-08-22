@@ -59,6 +59,7 @@ public final class ModelLinter {
         List<ValidationWarning> warnings = new ArrayList<>();
 
         lintGrain(model, v);
+        lintRelations(model, v, warnings);
         lintFields(model, v);
         lintExpressions(model, v);
         lintOperators(model, v);
@@ -110,6 +111,70 @@ public final class ModelLinter {
                       "grain references measure \"" + name + "\". A measure is an aggregated "
                       + "quantity, not a row identity — only dimensions can answer "
                       + "\"what does one row represent\".");
+            }
+        }
+    }
+
+    /**
+     * 关系声明。
+     *
+     * <p>这里查得了<b>结构</b>：名字不重、目标表在、连接列对在、{@code kind} 显式、
+     * {@code on.local} 指向真实字段、字段的 {@code from} 指向真实关系。
+     *
+     * <p>查不了的是<b>目标表那一侧</b> —— 它不是一个模型，这里没有它的列清单。
+     * {@code foreign} 写错了只有执行期才知道。这是这一层的固有边界，
+     * 与 {@code expr.bindings} 的内容验不了同源：能验的都验，验不了的写清楚。
+     */
+    private static void lintRelations(ModelSpec model, Violations v,
+                                      List<ValidationWarning> warnings) {
+        if (model.physical() == null) return;
+        List<Relation> rels = model.physical().relations();
+        Set<String> names = new LinkedHashSet<>();
+
+        for (int i = 0; i < rels.size(); i++) {
+            Relation r = rels.get(i);
+            String ptr = "/physical/relations/" + i;
+
+            if (r.name().isEmpty() || r.table().isEmpty() || r.on().isEmpty()) {
+                v.add(ErrorCode.MODEL_RELATION_INCOMPLETE, ptr,
+                      "Relation needs a name, a table and at least one join column pair.");
+                continue;
+            }
+            if (!names.add(r.name())) {
+                v.add(ErrorCode.MODEL_RELATION_DUPLICATE_NAME, ptr + "/name",
+                      "Two relations are both named \"" + r.name() + "\"; "
+                      + "field.from points by name, so it cannot resolve.");
+            }
+            if (r.kind() == null) {
+                v.add(ErrorCode.MODEL_RELATION_KIND_MISSING, ptr + "/kind",
+                      "Relation \"" + r.name() + "\" must declare kind explicitly "
+                      + "(inner | left). inner drops rows when the target table is "
+                      + "incomplete — that decision belongs to the model author, "
+                      + "not to a default.");
+            }
+            for (int j = 0; j < r.on().size(); j++) {
+                String local = r.on().get(j).local();
+                if (model.field(local).isEmpty()) {
+                    v.add(ErrorCode.MODEL_RELATION_LOCAL_UNKNOWN, ptr + "/on/" + j + "/local",
+                          "Relation \"" + r.name() + "\" joins on \"" + local
+                          + "\", which is not a field of this model.");
+                }
+            }
+            if (r.grain().isEmpty()) {
+                warnings.add(new ValidationWarning(
+                        WarningCode.MODEL_RELATION_GRAIN_UNDECLARED, ptr + "/grain",
+                        "Relation \"" + r.name() + "\" declares no target grain, so it is "
+                        + "treated as toMany — without knowing what one row of the target "
+                        + "represents there is no basis to claim at most one match."));
+            }
+        }
+
+        for (int i = 0; i < model.fields().size(); i++) {
+            FieldSpec f = model.fields().get(i);
+            if (f.from() != null && !names.contains(f.from())) {
+                v.add(ErrorCode.MODEL_FIELD_FROM_UNKNOWN, "/fields/" + i + "/from",
+                      "Field \"" + f.name() + "\" comes from relation \"" + f.from()
+                      + "\", which is not declared.");
             }
         }
     }
