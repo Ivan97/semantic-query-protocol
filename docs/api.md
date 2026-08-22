@@ -419,6 +419,9 @@ sqp-grpc-equivalent  INVALID_ARGUMENT
 |---|---|
 | `MODEL_PARTITION_FIELD_UNUSABLE` | **必需分区键指向不可过滤、或无可裁剪运算符的字段** —— 该模型每次查询都会被拒 |
 | `MODEL_PARTITION_FIELD_UNKNOWN` | 分区键引用了不存在的字段 |
+| `MODEL_GRAIN_FIELD_UNKNOWN` | `grain[0]` | `grain` 指向一个模型里不存在的字段。粒度是关系推导、预聚合选择、`countDistinct` 语义的共同地基，指错等于地基是空的 |
+| `MODEL_GRAIN_NOT_A_DIMENSION` | `grain[0]` | `grain` 里放了指标。指标是被聚合的量，不是行的标识 |
+| `MODEL_GRAIN_DUPLICATE_FIELD` | `grain[1]` | 同一字段在 `grain` 里出现两次 |
 | `MODEL_DUPLICATE_FIELD` | 字段名重复 |
 | `MODEL_AGG_ON_DIMENSION` | 维度声明了 allowedAggs / defaultAgg |
 | `MODEL_GROUPABLE_MEASURE` | 指标被标为 groupable |

@@ -333,6 +333,16 @@ export interface ModelSpec {
   name: string;
   displayName?: string;
   weekStart?: string;
+  /**
+   * 一行代表什么 —— 哪几个字段唯一确定一行。用**字段名**表达。
+   *
+   * 与 `physical` / `rowFilter` 相反，它**会**出现在 GetModel 的响应里：
+   * 它是建模声明不是存储细节，不泄漏物理信息，而调用方需要它才说得清
+   * `countDistinct` 里「一个」是什么。
+   *
+   * 空数组表示模型没有声明粒度——不是错误，但依赖它的能力不可用。
+   */
+  grain: string[];
   executable: boolean;
   engine?: EngineSpec;
   /**

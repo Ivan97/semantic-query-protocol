@@ -165,4 +165,15 @@ message ModelSpec {
 
   // 物理绑定。与 row_filter 一样仅存在于服务端配置。
   PhysicalBinding physical = 9;
+
+  // 一行代表什么 —— 哪几个字段唯一确定一行。
+  //
+  // 用【字段名】而不是物理列名：它是建模声明不是存储细节，物理表换绑之后
+  // 依然成立。也因此它【出现在 GetModel 的响应里】—— 与 physical / row_filter
+  // 相反：调用方需要它才说得清 countDistinct 里「一个」是什么。
+  //
+  // 校验器只能查结构（字段存在、是维度、不重复）；「声明的粒度是不是真的唯一」
+  // 由执行用例拿真引擎跑 GROUP BY grain HAVING COUNT(*) > 1 验证。
+  // 缺省不是错误，但依赖粒度的能力对该模型不可用。
+  repeated string grain = 10;
 }

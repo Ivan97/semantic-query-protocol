@@ -180,6 +180,7 @@ export const MOCK_MODELS: ModelSpec[] = [
   withEngine(
     {
       name: 'hotel_trade',
+      grain: ['mobile'],
       displayName: '酒店交易',
       weekStart: 'monday',
       executable: true,
@@ -195,6 +196,7 @@ export const MOCK_MODELS: ModelSpec[] = [
   withEngine(
     {
       name: 'hotel_trade_mc',
+      grain: ['mobile'],
       displayName: '酒店交易（MaxCompute）',
       weekStart: 'monday',
       // 没有对应的物理表：只能校验与预览 SQL，不能执行。
@@ -208,6 +210,7 @@ export const MOCK_MODELS: ModelSpec[] = [
   withEngine(
     {
       name: 'hotel_trade_part',
+      grain: ['mobile'],
       displayName: '酒店交易（分区表）',
       weekStart: 'monday',
       executable: true,

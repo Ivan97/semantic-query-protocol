@@ -1460,6 +1460,224 @@
         ],
         "warnings": []
       }
+    },
+{
+      "name": "lint/grain-clean",
+      "note": "声明了粒度的干净模型。注意 lint 只能查【结构】—— city 显然不唯一，但这里查不出来。「声明的粒度是不是真的唯一」由执行用例拿两个引擎真跑一遍。",
+      "model": {
+        "name": "m",
+        "grain": [
+          "city"
+        ],
+        "fields": [
+          {
+            "name": "city",
+            "kind": "dimension",
+            "type": "string",
+            "selectable": true,
+            "filterable": true,
+            "groupable": true,
+            "allowedOps": [
+              "eq"
+            ]
+          },
+          {
+            "name": "gmv",
+            "kind": "measure",
+            "type": "decimal",
+            "selectable": true,
+            "filterable": true,
+            "allowedAggs": [
+              "sum"
+            ],
+            "defaultAgg": "sum",
+            "allowedOps": [
+              "gt"
+            ]
+          }
+        ]
+      },
+      "expect": {
+        "violations": [],
+        "warnings": []
+      }
+    },
+    {
+      "name": "lint/grain-unknown-field",
+      "note": "粒度指向一个不存在的字段。粒度是关系推导、预聚合选择、countDistinct 语义的共同地基，指错等于地基是空的。",
+      "model": {
+        "name": "m",
+        "grain": [
+          "no_such_field"
+        ],
+        "fields": [
+          {
+            "name": "city",
+            "kind": "dimension",
+            "type": "string",
+            "selectable": true,
+            "filterable": true,
+            "groupable": true,
+            "allowedOps": [
+              "eq"
+            ]
+          },
+          {
+            "name": "gmv",
+            "kind": "measure",
+            "type": "decimal",
+            "selectable": true,
+            "filterable": true,
+            "allowedAggs": [
+              "sum"
+            ],
+            "defaultAgg": "sum",
+            "allowedOps": [
+              "gt"
+            ]
+          }
+        ]
+      },
+      "expect": {
+        "violations": [
+          {
+            "code": "MODEL_GRAIN_FIELD_UNKNOWN",
+            "target": "grain[0]"
+          }
+        ],
+        "warnings": []
+      }
+    },
+    {
+      "name": "lint/grain-on-measure",
+      "note": "粒度里放了指标。指标是被聚合的量，不是行的标识 ——「一行代表什么」只能由维度回答。",
+      "model": {
+        "name": "m",
+        "grain": [
+          "gmv"
+        ],
+        "fields": [
+          {
+            "name": "city",
+            "kind": "dimension",
+            "type": "string",
+            "selectable": true,
+            "filterable": true,
+            "groupable": true,
+            "allowedOps": [
+              "eq"
+            ]
+          },
+          {
+            "name": "gmv",
+            "kind": "measure",
+            "type": "decimal",
+            "selectable": true,
+            "filterable": true,
+            "allowedAggs": [
+              "sum"
+            ],
+            "defaultAgg": "sum",
+            "allowedOps": [
+              "gt"
+            ]
+          }
+        ]
+      },
+      "expect": {
+        "violations": [
+          {
+            "code": "MODEL_GRAIN_NOT_A_DIMENSION",
+            "target": "grain[0]"
+          }
+        ],
+        "warnings": []
+      }
+    },
+    {
+      "name": "lint/grain-duplicate-field",
+      "note": "同一字段在粒度里出现两次。多半是复制粘贴，而且会让粒度看起来比实际更细。",
+      "model": {
+        "name": "m",
+        "grain": [
+          "city",
+          "city"
+        ],
+        "fields": [
+          {
+            "name": "city",
+            "kind": "dimension",
+            "type": "string",
+            "selectable": true,
+            "filterable": true,
+            "groupable": true,
+            "allowedOps": [
+              "eq"
+            ]
+          },
+          {
+            "name": "gmv",
+            "kind": "measure",
+            "type": "decimal",
+            "selectable": true,
+            "filterable": true,
+            "allowedAggs": [
+              "sum"
+            ],
+            "defaultAgg": "sum",
+            "allowedOps": [
+              "gt"
+            ]
+          }
+        ]
+      },
+      "expect": {
+        "violations": [
+          {
+            "code": "MODEL_GRAIN_DUPLICATE_FIELD",
+            "target": "grain[1]"
+          }
+        ],
+        "warnings": []
+      }
+    },
+    {
+      "name": "lint/grain-absent-is-not-a-warning",
+      "note": "没声明粒度【不告警】。与「模型没有 engine 就整体跳过能力检查」同一条原则 —— 缺省是静默的，存量模型不受影响。一个永远都响的告警是噪音，而噪音会让真正该看的告警被忽略。",
+      "model": {
+        "name": "m",
+        "fields": [
+          {
+            "name": "city",
+            "kind": "dimension",
+            "type": "string",
+            "selectable": true,
+            "filterable": true,
+            "groupable": true,
+            "allowedOps": [
+              "eq"
+            ]
+          },
+          {
+            "name": "gmv",
+            "kind": "measure",
+            "type": "decimal",
+            "selectable": true,
+            "filterable": true,
+            "allowedAggs": [
+              "sum"
+            ],
+            "defaultAgg": "sum",
+            "allowedOps": [
+              "gt"
+            ]
+          }
+        ]
+      },
+      "expect": {
+        "violations": [],
+        "warnings": []
+      }
     }
   ]
 }

@@ -2,6 +2,9 @@
   "name": "hotel_trade_part",
   "displayName": "酒店交易（分区表）",
   "weekStart": "monday",
+  "grain": [
+    "mobile"
+  ],
   "fields": [
     {
       "name": "seller_id",

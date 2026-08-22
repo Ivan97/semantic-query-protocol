@@ -196,6 +196,18 @@ public final class SqlBuilder {
      * <p>计算字段对上层是完全透明的 —— 投影、GROUP BY、WHERE、HAVING 一路都只调用
      * 这一个方法，所以它们不需要知道自己拿到的是列名还是一大坨函数调用。
      */
+    /**
+     * 一个字段的列表达式 —— 计算字段展开、分区字段落到物理列名、其余照引用。
+     *
+     * <p>公开出来是因为<b>粒度需要被验证</b>：模型的 {@code grain} 用字段名表达，
+     * 而验证它「真的唯一」要拿这些字段去问数据库，那就得先解析成列表达式。
+     * 验证必须走<b>与查询路径同一份解析</b>，否则两边会漂移 ——
+     * 验的是一套列，查的是另一套，那验了等于没验。
+     */
+    public String columnExpr(ModelSpec model, String field) {
+        return column(model, field);
+    }
+
     private String column(ModelSpec model, String field) {
         FieldSpec f = model.field(field).orElse(null);
         if (f != null && f.isComputed()) return computed(model, f);

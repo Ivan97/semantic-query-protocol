@@ -58,6 +58,7 @@ public final class ModelLinter {
         Violations v = new Violations();
         List<ValidationWarning> warnings = new ArrayList<>();
 
+        lintGrain(model, v);
         lintFields(model, v);
         lintExpressions(model, v);
         lintOperators(model, v);
@@ -65,6 +66,52 @@ public final class ModelLinter {
         lintEngine(model, v, warnings);
 
         return new Result(v.list(), warnings);
+    }
+
+    /**
+     * 粒度声明。
+     *
+     * <p>这里只能查<b>结构</b>：字段存在、是维度、不重复。
+     * 「声明的粒度是不是真的唯一」只有拿数据才知道 ——
+     * 那一层由 {@code JdbcExecutionTest} 在两个引擎上真跑一遍
+     * （{@code GROUP BY grain HAVING COUNT(*) > 1} 必须为空）。
+     *
+     * <p><b>两层缺一不可</b>：只有结构检查的话，
+     * {@code grain: ["city"]} 这种写法完全合法而且完全错 —— 而它会让
+     * 后面所有基于粒度的推导跟着错。本仓库为「声明了没人执行」付过太多次代价。
+     */
+    private static void lintGrain(ModelSpec model, Violations v) {
+        // 没声明不告警。与「模型没有 engine 就整体跳过能力检查」同一条原则 ——
+        // 缺省是静默的，存量模型不受影响。
+        //
+        // 一个【永远都响】的告警是噪音，而噪音会让真正该看的告警被忽略。
+        // 模型作者该在「声明了 relations 却没有 grain」时才被告知，
+        // 那时这条消息才是可行动的。
+        if (!model.hasGrain()) return;
+
+        Set<String> seen = new LinkedHashSet<>();
+        for (int i = 0; i < model.grain().size(); i++) {
+            String name = model.grain().get(i);
+            String ptr = "grain[" + i + "]";
+            if (!seen.add(name)) {
+                v.add(ErrorCode.MODEL_GRAIN_DUPLICATE_FIELD, ptr,
+                      "Field \"" + name + "\" appears twice in grain.");
+                continue;
+            }
+            Optional<FieldSpec> fo = model.field(name);
+            if (fo.isEmpty()) {
+                v.add(ErrorCode.MODEL_GRAIN_FIELD_UNKNOWN, ptr,
+                      "grain references \"" + name + "\", which is not a field of model \""
+                      + model.name() + "\".");
+                continue;
+            }
+            if (fo.get().kind() == FieldKind.MEASURE) {
+                v.add(ErrorCode.MODEL_GRAIN_NOT_A_DIMENSION, ptr,
+                      "grain references measure \"" + name + "\". A measure is an aggregated "
+                      + "quantity, not a row identity — only dimensions can answer "
+                      + "\"what does one row represent\".");
+            }
+        }
     }
 
     private static void lintFields(ModelSpec model, Violations v) {

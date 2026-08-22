@@ -1,13 +1,20 @@
 # 语义层：粒度、关系与控制面（设计稿）
 
-> **状态：设计，未实现。**
+> **状态：分阶段落地中。每一节自己标状态 —— 见 [§10](#phases)。**
 >
-> 本仓库其余文档描述的都是**已实现**的东西 —— 这是刻意的，[§6 的十五轮](../../HANDOFF.md)
-> 里有一半的洞都源自「文档说有、代码里没有」。这篇是唯一的例外，
-> 所以单独放在 `docs/design/` 下并在此声明：**下文没有一句是在描述现状。**
+> | | | |
+> |---|---|---|
+> | [① grain](#grain) | ✅ **已实现** | 声明 + lint + 两个引擎上的真值验证 |
+> | [②③④](#relations) | 设计 | relations / 扇出 / 多物理绑定 |
+> | [⑤ 控制面](#control-plane) | 设计 | `LintModel` / `PutModel` / `ModelStore` |
 >
-> 现状是：`PhysicalBinding(String table, List<PartitionKey>)` —— 单表，
-> `SqlBuilder` 一句 `JOIN` 都不生成，`FANOUT_RISK` 告警码声明了但一处都产生不出来。
+> 本仓库其余文档描述的都是**已实现**的东西 —— 这是刻意的，
+> [§6 的十五轮](../../HANDOFF.md)里有一半的洞都源自「文档说有、代码里没有」。
+> 这篇是唯一带着未实现内容的文档，所以单独放在 `docs/design/` 下，
+> **并且每一节都要标清自己是哪一档**。
+>
+> 未实现的现状：`PhysicalBinding(String table, List<PartitionKey>)` 仍是单表，
+> `SqlBuilder` 一句 `JOIN` 都不生成，`FANOUT_RISK` 告警码一处都产生不出来。
 
 ---
 
@@ -23,18 +30,29 @@ join 的正确性、预聚合的可用性、去重计数的语义全都无从判
 
 ---
 
-## 1. 地基：grain（粒度）
+## 1. 地基：grain（粒度）—— ✅ 已实现
 
 <a id="grain"></a>
 
-每个物理绑定声明它的**粒度** —— 哪几个字段唯一确定一行：
+模型声明它的**粒度** —— 哪几个字段唯一确定一行：
 
 ```jsonc
-"physical": {
-  "table": "hotel_trade",
+{
+  "name": "hotel_trade",
   "grain": ["mobile"]
 }
 ```
+
+**放在模型层而不是 `physical` 里**，用**字段名**而不是物理列名。写这一节时
+本来画的是后者，实现时改了 —— 因为它是**建模声明不是存储细节**：
+物理表换绑之后「一行代表一笔订单」这句话依然成立。
+
+由此还得到一个和 `physical` / `rowFilter` 相反的结论：**grain 出现在
+`GetModel` 的响应里**。它不泄漏任何物理信息（用的是字段名），
+而调用方需要它才说得清 `countDistinct` 里「一个」是什么。
+
+> [§4 多物理绑定](#multi-binding)会让每个绑定各带一个 grain（明细 vs 预聚合）。
+> 那时模型层的 grain 是「最细的那个」，绑定层的是「这张表提供到哪一档」。
 
 粒度不是注释，是**可执行的断言**。有了它，三件今天说不出的事有了答案：
 
@@ -50,8 +68,13 @@ join 的正确性、预聚合的可用性、去重计数的语义全都无从判
 grain 是新增的**声明**，所以它必须同时新增**验证**：
 
 ```sql
-SELECT COUNT(*) = COUNT(DISTINCT mobile) FROM hotel_trade;   -- 必须为真
+SELECT <grain>, COUNT(*) FROM <table> GROUP BY <grain> HAVING COUNT(*) > 1
+-- 必须返回空集
 ```
+
+写成 `GROUP BY ... HAVING` 而不是 `COUNT(*) = COUNT(DISTINCT ...)`：后者的
+多列写法是方言差异（MySQL `COUNT(DISTINCT a,b)`、Postgres 要行构造器），
+前者两个引擎逐字相同，**而且失败时能指出是哪几行撞了**。
 
 放进执行用例，两个引擎都跑。**声明错的 grain 比没有 grain 更危险** ——
 它会让扇出判定、预聚合选择一起错，而且错得静默。
@@ -240,6 +263,32 @@ rpc LintModel (LintModelRequest) returns (LintModelResponse);
 | 写入语义 | `PutModel`：幂等、乐观并发（version/etag）、写入前必过 lint、失败一次返回全部 violation | **可以进**，但只定义语义，不定义审批流与权限模型 |
 | 治理平台 | 词根字典、本体审批、血缘、扫描任务、RAG 投影 | **不进**。组织特定 —— 换个公司词根分类和审批组全不一样 |
 
+### 模型存储：一个接口，两个实现
+
+写入意味着要有地方存。形状照 [`Dialect`](../dialect.md) 抄：**一个接口，多个实现**。
+
+```java
+interface ModelStore {
+    Optional<StoredModel> get(String name);          // 带 version
+    List<ModelSummary>    list();
+    StoredModel           put(ModelSpec m, String expectedVersion);  // 乐观并发
+    void                  delete(String name, String expectedVersion);
+}
+```
+
+**两个实现：MySQL 与 PostgreSQL。** 不是为了「多支持一种数据库」——
+理由和[两个执行引擎](../../HANDOFF.md)是同一条：
+
+> 一个实现绿只证明「和自己一致」。
+
+存储契约里有一堆容易各写各的地方：乐观并发用什么比较、JSON 列怎么存怎么读回来、
+唯一约束冲突报什么、事务边界在哪。**两个实现跑同一套用例，才验得出契约本身是不是清楚的。**
+本仓库已经有这两个引擎在 Docker 里，成本几乎为零。
+
+> 模型是 spec 不是行，所以 GitOps（文件 + PR + CI 跑 lint）本来就成立，
+> 而且是很多组织会选的路。`ModelStore` 不排斥它 —— 文件实现是第三个实现，
+> 但它**不能替代**前两个：文件系统没有乐观并发，验不出契约里最容易出错的那部分。
+
 ### 控制面与数据面不该是同一个 service
 
 | | 数据面 | 控制面 |
@@ -286,9 +335,11 @@ rpc LintModel (LintModelRequest) returns (LintModelResponse);
 
 ## 10. 分阶段
 
-| 阶段 | 内容 | 可交付性 |
+<a id="phases"></a>
+
+| 阶段 | 内容 | 状态 |
 |---|---|---|
-| ① | [grain](#grain) 声明 + lint + **执行用例验证它真的是主键** | 独立有价值：粒度概念今天完全没有 |
+| ① | [grain](#grain) 声明 + lint + **执行用例验证它真的是主键** | ✅ 已实现 |
 | ①b | [`LintModel`](#lint-model) | 独立有价值，且① 之后立刻被用上 |
 | ② | [relations](#relations) + 推导 cardinality + `FieldSpec.from` + JOIN 生成 | 依赖① |
 | ③ | [扇出三态](#fanout) | 依赖② |

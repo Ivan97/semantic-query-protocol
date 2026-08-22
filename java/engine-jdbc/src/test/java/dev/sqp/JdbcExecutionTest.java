@@ -17,6 +17,7 @@ import dev.sqp.model.Literal;
 import dev.sqp.model.Predicate;
 import dev.sqp.model.Query;
 import dev.sqp.sql.Dialect;
+import dev.sqp.sql.SqlBuilder;
 import dev.sqp.sql.MaxComputeDialect;
 import dev.sqp.sql.MySqlDialect;
 import dev.sqp.sql.PostgresDialect;
@@ -29,6 +30,7 @@ import org.junit.jupiter.api.TestFactory;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.sql.Connection;
+import java.sql.PreparedStatement;
 import java.sql.DriverManager;
 import java.sql.ResultSet;
 import java.sql.Statement;
@@ -148,7 +150,8 @@ class JdbcExecutionTest {
         ModelSpec base = ModelSpecReader.fromPath(
                 conformanceDir().resolve("model." + name + ".json"));
         return new ModelSpec(base.name(), base.displayName(), base.fields(), base.operators(),
-                base.limits(), null, d.engineSpec(), base.weekStart(), base.physical());
+                base.limits(), null, d.engineSpec(), base.weekStart(), base.physical(),
+                base.grain());
     }
 
     @TestFactory
@@ -266,7 +269,7 @@ class JdbcExecutionTest {
         // 把上限压到 2，而 city 分组有 3 组 —— 这样才撞得上
         ModelSpec capped = new ModelSpec(base.name(), base.displayName(), base.fields(),
                 base.operators(), new dev.sqp.meta.Limits(2, 100000, 120000, 500000000000L),
-                null, base.engine(), base.weekStart(), base.physical());
+                null, base.engine(), base.weekStart(), base.physical(), base.grain());
 
         String json = """
             { "model": "hotel_trade",
@@ -326,6 +329,64 @@ class JdbcExecutionTest {
      * 发明一条引擎并不施加的限制，而收益只是把一个已经会报错的情形提前报错。
      * 真要做，它属于引擎画像（方言四分法 ②）而不是协议层的硬编码。
      */
+    /**
+     * <b>模型声明的 grain 必须真的唯一 —— 拿两个引擎去问数据。</b>
+     *
+     * <p>{@code ModelLinter} 只能查结构：字段存在、是维度、不重复。
+     * 它查不出 {@code grain: ["city"]} 这种<b>写法完全合法而内容完全错</b>的声明，
+     * 而粒度是后面一整串推导的地基 —— 关系的 cardinality、预聚合表能不能用、
+     * {@code countDistinct} 数的是什么，全挂在它上面。
+     * <b>声明错的粒度比没有粒度更危险</b>：它会让那些推导一起错，而且错得静默。
+     *
+     * <p>本仓库为「声明了没人执行」付过太多次代价（见 HANDOFF §6 第五到第十五轮），
+     * 所以 grain 这个<b>新增的声明</b>必须同时带上<b>新增的验证</b>。
+     *
+     * <p>判据写成 {@code GROUP BY grain HAVING COUNT(*) > 1} 必须为空，
+     * 而不是 {@code COUNT(*) = COUNT(DISTINCT ...)}：后者的多列写法是方言差异
+     * （MySQL {@code COUNT(DISTINCT a,b)}、Postgres 要行构造器），
+     * 前者两个引擎逐字相同，而且失败时能<b>指出是哪几行</b>撞了。
+     */
+    @org.junit.jupiter.api.Test
+    void declaredGrainIsActuallyUniqueInBothEngines() throws Exception {
+        org.junit.jupiter.api.Assumptions.assumeTrue(unavailableReason() == null,
+                "引擎不可用，跳过");
+
+        int checked = 0;
+        for (Engine e : ENGINES) {
+            Dialect dialect = dialectOf(e.family());
+            for (String name : List.of("hotel_trade", "hotel_visit")) {
+                ModelSpec model = modelFor(name, dialect);
+                assertTrue(model.hasGrain(), name + " 应当声明 grain");
+
+                List<String> cols = new ArrayList<>();
+                for (String field : model.grain()) {
+                    cols.add(new SqlBuilder(dialect).columnExpr(model, field));
+                }
+                String keys = String.join(", ", cols);
+                String table = model.physical() == null || model.physical().table().isEmpty()
+                        ? dialect.quote(model.name())
+                        : model.physical().table();
+                String sql = "SELECT " + keys + ", COUNT(*) AS n FROM " + table
+                        + " GROUP BY " + keys + " HAVING COUNT(*) > 1";
+
+                try (Connection conn = java.sql.DriverManager.getConnection(
+                             e.url(), e.user(), e.password());
+                     PreparedStatement ps = conn.prepareStatement(sql);
+                     ResultSet rs = ps.executeQuery()) {
+                    List<String> dupes = new ArrayList<>();
+                    while (rs.next()) {
+                        dupes.add(rs.getString(1) + " ×" + rs.getLong(cols.size() + 1));
+                    }
+                    assertTrue(dupes.isEmpty(), () ->
+                            name + " 在 " + e.family() + " 上声明的 grain " + model.grain()
+                            + " 不唯一 —— 撞了这些: " + dupes + "\n  " + sql);
+                }
+                checked++;
+            }
+        }
+        assertEquals(4, checked, "两个模型 × 两个引擎");
+    }
+
     /**
      * 真跑一条查询，看信封里的成本数字诚不诚实。
      *
@@ -468,7 +529,7 @@ class JdbcExecutionTest {
         ModelSpec guarded = new ModelSpec(base.name(), base.displayName(), base.fields(),
                 base.operators(), base.limits(),
                 new Predicate.Comparison("member_level", CompareOp.NE, new Literal.Str("bronze")),
-                base.engine(), base.weekStart(), base.physical());
+                base.engine(), base.weekStart(), base.physical(), base.grain());
 
         ValidatingQueryService service = new ValidatingQueryService(
                 new ModelRegistry().register(guarded),

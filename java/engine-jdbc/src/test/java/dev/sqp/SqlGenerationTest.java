@@ -42,7 +42,8 @@ class SqlGenerationTest {
         String file = partitioned ? "model.hotel_trade_part.json" : "model.hotel_trade.json";
         ModelSpec base = ModelSpecReader.fromPath(conformanceDir().resolve(file));
         return new ModelSpec(base.name(), base.displayName(), base.fields(), base.operators(),
-                base.limits(), null, d.engineSpec(), base.weekStart(), base.physical());
+                base.limits(), null, d.engineSpec(), base.weekStart(), base.physical(),
+                base.grain());
     }
 
     private static Query parse(ModelSpec model, String json) throws Exception {

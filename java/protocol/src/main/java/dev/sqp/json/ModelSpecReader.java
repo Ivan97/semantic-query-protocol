@@ -151,9 +151,14 @@ public final class ModelSpecReader {
             physical = new PhysicalBinding(text(ph, "table", null), pks);
         }
 
+        List<String> grain = new ArrayList<>();
+        JsonNode g = n.get("grain");
+        if (g != null && g.isArray()) for (JsonNode x : g) grain.add(x.asText());
+
         return new ModelSpec(text(n, "name", ""), text(n, "displayName", null),
                              fields, ops, limits, null, engine,
-                             WeekStart.fromWire(text(n, "weekStart", "monday")), physical);
+                             WeekStart.fromWire(text(n, "weekStart", "monday")), physical,
+                             grain);
     }
 
     private static FieldSpec field(JsonNode f) {

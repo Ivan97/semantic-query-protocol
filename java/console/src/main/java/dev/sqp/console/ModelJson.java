@@ -23,6 +23,12 @@ final class ModelJson {
         out.put("name", m.name());
         Json.putOrNull(out, "displayName", m.displayName());
         out.put("weekStart", m.weekStart() == null ? "monday" : m.weekStart().name().toLowerCase());
+
+        // grain 【出现在这里】—— 与 physical / rowFilter 相反。
+        // 它是建模声明不是存储细节：调用方需要它才说得清 countDistinct
+        // 里「一个」是什么，而它不泄漏任何物理信息（用的是字段名）。
+        com.fasterxml.jackson.databind.node.ArrayNode grain = out.putArray("grain");
+        m.grain().forEach(grain::add);
         out.put("executable", executable);
 
         if (m.hasEngine()) out.set("engine", engine(m.engine()));

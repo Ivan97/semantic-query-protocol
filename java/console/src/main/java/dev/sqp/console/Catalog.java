@@ -106,7 +106,8 @@ final class Catalog {
     private static ModelSpec withEngine(ModelSpec m, Dialect d) {
         if (m.hasEngine()) return m;
         return new ModelSpec(m.name(), m.displayName(), m.fields(), m.operators(),
-                m.limits(), m.rowFilter(), d.engineSpec(), m.weekStart(), m.physical());
+                m.limits(), m.rowFilter(), d.engineSpec(), m.weekStart(), m.physical(),
+                m.grain());
     }
 
     ModelRegistry registry(String dialectFamily) {

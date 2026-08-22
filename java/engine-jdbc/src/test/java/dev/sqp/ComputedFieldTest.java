@@ -47,7 +47,8 @@ class ComputedFieldTest {
     private static ModelSpec model(String name, Dialect d) throws Exception {
         ModelSpec b = ModelSpecReader.fromPath(conformanceDir().resolve("model." + name + ".json"));
         return new ModelSpec(b.name(), b.displayName(), b.fields(), b.operators(),
-                b.limits(), b.rowFilter(), d.engineSpec(), b.weekStart(), b.physical());
+                b.limits(), b.rowFilter(), d.engineSpec(), b.weekStart(), b.physical(),
+                b.grain());
     }
 
     // ------------------------------------------------------------ MaxCompute
@@ -237,6 +238,7 @@ class ComputedFieldTest {
 
     private static ModelSpec withEngine(ModelSpec m, Dialect d) {
         return new ModelSpec(m.name(), m.displayName(), m.fields(), m.operators(),
-                m.limits(), m.rowFilter(), d.engineSpec(), m.weekStart(), m.physical());
+                m.limits(), m.rowFilter(), d.engineSpec(), m.weekStart(), m.physical(),
+                m.grain());
     }
 }

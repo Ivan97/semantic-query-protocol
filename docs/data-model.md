@@ -346,6 +346,36 @@ Postgres 报 `must appear in the GROUP BY clause`。既然结局一定是报错�
             { "kind": "measure", "measure": "gmv", "as": "total" } ]
 ```
 
+### grain：一行代表什么
+
+<a id="grain"></a>
+
+```jsonc
+{ "name": "hotel_trade", "grain": ["mobile"] }
+```
+
+用**字段名**而不是物理列名 —— 它是建模声明不是存储细节，物理表换绑之后
+这句话依然成立。也因此它与 `physical` / `rowFilter` 相反：
+**`grain` 出现在 `GetModel` 的响应里**，因为调用方需要它才说得清
+`countDistinct` 里「一个」是什么。
+
+**两层校验，缺一不可：**
+
+| 层 | 查什么 | 查不出什么 |
+|---|---|---|
+| `ModelLinter` | 字段存在、是维度、不重复 | `grain: ["city"]` —— 写法完全合法，内容完全错 |
+| 执行用例 | `GROUP BY grain HAVING COUNT(*) > 1` 必须为空，两个引擎都跑 | — |
+
+只有结构检查是不够的：粒度是[关系推导、预聚合选择](design/semantic-layer.md#grain)、
+`countDistinct` 语义的共同地基，**声明错的粒度比没有粒度更危险** ——
+它会让那些推导一起错，而且错得静默。所以这个新增的**声明**同时带上了新增的**验证**。
+
+缺省不是错误（存量模型不受影响，与「没有 engine 就跳过能力检查」同一条原则），
+但依赖粒度的能力对该模型不可用。**缺省也不告警** —— 一个永远都响的告警是噪音，
+而噪音会让真正该看的告警被忽略。
+
+---
+
 一个容易漏的边角：**分过桶的维度投影不算分组键**。`order_time:month` 分组的是
 `DATE_FORMAT(order_time,'%Y-%m-01')` 这个表达式，不是 `order_time` 这一列。
 [时间抽取](semantics.md#date-part)（`order_time:monthOfYear`）同理，而且更甚 ——

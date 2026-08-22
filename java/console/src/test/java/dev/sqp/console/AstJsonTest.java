@@ -46,7 +46,7 @@ class AstJsonTest {
                 conformanceDir().resolve("model.hotel_trade.json"));
         return new ModelSpec(base.name(), base.displayName(), base.fields(), base.operators(),
                 base.limits(), null, new MySqlDialect().engineSpec(),
-                base.weekStart(), base.physical());
+                base.weekStart(), base.physical(), base.grain());
     }
 
     private static Query parse(ModelSpec model, String json) throws Exception {

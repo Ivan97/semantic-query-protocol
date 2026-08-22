@@ -60,6 +60,7 @@ def lint(model: ModelSpec) -> ModelLintResult:
     v = Violations()
     warnings: list[ValidationWarning] = []
 
+    _grain(model, v)
     _fields(model, v)
     _expressions(model, v)
     _operators(model, v)
@@ -67,6 +68,43 @@ def lint(model: ModelSpec) -> ModelLintResult:
     _engine(model, v, warnings)
 
     return ModelLintResult(v.items, warnings)
+
+
+def _grain(model: ModelSpec, v: Violations) -> None:
+    """粒度声明。
+
+    这里只能查**结构**：字段存在、是维度、不重复。「声明的粒度是不是真的唯一」
+    只有拿数据才知道——那一层由执行用例在两个引擎上真跑一遍
+    （``GROUP BY grain HAVING COUNT(*) > 1`` 必须为空）。
+
+    **两层缺一不可**：只有结构检查的话，``grain: ["city"]`` 这种写法完全合法
+    而且完全错——而它会让后面所有基于粒度的推导跟着错。
+    """
+    # 没声明不告警。与「模型没有 engine 就整体跳过能力检查」同一条原则——
+    # 缺省是静默的，存量模型不受影响。一个**永远都响**的告警是噪音，
+    # 而噪音会让真正该看的告警被忽略。
+    if not model.has_grain:
+        return
+
+    seen: set[str] = set()
+    for i, name in enumerate(model.grain):
+        ptr = f"grain[{i}]"
+        if name in seen:
+            v.add(ErrorCode.MODEL_GRAIN_DUPLICATE_FIELD, ptr,
+                  f'Field "{name}" appears twice in grain.')
+            continue
+        seen.add(name)
+        f = model.field(name)
+        if f is None:
+            v.add(ErrorCode.MODEL_GRAIN_FIELD_UNKNOWN, ptr,
+                  f'grain references "{name}", which is not a field of model '
+                  f'"{model.name}".')
+            continue
+        if f.kind is FieldKind.MEASURE:
+            v.add(ErrorCode.MODEL_GRAIN_NOT_A_DIMENSION, ptr,
+                  f'grain references measure "{name}". A measure is an aggregated '
+                  "quantity, not a row identity — only dimensions can answer "
+                  '"what does one row represent".')
 
 
 def _fields(model: ModelSpec, v: Violations) -> None:

@@ -101,6 +101,14 @@ class ErrorCode:
     CAPABILITY_NOT_SUPPORTED = "CAPABILITY_NOT_SUPPORTED"
 
     # 模型定义 lint（不是查询错误 —— 这些在模型加载期就该被发现）
+    #: grain 里的字段名在模型里不存在。粒度是后面一整串推导的地基
+    #: （关系的 cardinality、预聚合表能不能用、countDistinct 数的是什么），
+    #: 指向一个不存在的字段等于地基是空的。
+    MODEL_GRAIN_FIELD_UNKNOWN = "MODEL_GRAIN_FIELD_UNKNOWN"
+    #: grain 里放了一个指标。指标是被聚合的量，不是行的标识。
+    MODEL_GRAIN_NOT_A_DIMENSION = "MODEL_GRAIN_NOT_A_DIMENSION"
+    #: grain 里同一个字段出现两次。多半是复制粘贴，而且会让粒度看起来更细。
+    MODEL_GRAIN_DUPLICATE_FIELD = "MODEL_GRAIN_DUPLICATE_FIELD"
     MODEL_DUPLICATE_FIELD = "MODEL_DUPLICATE_FIELD"
     MODEL_AGG_ON_DIMENSION = "MODEL_AGG_ON_DIMENSION"
     MODEL_GROUPABLE_MEASURE = "MODEL_GROUPABLE_MEASURE"

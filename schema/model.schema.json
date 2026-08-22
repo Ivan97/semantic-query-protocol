@@ -23,6 +23,15 @@
         "sunday"
       ]
     },
+    "grain": {
+      "description": "一行代表什么 —— 哪几个字段唯一确定一行。用字段名而不是物理列名：它是建模声明不是存储细节，物理表换绑之后依然成立。校验器只能查结构（字段存在、是维度、不重复）；「声明的粒度是不是真的唯一」由执行用例在两个引擎上真跑一遍。缺省不是错误，但依赖粒度的能力（关系、预聚合选择）对该模型不可用。设计见 docs/design/semantic-layer.md。",
+      "type": "array",
+      "items": {
+        "type": "string"
+      },
+      "minItems": 1,
+      "uniqueItems": true
+    },
     "fields": {
       "type": "array",
       "items": {

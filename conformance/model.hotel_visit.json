@@ -2,6 +2,9 @@
   "name": "hotel_visit",
   "displayName": "酒店访问（日期抽取用）",
   "weekStart": "monday",
+  "grain": [
+    "visit_time"
+  ],
   "fields": [
     {
       "name": "visit_time",

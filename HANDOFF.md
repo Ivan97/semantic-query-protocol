@@ -25,9 +25,9 @@ gRPC 服务端 + HTTP 网关 + SQL 方言层 + 跨语言一致性套件。
 ## 2. 当前状态
 
 ```
-Java   503 项测试   Python 398 项测试   全绿
-215 条一致性用例（169 条跨语言 + 46 条执行，执行侧跑两个引擎）
-68 个错误码 / 6 个告警码，67 个被用例覆盖（未覆盖的只有 OFFSET_EXCEEDS_MAX，见 §8）
+Java   509 项测试   Python 403 项测试   全绿
+220 条一致性用例（174 条跨语言 + 46 条执行，执行侧跑两个引擎）
+71 个错误码 / 6 个告警码，70 个被用例覆盖（未覆盖的只有 OFFSET_EXCEEDS_MAX，见 §8）
 Java 拆成四个 Maven 模块，依赖单向
 ```
 
@@ -130,7 +130,7 @@ curl "localhost:8080/v1/models/hotel_trade/rows?select=city&mobile.op=like&mobil
 schema/          JSON Schema —— 可执行契约，不是文档摆设
 engines/         引擎画像，由 Java Dialect 导出
 proto/sqp/v1/    protobuf 定义 + gRPC 服务
-conformance/     169 条跨语言用例 + 46 条执行用例 + 4 个模型 fixture   ← 核心资产
+conformance/     174 条跨语言用例 + 46 条执行用例 + 4 个模型 fixture   ← 核心资产
 java/            四个 Maven 模块（见 §2）
   protocol/        协议层。不知道任何引擎的存在
   sdk/             接口与信封 DTO
@@ -695,6 +695,7 @@ string   range = 2;  // "queryBounds" | "dataBounds"
 | MySQL 8.4 移除了 `--skip-character-set-client-handshake` | 连变量形态也没了，服务端堵不住，只能在 init 脚本里 `SET NAMES utf8mb4` |
 | `mvn exec:java` 用的是本地仓库的 jar | 改完 engine-jdbc 后不 `install` 就起 console，跑的还是旧代码。现象是「代码明明改了但行为没变」。`scripts/console.sh` 里已经带上 install |
 | 字符串断言证明不了 SQL 是对的 | 三个此前全绿的缺陷都是执行用例抓出来的，见 §6 末尾 |
+| **改了 record 的形状之后，`mvn` 不 `clean` 会骗你两次** | 加 `ModelSpec` 的第 10 个组件时，(1) `mvn compile` 用旧的 `.class` 报 BUILD SUCCESS，而源码里还有 9 参数调用；(2) 修完之后 `mvn test` 又报一堆 `Unresolved compilation problem: XxxReader cannot be resolved`，指向的类根本没动过。**两次都是 `clean` 之后才看到真相。** 改公共 record / 接口形状时一律 `mvn -o clean test` |
 | **「已全部堵住」这类总结句要按语义重数** | `fill.range` 是第 8 个枚举洞，躲过了当初那次清点，因为清单是按「类型是 enum」列的而它是 `string`。同理「因此这里永远见不到」要问前提在不在 —— 见 §6 第十五轮 |
 | **断言写成「必须大于 0」会把编出来的数字钉牢** | `assert resp.estimated_bytes_scanned > 0` 保护的正是服务端写死的那个 `4_200_000_000`，而 `docs/examples.md` 还把它当真实输出印出来。**给「自述类」字段写断言时，先问这个值是量出来的还是编出来的** —— 见 §6 第十四轮 |
 | **两个引擎都会静默截断标识符，阈值和单位都不同** | Postgres 63 <b>字节</b>（22 个汉字就超），只发一条 NOTICE；MySQL 列别名 256 <b>字符</b>，超了<b>一声不吭</b>地截。「MySQL 不截」是我上一轮量得不够远得出的错结论 —— 当时只试到 65。这个差异漏不进协议契约（执行器按下标读列），但两个别名前 63 字节相同时，`ORDER BY` 会撞上 `is ambiguous` —— 见 §6 第十二轮 |

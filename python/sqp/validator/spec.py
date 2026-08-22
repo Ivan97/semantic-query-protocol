@@ -286,6 +286,20 @@ class ModelSpec:
     # 行级安全谓词。服务端始终把它与用户谓词树做 AND。
     # 仅存在于服务端配置，不出现在对外的模型元数据响应中。
     row_filter: object | None = None
+    #: 一行代表什么 —— 哪几个字段唯一确定一行。
+    #:
+    #: 用**字段名**而不是物理列名：它是建模声明不是存储细节，物理表换绑之后
+    #: 依然成立，调用方也看得到（countDistinct 里「一个」的定义就是它）。
+    #:
+    #: 粒度不是注释，是**可执行的断言** —— 执行用例会拿两个引擎真去验证它唯一。
+    #: 声明错的粒度比没有粒度更危险：它会让扇出判定与预聚合选择一起错，
+    #: 而且错得静默。设计见 docs/design/semantic-layer.md。
+    grain: tuple[str, ...] = ()
+
+    @property
+    def has_grain(self) -> bool:
+        """粒度是否已声明。缺省不是错误——存量模型不受影响，与 engine 同一条原则。"""
+        return bool(self.grain)
 
     def field(self, name: str) -> FieldSpec | None:
         for f in self.fields:
@@ -535,4 +549,5 @@ def model_from_dict(d: dict, engines: dict[str, EngineSpec] | None = None) -> Mo
                     if d.get("weekStart") in WeekStart._value2member_map_
                     else WeekStart.MONDAY),
         physical=physical,
+        grain=tuple(d.get("grain") or ()),
     )
