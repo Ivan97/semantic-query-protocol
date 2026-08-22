@@ -71,6 +71,7 @@ public final class QueryValidator {
         // 引擎能力检查。模型未声明 engine 时整体跳过 —— 存量模型不受影响。
         if (model.hasEngine()) checkCapabilities(q, model.engine(), v, warnings);
 
+        checkFanout(q, model, warnings);
         checkPartitions(q, model, v);
         checkHints(q, model, v);
 
@@ -122,6 +123,53 @@ public final class QueryValidator {
                       "Hint \"" + name + "\" must be one of " + spec.values() + ", got \"" + str.v() + "\".");
             }
         }
+    }
+
+    // ----------------------------------------------------------- 扇出
+
+    /**
+     * 一对多关系会放大聚合 —— 结果不是<b>错的</b>，是<b>不可加的</b>。
+     *
+     * <p>实测（`hotel_trade` × `trade_tag`，两个引擎逐值相同）：按标签分组得到
+     * business 3000 / late 1900 / coupon 1600，<b>每一行单看都完全正确</b>，
+     * 但它们的和是 6500，而打过标签的订单去重后只有 4300。
+     * 错的只有「把它们加起来」—— 而那正是前端最自然的动作
+     * （图表总计、小计行）。
+     *
+     * <p>所以是<b>告警而不是拒绝</b>：调用方要的那些行本身没问题。
+     * 「一定错」的那些情形已经被 {@link Fanout} 通过半连接改写和 join 消除
+     * 消掉了，剩下的只有这一种。
+     *
+     * <p>没有度量就不发：全是维度时每一行是一个独立分组，没有数字被放大。
+     *
+     * <p>判定走 {@link Fanout#plan} —— 与 SQL 生成器<b>同一份实现</b>。
+     * 两边各写一份的话，校验器说「会放大」而生成器改写成了半连接（或反过来），
+     * 告警就成了噪音或者漏报。
+     */
+    private void checkFanout(Query q, ModelSpec model, List<ValidationWarning> warnings) {
+        boolean hasMeasure = q.select().stream().anyMatch(p -> p instanceof Projection.Measure);
+        if (!hasMeasure) return;
+
+        Fanout.Plan plan = Fanout.plan(q, model);
+        for (String name : plan.fanningOut()) {
+            warnings.add(new ValidationWarning(WarningCode.FANOUT_RISK, fanoutTarget(q, model, name),
+                    "Relation \"" + name + "\" is to-many, so joining it repeats fact rows: "
+                    + "each returned row is correct, but the measures are no longer additive "
+                    + "across rows — a total or subtotal computed from them will be inflated."));
+        }
+    }
+
+    /** 指到第一个来自该关系的投影；只在谓词里用到时指 where。 */
+    private static String fanoutTarget(Query q, ModelSpec model, String relation) {
+        String base = Ptr.key(Ptr.ROOT, "select");
+        for (int i = 0; i < q.select().size(); i++) {
+            if (q.select().get(i) instanceof Projection.Dimension d
+                    && model.field(d.field()).map(FieldSpec::from)
+                            .filter(relation::equals).isPresent()) {
+                return Ptr.key(Ptr.idx(base, i), "field");
+            }
+        }
+        return Ptr.key(Ptr.ROOT, "where");
     }
 
     // ----------------------------------------------------------- 分区裁剪

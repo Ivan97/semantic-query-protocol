@@ -5,6 +5,7 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 import dev.sqp.json.ModelSpecReader;
 import dev.sqp.meta.ModelRegistry;
 import dev.sqp.validate.ValidationResult;
+import dev.sqp.validate.ValidationWarning;
 import dev.sqp.validate.Violation;
 import dev.sqp.validate.QueryValidator;
 import org.junit.jupiter.api.Test;
@@ -39,13 +40,20 @@ class ConformanceTest {
         throw new IllegalStateException("conformance/ directory not found from " + Path.of("").toAbsolutePath());
     }
 
+    /** 注册全部 fixture —— 用例自己在 query.model 里指定用哪个。 */
     private static QueryValidator validator() throws Exception {
         ModelRegistry reg = new ModelRegistry();
-        reg.register(ModelSpecReader.fromPath(conformanceDir().resolve("model.hotel_trade.json")));
+        try (var s = java.nio.file.Files.list(conformanceDir())) {
+            for (Path p : s.filter(x -> x.getFileName().toString().startsWith("model."))
+                           .sorted().toList()) {
+                reg.register(ModelSpecReader.fromPath(p));
+            }
+        }
         return new QueryValidator(reg);
     }
 
-    record Case(String name, JsonNode query, boolean expectValid, List<String> expected) {
+    record Case(String name, JsonNode query, boolean expectValid,
+                List<String> expected, List<String> expectedWarnings) {
         @Override public String toString() { return name; }
     }
 
@@ -61,7 +69,15 @@ class ConformanceTest {
                 }
             }
             Collections.sort(want);
-            out.add(new Case(c.get("name").asText(), c.get("query"), exp.get("valid").asBoolean(), want));
+            List<String> wantWarnings = new ArrayList<>();
+            if (exp.has("warnings")) {
+                for (JsonNode w : exp.get("warnings")) {
+                    wantWarnings.add(w.get("code").asText() + " @ " + w.get("target").asText());
+                }
+            }
+            Collections.sort(wantWarnings);
+            out.add(new Case(c.get("name").asText(), c.get("query"),
+                    exp.get("valid").asBoolean(), want, wantWarnings));
         }
         return out.stream();
     }
@@ -76,6 +92,14 @@ class ConformanceTest {
         Collections.sort(got);
 
         assertEquals(c.expected(), got, "violation set mismatch for case: " + c.name());
+
+        // 告警也逐条钉住。没写 expect.warnings 的用例断言【一条都没有】——
+        // 只在写了的时候才比对，等于给「多冒出一条告警」开了后门
+        List<String> gotWarnings = new ArrayList<>();
+        for (ValidationWarning w : r.warnings()) gotWarnings.add(w.code() + " @ " + w.target());
+        Collections.sort(gotWarnings);
+        assertEquals(c.expectedWarnings(), gotWarnings,
+                "warning set mismatch for case: " + c.name());
         assertEquals(c.expectValid(), r.valid(), "valid flag mismatch for case: " + c.name());
 
         if (r.valid()) {

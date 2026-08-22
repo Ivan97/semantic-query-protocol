@@ -1267,8 +1267,8 @@
       }
     },
     {
-      "name": "relation/used-only-in-a-predicate-still-joins",
-      "why": "关系字段只出现在谓词里、不出现在投影里 —— 关系仍然要 join，否则条件没处落。这一条同时是 ③ 的前置：这里 tag=business 把每单收敛到一行，所以没有放大；但换成一个匹配多行的条件（比如 tag in (business,late)）就会放大，而那才是半连接改写要解决的。",
+      "name": "relation/predicate-only-to-many-becomes-a-semi-join",
+      "why": "关系字段只出现在顶层 AND 的谓词里 —— 生成器把它改写成 EXISTS 半连接，事实行不会被复制。这里 tag=business 恰好每单只匹配一行，所以 join 和半连接给出同样的数；真正区分得开的是下一条。",
       "model": "hotel_trade_rel",
       "dialects": ["mysql", "postgres"],
       "query": {
@@ -1289,6 +1289,36 @@
         "rows": [
           ["北京", "2000.00"],
           ["上海", "1000.00"]
+        ]
+      }
+    },
+    {
+      "name": "relation/semi-join-does-not-double-count-multi-match",
+      "why": "这一条是半连接改写存在的全部理由。订单 001 同时有 business 与 late 两个标签，写成 JOIN 会把它数两次 —— 实测北京 3200 / 合计 4900，而正确答案是北京 2000 / 合计 3700。【3200 看着完全合理】，没有任何东西提示它错了。调用方问的是「有这些标签之一的订单成交额」，那个问题本身没有歧义，不该由他来规避生成器的实现方式。",
+      "model": "hotel_trade_rel",
+      "dialects": ["mysql", "postgres"],
+      "query": {
+        "model": "hotel_trade_rel",
+        "select": [
+          { "kind": "dimension", "field": "city", "as": "city" },
+          { "kind": "measure", "measure": "gmv", "as": "gmv" }
+        ],
+        "where": {
+          "type": "in", "field": "tag",
+          "values": [{ "t": "string", "v": "business" }, { "t": "string", "v": "late" }]
+        },
+        "orderBy": [{ "ref": "gmv", "direction": "desc" }],
+        "page": { "limit": 10 }
+      },
+      "expect": {
+        "schema": [
+          { "name": "city", "kind": "dimension", "type": "string" },
+          { "name": "gmv", "kind": "measure", "type": "decimal", "unit": "CNY" }
+        ],
+        "rows": [
+          ["北京", "2000.00"],
+          ["上海", "1000.00"],
+          ["杭州", "700.00"]
         ]
       }
     }

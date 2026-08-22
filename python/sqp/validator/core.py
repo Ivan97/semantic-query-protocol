@@ -25,6 +25,7 @@ from .ast import (
 )
 from .errors import (ROOT, ErrorCode, ValidationWarning, Violation, Violations,
                      WarningCode, ptr, ptr_idx)
+from .fanout import plan as fanout_plan
 from .reader import QueryReader
 from .spec import (Capability, CapabilitySupport, EngineSpec, FieldSpec,
                    ModelRegistry, ModelSpec)
@@ -90,6 +91,7 @@ class QueryValidator:
         if model.engine is not None:
             self._capabilities(q, model.engine, v, warnings)
 
+        self._fanout(q, model, warnings)
         self._partitions(q, model, v)
         self._hints(q, model, v)
 
@@ -131,6 +133,42 @@ class QueryValidator:
                       f'Hint "{name}" must be one of {list(spec.values)}, got "{val.value}".')
 
     # ------------------------------------------------------------ 分区裁剪
+
+    def _fanout(self, q: Query, model: ModelSpec,
+                warnings: list[ValidationWarning]) -> None:
+        """一对多关系会放大聚合 —— 结果不是**错的**，是**不可加的**。
+
+        实测：按标签分组得到 business 3000 / late 1900 / coupon 1600，
+        每一行单看都完全正确，但它们的和是 6500，而打过标签的订单去重后
+        只有 4300。错的只有「把它们加起来」—— 而那正是前端最自然的动作。
+
+        所以是**告警而不是拒绝**：调用方要的那些行本身没问题。
+        「一定错」的那些情形已经被 fanout.plan 通过半连接改写和 join 消除
+        消掉了，剩下的只有这一种。
+
+        没有度量就不发：全是维度时每一行是一个独立分组，没有数字被放大。
+
+        判定走 fanout.plan —— 与 SQL 生成器**同一份判定**。
+        """
+        if not any(isinstance(p, MeasureProjection) for p in q.select):
+            return
+        for name in sorted(fanout_plan(q, model).fanning_out):
+            warnings.append(ValidationWarning(
+                WarningCode.FANOUT_RISK, self._fanout_target(q, model, name),
+                f'Relation "{name}" is to-many, so joining it repeats fact rows: '
+                "each returned row is correct, but the measures are no longer "
+                "additive across rows — a total or subtotal computed from them "
+                "will be inflated."))
+
+    @staticmethod
+    def _fanout_target(q: Query, model: ModelSpec, relation: str) -> str:
+        """指到第一个来自该关系的投影；只在谓词里用到时指 where。"""
+        for i, p in enumerate(q.select):
+            if isinstance(p, DimensionProjection):
+                f = model.field(p.field)
+                if f is not None and f.from_ == relation:
+                    return ptr(ptr_idx(ptr(ROOT, "select"), i), "field")
+        return ptr(ROOT, "where")
 
     def _partitions(self, q: Query, model: ModelSpec, v: Violations) -> None:
         """必需分区键必须被谓词覆盖，否则拒绝。

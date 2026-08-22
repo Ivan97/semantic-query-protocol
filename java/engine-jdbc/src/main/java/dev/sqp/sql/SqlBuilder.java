@@ -56,16 +56,31 @@ public final class SqlBuilder {
         // 放到语句之前会被当成注释静默丢弃
         sql.append("SELECT ").append(dialect.selectHints(q.options().hints()))
            .append(selectList(q, model, groupBy, params));
-        sql.append("\n  FROM ").append(fromClause(q, model));
+        Fanout.Plan plan = Fanout.plan(q, model);
+        sql.append("\n  FROM ").append(fromClause(q, model, plan));
+
+        // 半连接改写：只出现在顶层 AND 谓词里的一对多关系，那些条件被【搬进】
+        // EXISTS 子查询，不参与主 WHERE —— 否则 join 会把事实行按匹配数复制
+        Map<String, List<Predicate>> semi = semiJoinConjuncts(q.where(), model, plan);
+        Predicate residual = withoutSemiJoinConjuncts(q.where(), model, plan);
 
         // WHERE / HAVING 由字段性质推导，不由调用方标记
         List<Predicate> wheres = new ArrayList<>();
         List<Predicate> havings = new ArrayList<>();
-        split(q.where(), model, groupBy, wheres, havings);
+        split(residual, model, groupBy, wheres, havings);
 
+        List<String> whereParts = new ArrayList<>();
         if (!wheres.isEmpty()) {
             // WHERE 作用在原始行上 —— 这里的度量字段（如果有）不该被聚合
-            sql.append("\n WHERE ").append(join(wheres, model, params, projected, false));
+            whereParts.add(join(wheres, model, params, projected, false));
+        }
+        // 顺序要紧：占位符按它在 SQL 文本里出现的先后绑参，所以 EXISTS 必须后拼
+        for (String name : plan.semiJoined()) {
+            whereParts.add(existsFor(model.physical().relation(name), model,
+                    semi.getOrDefault(name, List.of()), params, projected));
+        }
+        if (!whereParts.isEmpty()) {
+            sql.append("\n WHERE ").append(String.join(" AND ", whereParts));
         }
         if (!groupBy.isEmpty()) {
             sql.append("\n GROUP BY ").append(String.join(", ", groupBy));
@@ -199,9 +214,9 @@ public final class SqlBuilder {
      * 46 条执行用例与一批字符串断言都钉在它现在的形状上。
      * {@code hotel_trade_part} / {@code hotel_visit} 也是同一个模式。
      */
-    private String fromClause(Query q, ModelSpec model) {
+    private String fromClause(Query q, ModelSpec model, Fanout.Plan plan) {
         if (model.physical() == null || !model.physical().hasRelations()) return table(model);
-        Set<String> used = usedRelations(q, model);
+        Set<String> used = plan.joined();
 
         String base = model.physical().alias();
         StringBuilder sb = new StringBuilder(table(model)).append(" ").append(dialect.quote(base));
@@ -228,41 +243,73 @@ public final class SqlBuilder {
         return sb.toString();
     }
 
-    /** 这次查询碰到了哪些关系 —— select / where / orderBy 里引用的字段决定。 */
-    private static Set<String> usedRelations(Query q, ModelSpec model) {
-        if (model.physical() == null || !model.physical().hasRelations()) return Set.of();
-        Set<String> out = new LinkedHashSet<>();
-        for (String field : referencedFields(q)) {
-            model.field(field).map(FieldSpec::from).ifPresent(from -> {
-                if (from != null) out.add(from);
-            });
+    /**
+     * 一条半连接。
+     *
+     * <pre>{@code EXISTS (SELECT 1 FROM trade_tag g WHERE t.mobile = g.mobile AND g.tag IN (?,?))}</pre>
+     *
+     * <p>为什么不直接 join：订单 001 同时有 {@code business} 与 {@code late} 两个标签，
+     * {@code JOIN ... WHERE tag IN ('business','late')} 会把它数两次 ——
+     * 实测北京从 2000 变成 <b>3200</b>，合计从 3700 变成 4900。
+     * <b>而 3200 看着完全合理</b>，没有任何东西提示它错了。
+     *
+     * <p>这是<b>翻译责任</b>：调用方问的是「有这些标签的订单成交额」，
+     * 那个问题本身没有歧义，不该由他来规避生成器的实现方式。
+     */
+    private String existsFor(Relation r, ModelSpec model, List<Predicate> conds,
+                             List<Object> params, Map<String, List<Projection.Measure>> projected) {
+        String t = r.table().contains(".") ? r.table() : dialect.quote(r.table());
+        List<String> on = new ArrayList<>();
+        for (JoinColumn c : r.on()) {
+            on.add(column(model, c.local())
+                   + " = " + dialect.quote(r.alias()) + "." + dialect.quote(c.foreign()));
         }
-        return out;
+        String where = String.join(" AND ", on);
+        if (!conds.isEmpty()) {
+            where += " AND " + join(conds, model, params, projected, false);
+        }
+        return "EXISTS (SELECT 1 FROM " + t + " " + dialect.quote(r.alias())
+               + " WHERE " + where + ")";
     }
 
-    private static Set<String> referencedFields(Query q) {
-        Set<String> out = new LinkedHashSet<>();
-        for (Projection p : q.select()) {
-            switch (p) {
-                case Projection.Dimension d -> out.add(d.field());
-                case Projection.Measure m -> {
-                    out.add(m.measure());
-                    collectFields(m.where(), out);
-                }
+    /** 顶层 AND 里属于各条半连接关系的那些条件，按关系分组。 */
+    private static Map<String, List<Predicate>> semiJoinConjuncts(
+            Predicate p, ModelSpec model, Fanout.Plan plan) {
+        Map<String, List<Predicate>> out = new LinkedHashMap<>();
+        for (Predicate c : conjunctsOf(p)) {
+            String rel = soleRelationOf(c, model);
+            if (rel != null && plan.semiJoined().contains(rel)) {
+                out.computeIfAbsent(rel, k -> new ArrayList<>()).add(c);
             }
         }
-        collectFields(q.where(), out);
         return out;
     }
 
-    private static void collectFields(Predicate p, Set<String> out) {
-        if (p == null) return;
-        switch (p) {
-            case Predicate.And a -> a.operands().forEach(x -> collectFields(x, out));
-            case Predicate.Or o -> o.operands().forEach(x -> collectFields(x, out));
-            case Predicate.Not n -> collectFields(n.operand(), out);
-            case Predicate.Leaf l -> out.add(l.field());
+    /** 去掉那些被搬进 EXISTS 的条件之后剩下的谓词树。 */
+    private static Predicate withoutSemiJoinConjuncts(
+            Predicate p, ModelSpec model, Fanout.Plan plan) {
+        if (p == null || plan.semiJoined().isEmpty()) return p;
+        List<Predicate> keep = new ArrayList<>();
+        for (Predicate c : conjunctsOf(p)) {
+            String rel = soleRelationOf(c, model);
+            if (rel == null || !plan.semiJoined().contains(rel)) keep.add(c);
         }
+        if (keep.isEmpty()) return null;
+        return keep.size() == 1 ? keep.get(0) : new Predicate.And(keep);
+    }
+
+    private static List<Predicate> conjunctsOf(Predicate p) {
+        List<Predicate> out = new ArrayList<>();
+        if (p == null) return out;
+        if (p instanceof Predicate.And a) a.operands().forEach(x -> out.addAll(conjunctsOf(x)));
+        else out.add(p);
+        return out;
+    }
+
+    /** 这个顶层合取项<b>只</b>引用了某一条关系时返回它，否则 null。 */
+    private static String soleRelationOf(Predicate p, ModelSpec model) {
+        if (!(p instanceof Predicate.Leaf l)) return null;
+        return model.field(l.field()).map(FieldSpec::from).orElse(null);
     }
 
     private String table(ModelSpec model) {

@@ -7,7 +7,8 @@
 > | [① grain](#grain) | ✅ **已实现** | 声明 + lint + 两个引擎上的真值验证 |
 > | [①b LintModel](#lint-model) | ✅ **已实现** | 控制面第一个方法，`SemanticControl` service |
 > | [② relations](#relations) | ✅ **已实现** | 声明 + 推导基数 + JOIN 生成 + join 消除 |
-> | [③④](#fanout) | 设计 | 扇出三态 / 多物理绑定 |
+> | [③ 扇出三态](#fanout) | ✅ **已实现** | 半连接改写 / `FANOUT_RISK` / join 消除 |
+> | [④ 多物理绑定](#multi-binding) | 设计 | 预聚合选择 |
 > | [⑤ 控制面写入](#control-plane) | 设计 | `PutModel` / `ModelStore` |
 >
 > 本仓库其余文档描述的都是**已实现**的东西 —— 这是刻意的，
@@ -171,7 +172,7 @@ SELECT <grain>, COUNT(*) FROM <table> GROUP BY <grain> HAVING COUNT(*) > 1
 
 ---
 
-## 3. 扇出：三态，不是二选一
+## 3. 扇出：三态，不是二选一 —— ✅ 已实现
 
 <a id="fanout"></a>
 
@@ -203,6 +204,27 @@ late       3700.00    4     ← 这一行也是对的
 
 **三态把「一定错」的情形全部通过改写消掉了**，剩下的只是「不可加」→ 告警足够。
 `FANOUT_RISK` 这个空转很久的告警码，终于有了它唯一正确的用法。
+
+**落地时补齐的一条**：还有第四种情形 —— 一对多关系只在谓词里，但被塞进了
+`OR`（`city = '北京' OR tag = 'business'`）。那种条件<b>拆不出来</b>，
+改写不成半连接，只能真的 join，于是会放大 → 也发告警。
+「只处理顶层 AND」这条限制与 `SqlBuilder` 拆 WHERE / HAVING 的走法是同一条，
+不是新增的约束。
+
+**判定只有一处实现**（`meta/Fanout.java` + `validator/fanout.py`），
+校验器与 SQL 生成器都读它 —— 与 `Clustering` 同一个理由。
+这一点在 falsification 时立刻显出价值：把改写关掉，<b>一致性用例先于执行用例
+变红</b>（`FANOUT_RISK @ /where` 冒了出来），因为两层是同一个判断。
+
+实测的第四组数字：一对多关系只在谓词里且条件匹配多行时
+（`tag IN ('business','late')`，订单 001 两个标签都有）——
+
+| | 北京 | 合计 |
+|---|---|---|
+| `JOIN` | **3200.00** | **4900.00** |
+| `EXISTS` 半连接 | 2000.00 | 3700.00 |
+
+**3200 看着完全合理**，没有任何东西提示它错了。
 
 ---
 
@@ -371,7 +393,7 @@ interface ModelStore {
 | ① | [grain](#grain) 声明 + lint + **执行用例验证它真的是主键** | ✅ 已实现 |
 | ①b | [`LintModel`](#lint-model) | ✅ 已实现 |
 | ② | [relations](#relations) + 推导 cardinality + `FieldSpec.from` + JOIN 生成 | ✅ 已实现 |
-| ③ | [扇出三态](#fanout) | 依赖② |
+| ③ | [扇出三态](#fanout) | ✅ 已实现 |
 | ④ | [多物理绑定](#multi-binding) | 纯性能，可后置 |
 | ⑤ | 控制面写入语义 | 依赖契约稳定 |
 

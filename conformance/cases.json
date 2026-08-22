@@ -2339,6 +2339,185 @@
           }
         ]
       }
+    },
+{
+      "name": "valid/fanout-warns-when-a-to-many-dimension-is-projected",
+      "note": "投影一个来自一对多关系的维度：必须 join 才取得到那一列，于是事实行被按匹配数复制。每一行单看都对（business 3000 / late 1900 / coupon 1600），但它们的和是 6500，而打过标签的订单去重后只有 4300 —— 结果不是【错的】，是【不可加的】。所以是告警不是拒绝：调用方要的那些行本身没问题。",
+      "query": {
+        "model": "hotel_trade_rel",
+        "select": [
+          {
+            "kind": "dimension",
+            "field": "tag",
+            "as": "tag"
+          },
+          {
+            "kind": "measure",
+            "measure": "gmv",
+            "as": "gmv"
+          }
+        ],
+        "context": {
+          "tenant": "fliggy",
+          "actor": "user:1",
+          "purpose": "test"
+        }
+      },
+      "expect": {
+        "valid": true,
+        "violations": [],
+        "warnings": [
+          {
+            "code": "FANOUT_RISK",
+            "target": "/select/0/field"
+          }
+        ]
+      }
+    },
+    {
+      "name": "valid/fanout-is-silent-without-measures",
+      "note": "同样投影那个一对多维度，但【没有度量】—— 每一行是一个独立分组，没有数字被放大，所以不发告警。恒响的告警是噪音，噪音会让真正该看的告警被忽略。",
+      "query": {
+        "model": "hotel_trade_rel",
+        "select": [
+          {
+            "kind": "dimension",
+            "field": "tag",
+            "as": "tag"
+          }
+        ],
+        "context": {
+          "tenant": "fliggy",
+          "actor": "user:1",
+          "purpose": "test"
+        }
+      },
+      "expect": {
+        "valid": true,
+        "violations": [],
+        "warnings": []
+      }
+    },
+    {
+      "name": "valid/semi-join-rewrite-avoids-the-warning",
+      "note": "一对多关系【只出现在顶层 AND 的谓词里】：生成器把它改写成 EXISTS 半连接，事实行不会被复制，所以没有可告警的东西。这是翻译责任 —— 调用方问的是「有这个标签的订单成交额」，那个问题本身没有歧义。",
+      "query": {
+        "model": "hotel_trade_rel",
+        "select": [
+          {
+            "kind": "dimension",
+            "field": "city",
+            "as": "city"
+          },
+          {
+            "kind": "measure",
+            "measure": "gmv",
+            "as": "gmv"
+          }
+        ],
+        "where": {
+          "type": "eq",
+          "field": "tag",
+          "value": {
+            "t": "string",
+            "v": "business"
+          }
+        },
+        "context": {
+          "tenant": "fliggy",
+          "actor": "user:1",
+          "purpose": "test"
+        }
+      },
+      "expect": {
+        "valid": true,
+        "violations": [],
+        "warnings": []
+      }
+    },
+    {
+      "name": "valid/fanout-warns-when-the-predicate-is-not-a-top-level-conjunct",
+      "note": "同一个关系、同样只在谓词里，但被塞进了 OR —— 拆不出来，改写不成半连接，只能真的 join，于是会放大。「只处理顶层 AND」这条限制与 SqlBuilder 拆 WHERE/HAVING 的走法是同一条，不是新增的约束。target 指向 where 而不是某个投影，因为那个关系压根没被投影。",
+      "query": {
+        "model": "hotel_trade_rel",
+        "select": [
+          {
+            "kind": "dimension",
+            "field": "city",
+            "as": "city"
+          },
+          {
+            "kind": "measure",
+            "measure": "gmv",
+            "as": "gmv"
+          }
+        ],
+        "where": {
+          "type": "or",
+          "operands": [
+            {
+              "type": "eq",
+              "field": "city",
+              "value": {
+                "t": "string",
+                "v": "北京"
+              }
+            },
+            {
+              "type": "eq",
+              "field": "tag",
+              "value": {
+                "t": "string",
+                "v": "business"
+              }
+            }
+          ]
+        },
+        "context": {
+          "tenant": "fliggy",
+          "actor": "user:1",
+          "purpose": "test"
+        }
+      },
+      "expect": {
+        "valid": true,
+        "violations": [],
+        "warnings": [
+          {
+            "code": "FANOUT_RISK",
+            "target": "/where"
+          }
+        ]
+      }
+    },
+    {
+      "name": "valid/to-one-relation-never-warns",
+      "note": "一对一关系（连接键覆盖了目标 grain）不放大聚合，所以投影它的维度也不告警。基数是【推导出来的】：dim_seller 的 grain 是 {seller_id}，连接键也是 {seller_id}。",
+      "query": {
+        "model": "hotel_trade_rel",
+        "select": [
+          {
+            "kind": "dimension",
+            "field": "seller_tier",
+            "as": "tier"
+          },
+          {
+            "kind": "measure",
+            "measure": "gmv",
+            "as": "gmv"
+          }
+        ],
+        "context": {
+          "tenant": "fliggy",
+          "actor": "user:1",
+          "purpose": "test"
+        }
+      },
+      "expect": {
+        "valid": true,
+        "violations": [],
+        "warnings": []
+      }
     }
   ]
 }

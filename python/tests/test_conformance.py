@@ -21,7 +21,10 @@ CONFORMANCE = Path(__file__).resolve().parents[2] / "conformance"
 
 @pytest.fixture(scope="session")
 def validator() -> QueryValidator:
-    registry = ModelRegistry().register(load_model(CONFORMANCE / "model.hotel_trade.json"))
+    """注册全部 fixture —— 用例自己在 query.model 里指定用哪个。"""
+    registry = ModelRegistry()
+    for path in sorted(CONFORMANCE.glob("model.*.json")):
+        registry.register(load_model(path))
     return QueryValidator(registry)
 
 
@@ -32,15 +35,22 @@ def _cases():
         expected = sorted(
             f"{v['code']} @ {v['target']}" for v in c["expect"].get("violations", [])
         )
-        out.append(pytest.param(c["query"], c["expect"]["valid"], expected, id=c["name"]))
+        warnings = sorted(
+            f"{w['code']} @ {w['target']}" for w in c["expect"].get("warnings", [])
+        )
+        out.append(pytest.param(c["query"], c["expect"]["valid"], expected, warnings,
+                                id=c["name"]))
     return out
 
 
-@pytest.mark.parametrize("query,expect_valid,expected", _cases())
-def test_conforms(validator, query, expect_valid, expected):
+@pytest.mark.parametrize("query,expect_valid,expected,warnings", _cases())
+def test_conforms(validator, query, expect_valid, expected, warnings):
     result = validator.validate_json(query)
     assert result.keys == expected
     assert result.valid is expect_valid
+    # 告警也逐条钉住。没写 expect.warnings 的用例断言**一条都没有** ——
+    # 只在写了的时候才比对，等于给「多冒出一条告警」开了后门
+    assert result.warning_keys == warnings
     if result.valid:
         assert result.query is not None, "a valid result must carry the parsed Query"
 
