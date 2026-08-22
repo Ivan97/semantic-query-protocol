@@ -53,8 +53,8 @@ cd web && npm install && npm run dev                  # 控制台前端 :5173
 单独运行：
 
 ```bash
-cd java   && mvn test                                  # 805 项
-cd python && ./.venv/bin/python -m pytest -q           # 486 项
+cd java   && mvn test                                  # 826 项
+cd python && ./.venv/bin/python -m pytest -q           # 508 项
 cd python && ./.venv/bin/python -m sqp.server          # gRPC 服务，默认 :50051
 cd python && ./.venv/bin/python -m sqp.gateway         # 紧凑绑定 HTTP 网关，默认 :8080
 ```
@@ -236,20 +236,20 @@ gRPC 在 status 非 OK 时会丢弃响应体，而错误信封（含 JSON Pointe
 ## 测试
 
 ```
-Java   805 项  （protocol 410 + sdk 49 + engine-jdbc 327 + console 19）
-Python 486 项
+Java   826 项  （protocol 431 + sdk 49 + engine-jdbc 327 + console 19）
+Python 508 项
 ```
 
-`conformance/` 里 **214 条跨语言用例**驱动两个实现（另有 78 条执行用例仅 Java 侧跑）。
+`conformance/` 里 **224 条跨语言用例**驱动两个实现（另有 78 条执行用例仅 Java 侧跑）。
 其余是各语言自有的专项测试：schema 对账、gRPC / 网关、writer 的 round-trip 与幂等。
 
-两个实现在全部 214 条用例上逐字节一致：紧凑绑定连**脱糖产出的规范形式**
+两个实现在全部 224 条用例上逐字节一致：紧凑绑定连**脱糖产出的规范形式**
 都完全相同，能力校验连 **warnings** 都完全相同。
 
-**schema 是可执行契约**：两个语言各自的 JSON Schema 校验器，对全部 109 条查询的
+**schema 是可执行契约**：两个语言各自的 JSON Schema 校验器，对全部 119 条查询的
 结构性裁决必须与各自读取器**完全一致** —— 一边接受另一边拒绝就是漂移，测试会红。
 
-**执行用例断言结果集，不断言 SQL 文本**。`execution-cases.json` 的 38 条 × 2 个引擎会把
+**执行用例断言结果集，不断言 SQL 文本**。`execution-cases.json` 的 78 条 × 2 个引擎会把
 Dialect 生成的 SQL 交给真实 MySQL 与 PostgreSQL 执行，逐行比对结果 ——
 字符串断言能证明「生成的字符串长这样」，证明不了这串 SQL 引擎能解析、
 更证明不了它算得对。这组在没起 Docker 时**跳过而不是失败**，

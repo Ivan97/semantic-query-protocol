@@ -1,0 +1,450 @@
+{
+  "name": "hotel_trade_none",
+  "displayName": "酒店交易（什么都不支持的引擎）",
+  "engine": {
+    "family": "none",
+    "capabilities": {
+      "nullsOrdering": "unsupported",
+      "caseInsensitiveMatch": "unsupported",
+      "filteredMeasure": "unsupported",
+      "comparePeriod": "unsupported",
+      "scopeAll": "unsupported",
+      "timeFill": "unsupported",
+      "orPredicate": "unsupported",
+      "notPredicate": "unsupported",
+      "cursorPagination": "unsupported"
+    }
+  },
+  "weekStart": "monday",
+  "grain": [
+    "mobile"
+  ],
+  "fields": [
+    {
+      "name": "seller_id",
+      "kind": "dimension",
+      "type": "int",
+      "selectable": true,
+      "filterable": true,
+      "groupable": true,
+      "allowedOps": [
+        "eq",
+        "ne",
+        "in",
+        "notIn"
+      ]
+    },
+    {
+      "name": "seller_nick",
+      "kind": "dimension",
+      "type": "string",
+      "displayName": "商家",
+      "selectable": true,
+      "filterable": true,
+      "groupable": true,
+      "allowedOps": [
+        "eq",
+        "in",
+        "startsWith"
+      ]
+    },
+    {
+      "name": "city",
+      "kind": "dimension",
+      "type": "string",
+      "selectable": true,
+      "filterable": true,
+      "groupable": true,
+      "allowedOps": [
+        "eq",
+        "in",
+        "notIn"
+      ]
+    },
+    {
+      "name": "mobile",
+      "kind": "dimension",
+      "type": "string",
+      "selectable": true,
+      "filterable": true,
+      "groupable": false,
+      "allowedOps": [
+        "eq",
+        "in"
+      ]
+    },
+    {
+      "name": "channel",
+      "kind": "dimension",
+      "type": "string",
+      "selectable": true,
+      "filterable": true,
+      "groupable": true,
+      "allowedOps": [
+        "eq",
+        "in",
+        "isNull",
+        "isNotNull"
+      ]
+    },
+    {
+      "name": "member_level",
+      "kind": "dimension",
+      "type": "string",
+      "selectable": true,
+      "filterable": true,
+      "groupable": true,
+      "allowedOps": [
+        "eq",
+        "in"
+      ]
+    },
+    {
+      "name": "order_time",
+      "kind": "dimension",
+      "type": "date",
+      "selectable": true,
+      "filterable": true,
+      "groupable": true,
+      "temporal": true,
+      "allowedOps": [
+        "eq",
+        "gt",
+        "gte",
+        "lt",
+        "lte",
+        "between"
+      ]
+    },
+    {
+      "name": "note",
+      "kind": "dimension",
+      "type": "string",
+      "selectable": true,
+      "filterable": true,
+      "groupable": false,
+      "allowedOps": [
+        "like",
+        "startsWith"
+      ]
+    },
+    {
+      "name": "geo_point",
+      "kind": "dimension",
+      "type": "string",
+      "selectable": true,
+      "filterable": true,
+      "groupable": false,
+      "allowedOps": [
+        "x:geo:within"
+      ]
+    },
+    {
+      "name": "audit_note",
+      "kind": "dimension",
+      "type": "string",
+      "selectable": false,
+      "filterable": false,
+      "groupable": false,
+      "allowedOps": []
+    },
+    {
+      "name": "profile",
+      "kind": "dimension",
+      "type": "string",
+      "displayName": "用户画像 JSON",
+      "selectable": false,
+      "filterable": false,
+      "groupable": false,
+      "allowedOps": []
+    },
+    {
+      "name": "traffic_source",
+      "kind": "dimension",
+      "type": "string",
+      "displayName": "流量来源",
+      "selectable": true,
+      "filterable": true,
+      "groupable": true,
+      "allowedOps": [
+        "eq",
+        "in"
+      ],
+      "expr": {
+        "fn": "lower",
+        "args": [
+          {
+            "fn": "jsonExtract",
+            "args": [
+              {
+                "field": "profile"
+              },
+              {
+                "const": {
+                  "t": "string",
+                  "v": "$.source"
+                }
+              }
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "name": "vip_level",
+      "kind": "dimension",
+      "type": "string",
+      "displayName": "会员等级（画像）",
+      "selectable": true,
+      "filterable": true,
+      "groupable": true,
+      "allowedOps": [
+        "eq",
+        "in"
+      ],
+      "expr": {
+        "fn": "coalesce",
+        "args": [
+          {
+            "fn": "jsonExtract",
+            "args": [
+              {
+                "field": "profile"
+              },
+              {
+                "const": {
+                  "t": "string",
+                  "v": "$.vip.level"
+                }
+              }
+            ]
+          },
+          {
+            "const": {
+              "t": "string",
+              "v": "standard"
+            }
+          }
+        ]
+      }
+    },
+    {
+      "name": "channel_code",
+      "kind": "dimension",
+      "type": "string",
+      "displayName": "渠道代码",
+      "selectable": true,
+      "filterable": true,
+      "groupable": true,
+      "allowedOps": [
+        "eq",
+        "in",
+        "isNull",
+        "isNotNull"
+      ],
+      "expr": {
+        "fn": "upper",
+        "args": [
+          {
+            "field": "channel"
+          }
+        ]
+      }
+    },
+    {
+      "name": "level_channel",
+      "kind": "dimension",
+      "type": "string",
+      "displayName": "等级/渠道",
+      "selectable": true,
+      "filterable": true,
+      "groupable": true,
+      "allowedOps": [
+        "eq",
+        "in",
+        "isNull",
+        "isNotNull"
+      ],
+      "expr": {
+        "fn": "concat",
+        "args": [
+          {
+            "field": "member_level"
+          },
+          {
+            "const": {
+              "t": "string",
+              "v": "/"
+            }
+          },
+          {
+            "field": "channel"
+          }
+        ]
+      }
+    },
+    {
+      "name": "masked_mobile",
+      "kind": "dimension",
+      "type": "string",
+      "displayName": "手机号（脱敏）",
+      "selectable": true,
+      "filterable": false,
+      "groupable": true,
+      "allowedOps": [],
+      "expr": {
+        "fn": "concat",
+        "args": [
+          {
+            "fn": "substring",
+            "args": [
+              {
+                "field": "mobile"
+              },
+              {
+                "const": {
+                  "t": "int",
+                  "v": 1
+                }
+              },
+              {
+                "const": {
+                  "t": "int",
+                  "v": 3
+                }
+              }
+            ]
+          },
+          {
+            "const": {
+              "t": "string",
+              "v": "****"
+            }
+          },
+          {
+            "fn": "substring",
+            "args": [
+              {
+                "field": "mobile"
+              },
+              {
+                "const": {
+                  "t": "int",
+                  "v": 8
+                }
+              },
+              {
+                "const": {
+                  "t": "int",
+                  "v": 4
+                }
+              }
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "name": "tag_count",
+      "kind": "dimension",
+      "type": "int",
+      "displayName": "标签数",
+      "selectable": true,
+      "filterable": true,
+      "groupable": true,
+      "allowedOps": [
+        "eq",
+        "in"
+      ],
+      "expr": {
+        "bindings": {
+          "mysql": "JSON_LENGTH(JSON_EXTRACT(profile, '$.tags'))",
+          "postgres": "jsonb_array_length(profile->'tags')"
+        }
+      }
+    },
+    {
+      "name": "order_amount",
+      "kind": "dimension",
+      "type": "decimal",
+      "displayName": "单笔金额",
+      "unit": "CNY",
+      "selectable": true,
+      "filterable": true,
+      "groupable": false,
+      "allowedOps": [
+        "gt",
+        "gte",
+        "lt",
+        "lte",
+        "between"
+      ],
+      "expr": {
+        "column": "gmv"
+      }
+    },
+    {
+      "name": "gmv",
+      "kind": "measure",
+      "type": "decimal",
+      "unit": "CNY",
+      "displayName": "成交金额",
+      "selectable": true,
+      "filterable": true,
+      "allowedAggs": [
+        "sum",
+        "avg",
+        "max"
+      ],
+      "defaultAgg": "sum",
+      "allowedOps": [
+        "gt",
+        "gte",
+        "lt",
+        "lte",
+        "between"
+      ]
+    },
+    {
+      "name": "book_quantity",
+      "kind": "measure",
+      "type": "int",
+      "selectable": true,
+      "filterable": true,
+      "allowedAggs": [
+        "sum"
+      ],
+      "defaultAgg": "sum",
+      "allowedOps": [
+        "gt",
+        "gte"
+      ]
+    },
+    {
+      "name": "internal_cost",
+      "kind": "measure",
+      "type": "decimal",
+      "selectable": false,
+      "filterable": false,
+      "allowedAggs": [],
+      "allowedOps": []
+    }
+  ],
+  "operators": [
+    {
+      "name": "x:geo:within",
+      "arity": 2,
+      "valueTypes": [
+        "decimal",
+        "decimal"
+      ],
+      "description": "以给定坐标为中心的半径范围内"
+    }
+  ],
+  "limits": {
+    "maxSize": 1000,
+    "maxOffset": 100000,
+    "timeoutMs": 120000,
+    "maxBytesScanned": 500000000000
+  }
+}

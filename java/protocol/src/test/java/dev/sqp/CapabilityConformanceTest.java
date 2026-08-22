@@ -38,7 +38,8 @@ class CapabilityConformanceTest {
         Path cd = conformanceDir();
         ModelRegistry reg = new ModelRegistry()
                 .with(ModelSpecReader.fromPath(cd.resolve("model.hotel_trade.json")))
-                .with(ModelSpecReader.fromPath(cd.resolve("model.hotel_trade_mc.json")));
+                .with(ModelSpecReader.fromPath(cd.resolve("model.hotel_trade_mc.json")))
+                .with(ModelSpecReader.fromPath(cd.resolve("model.hotel_trade_none.json")));
         return new QueryValidator(reg);
     }
 
@@ -124,5 +125,41 @@ class CapabilityConformanceTest {
         for (Capability c : Capability.values()) declared.add(c.wire());
 
         assertEquals(declared, documented, "capabilityMap 与 Capability 枚举必须一一对应");
+    }
+
+    /**
+     * 每一项能力都必须有一条「在什么都不支持的引擎上被拒」的用例。
+     *
+     * <p>「unsupported 必须被拒」这条不变量，<b>只对真的有画像声明它 unsupported
+     * 的能力生效</b>。而 {@code orPredicate} / {@code notPredicate} /
+     * {@code filteredMeasure} / {@code cursorPagination} / {@code nullsOrdering}
+     * 在三个真方言上处处 native —— 校验器要是压根没接它们，
+     * <b>没有任何一条用例会红</b>，因为那条分支永远走不到。
+     *
+     * <p>{@code hotel_trade_none} 把九项<b>全部</b>声明为 unsupported，
+     * 于是每一条分支都有人走。这条用例守的是「别再漏」：
+     * 加第十项能力时，忘了写它的拒绝用例，这里就红。
+     */
+    @Test
+    void everyCapabilityHasARejectionCaseOnTheEngineThatSupportsNothing() throws Exception {
+        JsonNode root = M.readTree(Files.newInputStream(
+                conformanceDir().resolve("capability-cases.json")));
+
+        Map<String, JsonNode> byName = new LinkedHashMap<>();
+        for (JsonNode c : root.get("cases")) byName.put(c.get("name").asText(), c);
+
+        List<String> missing = new ArrayList<>();
+        for (Capability c : Capability.values()) {
+            String want = "cap/none/" + c.wire();
+            JsonNode found = byName.get(want);
+            if (found == null) { missing.add(want); continue; }
+            assertEquals("hotel_trade_none", found.get("query").get("model").asText(),
+                    want + " 必须打在什么都不支持的画像上，否则证明不了那条分支走得到");
+            assertTrue(keys(found.get("expect").get("violations")).stream()
+                            .anyMatch(k -> k.startsWith(ErrorCode.CAPABILITY_NOT_SUPPORTED)),
+                    want + " 必须期望 CAPABILITY_NOT_SUPPORTED");
+        }
+        assertEquals(List.of(), missing,
+                "这些能力没有「被拒」的用例 —— 校验器漏接它们不会有人发现: " + missing);
     }
 }

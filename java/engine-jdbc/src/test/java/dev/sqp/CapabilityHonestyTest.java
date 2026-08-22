@@ -58,28 +58,50 @@ import static org.junit.jupiter.api.Assertions.*;
  *       <td>声明了拒绝却没人拒 —— 一条不生效的声明</td></tr>
  * </table>
  *
- * <h2>第二个方向守得住什么、守不住什么（证伪出来的）</h2>
+ * <h2>第二个方向守得住什么（量了两次，两次结果不一样）</h2>
  *
- * <p>「unsupported 必须被拒」这一条<b>只对「至少有一个方言声明它 unsupported」的
- * 能力有效</b>。证伪结果：
+ * <p>「unsupported 必须被拒」这一条，<b>只对真的有画像声明它 unsupported 的能力
+ * 有效</b> —— 否则那条分支永远走不到。
+ *
+ * <p>第一次量：<b>只在这个测试类里</b>把 require 删掉看红不红，得出五条盲区
+ * {@code orPredicate} / {@code notPredicate} / {@code filteredMeasure} /
+ * {@code cursorPagination} / {@code nullsOrdering}。<b>那个名单错了两处。</b>
+ * 第二次量：删掉 require 之后跑<b>整个 protocol + engine-jdbc 套件</b> ——
  *
  * <table border="1">
- *   <caption>把校验器里对应的 require(...) 删掉，会不会红</caption>
- *   <tr><th>能力</th><th>有方言声明 unsupported 吗</th><th>删掉检查</th></tr>
- *   <tr><td>{@code timeFill} / {@code comparePeriod} / {@code scopeAll}</td>
- *       <td>是（三个方言都是）</td><td><b>红</b></td></tr>
- *   <tr><td>{@code caseInsensitiveMatch}</td><td>是（maxcompute）</td><td><b>红</b></td></tr>
+ *   <caption>删掉校验器里对应的 require(...)，整个套件会不会红（本轮之前的状态）</caption>
+ *   <tr><th>能力</th><th>结果</th><th>被谁守着</th></tr>
+ *   <tr><td>{@code timeFill} / {@code comparePeriod}</td><td>红</td>
+ *       <td>三个方言都声明 unsupported</td></tr>
+ *   <tr><td>{@code caseInsensitiveMatch}</td><td>红</td>
+ *       <td>maxcompute 声明 unsupported</td></tr>
+ *   <tr><td>{@code nullsOrdering}</td><td><b>红（第一次量错了）</b></td>
+ *       <td>maxcompute 声明 <b>emulated</b>：删掉 require 连 warning 一起没了，
+ *           {@code cap/emulated-passes-with-warning} 当场红。
+ *           第一次之所以量成盲区，是因为那次<b>只跑了这个测试类</b>，
+ *           而这个类只看 valid 不看 warning</td></tr>
  *   <tr><td>{@code orPredicate} / {@code notPredicate} / {@code filteredMeasure} /
- *           {@code cursorPagination} / {@code nullsOrdering}</td>
- *       <td><b>否，处处 native/emulated</b></td><td>全绿</td></tr>
+ *           {@code cursorPagination}</td>
+ *       <td>全绿 —— <b>真盲区</b></td><td>没有人</td></tr>
+ *   <tr><td>{@code scopeAll}</td><td>全绿 —— <b>真盲区，第一次漏了它</b></td>
+ *       <td>没有人。而<b>它是上一轮才变盲的</b>：从「处处 unsupported」改成
+ *           「处处 native」的那一刻，守着它拒绝分支的用例就一条不剩了</td></tr>
  * </table>
  *
- * <p>也就是说：<b>一个「所有方言都支持」的能力，如果校验器压根没接它，
- * 这里发现不了</b> —— 因为那条分支永远走不到。写在这里而不是假装覆盖全了：
- * 要堵上它得有一个「什么都不支持」的假方言，而那是另一件事。
+ * <h2>盲区已堵上 —— 堵在跨语言那一层，不在这里</h2>
+ *
+ * <p>{@code conformance/model.hotel_trade_none.json} 是一个<b>什么都不支持</b>的
+ * 画像（family {@code none}，九项全部显式 {@code unsupported}），
+ * {@code capability-cases.json} 里每项一条 {@code cap/none/<wire>} 用例。
+ * 两个语言各有一条覆盖率守卫盯着「加第十项能力就得补它的拒绝用例」。
+ * 九条已逐条证伪：删掉任意一条 require，对应用例必红。
+ *
+ * <p>放在 conformance 而不是放在这里，是因为 <b>Python 侧有一模一样的盲区</b>，
+ * 而这个测试类只跑 Java。
  *
  * <p>（第一个方向没有这个问题：它对每个 native/emulated 的声明都真的去生成一次
- * SQL —— 那正是它抓到 {@code scopeAll} 的方式。）
+ * SQL —— 那正是它抓到 {@code scopeAll} 的方式。而 {@code none} 画像对第一个方向
+ * 是<b>空转</b>的：它一项都不声明 native，所以没有加进 {@code DIALECTS}。）
  */
 class CapabilityHonestyTest {
 

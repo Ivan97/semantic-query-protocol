@@ -439,6 +439,397 @@
         "violations": [],
         "warnings": []
       }
+    },
+    {
+      "name": "cap/none/nullsOrdering",
+      "why": "orderBy[i].nulls —— 三个真方言处处 native/emulated，只有这里走得到拒绝分支",
+      "query": {
+        "model": "hotel_trade_none",
+        "select": [
+          {
+            "kind": "dimension",
+            "field": "city",
+            "as": "c"
+          }
+        ],
+        "orderBy": [
+          {
+            "ref": "c",
+            "direction": "asc",
+            "nulls": "first"
+          }
+        ],
+        "context": {
+          "tenant": "t",
+          "actor": "a",
+          "purpose": "p"
+        }
+      },
+      "expect": {
+        "valid": false,
+        "violations": [
+          {
+            "code": "CAPABILITY_NOT_SUPPORTED",
+            "target": "/orderBy/0/nulls"
+          }
+        ],
+        "warnings": []
+      }
+    },
+    {
+      "name": "cap/none/caseInsensitiveMatch",
+      "why": "TextMatch.ignoreCase —— maxcompute 也声明 unsupported，这条是双保险",
+      "query": {
+        "model": "hotel_trade_none",
+        "select": [
+          {
+            "kind": "dimension",
+            "field": "city",
+            "as": "c"
+          }
+        ],
+        "where": {
+          "type": "like",
+          "field": "note",
+          "pattern": "%a%",
+          "escape": "\\",
+          "ignoreCase": true
+        },
+        "context": {
+          "tenant": "t",
+          "actor": "a",
+          "purpose": "p"
+        }
+      },
+      "expect": {
+        "valid": false,
+        "violations": [
+          {
+            "code": "CAPABILITY_NOT_SUPPORTED",
+            "target": "/where/ignoreCase"
+          }
+        ],
+        "warnings": []
+      }
+    },
+    {
+      "name": "cap/none/filteredMeasure",
+      "why": "MeasureProjection.where —— 三个真方言处处 native",
+      "query": {
+        "model": "hotel_trade_none",
+        "select": [
+          {
+            "kind": "measure",
+            "measure": "gmv",
+            "where": {
+              "type": "eq",
+              "field": "member_level",
+              "value": {
+                "t": "string",
+                "v": "vip"
+              }
+            },
+            "as": "vip"
+          }
+        ],
+        "context": {
+          "tenant": "t",
+          "actor": "a",
+          "purpose": "p"
+        }
+      },
+      "expect": {
+        "valid": false,
+        "violations": [
+          {
+            "code": "CAPABILITY_NOT_SUPPORTED",
+            "target": "/select/0/where"
+          }
+        ],
+        "warnings": []
+      }
+    },
+    {
+      "name": "cap/none/comparePeriod",
+      "why": "MeasureProjection.compare",
+      "query": {
+        "model": "hotel_trade_none",
+        "select": [
+          {
+            "kind": "measure",
+            "measure": "gmv",
+            "compare": {
+              "offset": "P1Y",
+              "output": "ratio"
+            },
+            "as": "yoy"
+          }
+        ],
+        "context": {
+          "tenant": "t",
+          "actor": "a",
+          "purpose": "p"
+        }
+      },
+      "expect": {
+        "valid": false,
+        "violations": [
+          {
+            "code": "CAPABILITY_NOT_SUPPORTED",
+            "target": "/select/0/compare"
+          }
+        ],
+        "warnings": []
+      }
+    },
+    {
+      "name": "cap/none/scopeAll",
+      "why": "MeasureProjection.scope = all —— 聚合是 sum，可组合，所以拦下它的只能是能力检查而不是 SCOPE_ALL_AGG_NOT_COMPOSABLE",
+      "query": {
+        "model": "hotel_trade_none",
+        "select": [
+          {
+            "kind": "dimension",
+            "field": "city",
+            "as": "c"
+          },
+          {
+            "kind": "measure",
+            "measure": "gmv",
+            "scope": "all",
+            "as": "total"
+          }
+        ],
+        "context": {
+          "tenant": "t",
+          "actor": "a",
+          "purpose": "p"
+        }
+      },
+      "expect": {
+        "valid": false,
+        "violations": [
+          {
+            "code": "CAPABILITY_NOT_SUPPORTED",
+            "target": "/select/1/scope"
+          }
+        ],
+        "warnings": []
+      }
+    },
+    {
+      "name": "cap/none/timeFill",
+      "why": "DimensionProjection.fill",
+      "query": {
+        "model": "hotel_trade_none",
+        "select": [
+          {
+            "kind": "dimension",
+            "field": "order_time",
+            "granularity": "day",
+            "fill": {
+              "mode": "zero",
+              "range": "queryBounds"
+            },
+            "as": "ds"
+          }
+        ],
+        "context": {
+          "tenant": "t",
+          "actor": "a",
+          "purpose": "p"
+        }
+      },
+      "expect": {
+        "valid": false,
+        "violations": [
+          {
+            "code": "CAPABILITY_NOT_SUPPORTED",
+            "target": "/select/0/fill"
+          }
+        ],
+        "warnings": []
+      }
+    },
+    {
+      "name": "cap/none/orPredicate",
+      "why": "Predicate.Or —— 三个真方言处处 native",
+      "query": {
+        "model": "hotel_trade_none",
+        "select": [
+          {
+            "kind": "dimension",
+            "field": "city",
+            "as": "c"
+          }
+        ],
+        "where": {
+          "type": "or",
+          "operands": [
+            {
+              "type": "eq",
+              "field": "city",
+              "value": {
+                "t": "string",
+                "v": "北京"
+              }
+            },
+            {
+              "type": "eq",
+              "field": "city",
+              "value": {
+                "t": "string",
+                "v": "上海"
+              }
+            }
+          ]
+        },
+        "context": {
+          "tenant": "t",
+          "actor": "a",
+          "purpose": "p"
+        }
+      },
+      "expect": {
+        "valid": false,
+        "violations": [
+          {
+            "code": "CAPABILITY_NOT_SUPPORTED",
+            "target": "/where/type"
+          }
+        ],
+        "warnings": []
+      }
+    },
+    {
+      "name": "cap/none/notPredicate",
+      "why": "Predicate.Not —— 三个真方言处处 native",
+      "query": {
+        "model": "hotel_trade_none",
+        "select": [
+          {
+            "kind": "dimension",
+            "field": "city",
+            "as": "c"
+          }
+        ],
+        "where": {
+          "type": "not",
+          "operand": {
+            "type": "isNull",
+            "field": "channel"
+          }
+        },
+        "context": {
+          "tenant": "t",
+          "actor": "a",
+          "purpose": "p"
+        }
+      },
+      "expect": {
+        "valid": false,
+        "violations": [
+          {
+            "code": "CAPABILITY_NOT_SUPPORTED",
+            "target": "/where/type"
+          }
+        ],
+        "warnings": []
+      }
+    },
+    {
+      "name": "cap/none/cursorPagination",
+      "why": "page.cursor —— 三个真方言处处 native。游标对校验器是不透明的占位符，能力检查只看它在不在",
+      "query": {
+        "model": "hotel_trade_none",
+        "select": [
+          {
+            "kind": "dimension",
+            "field": "city",
+            "as": "c"
+          }
+        ],
+        "page": {
+          "limit": 100,
+          "cursor": "eyJvIjoxfQ"
+        },
+        "context": {
+          "tenant": "t",
+          "actor": "a",
+          "purpose": "p"
+        }
+      },
+      "expect": {
+        "valid": false,
+        "violations": [
+          {
+            "code": "CAPABILITY_NOT_SUPPORTED",
+            "target": "/page/cursor"
+          }
+        ],
+        "warnings": []
+      }
+    },
+    {
+      "name": "cap/none/nested-predicate-is-walked",
+      "why": "能力检查必须【递归下去】，而且【度量自己的 where 也是一个入口】。只看顶层节点、或只走 query.where 不走 measure.where 的实现，这条会漏报",
+      "query": {
+        "model": "hotel_trade_none",
+        "select": [
+          {
+            "kind": "measure",
+            "measure": "gmv",
+            "where": {
+              "type": "not",
+              "operand": {
+                "type": "or",
+                "operands": [
+                  {
+                    "type": "eq",
+                    "field": "city",
+                    "value": {
+                      "t": "string",
+                      "v": "北京"
+                    }
+                  },
+                  {
+                    "type": "eq",
+                    "field": "city",
+                    "value": {
+                      "t": "string",
+                      "v": "上海"
+                    }
+                  }
+                ]
+              }
+            },
+            "as": "g"
+          }
+        ],
+        "context": {
+          "tenant": "t",
+          "actor": "a",
+          "purpose": "p"
+        }
+      },
+      "expect": {
+        "valid": false,
+        "violations": [
+          {
+            "code": "CAPABILITY_NOT_SUPPORTED",
+            "target": "/select/0/where"
+          },
+          {
+            "code": "CAPABILITY_NOT_SUPPORTED",
+            "target": "/select/0/where/operand/type"
+          },
+          {
+            "code": "CAPABILITY_NOT_SUPPORTED",
+            "target": "/select/0/where/type"
+          }
+        ],
+        "warnings": []
+      }
     }
   ]
 }

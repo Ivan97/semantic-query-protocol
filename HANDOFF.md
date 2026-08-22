@@ -25,8 +25,8 @@ gRPC 服务端 + HTTP 网关 + SQL 方言层 + 跨语言一致性套件。
 ## 2. 当前状态
 
 ```
-Java   805 项测试   Python 486 项测试   全绿
-292 条一致性用例（214 条跨语言 + 78 条执行，执行侧跑两个引擎）
+Java   826 项测试   Python 508 项测试   全绿
+302 条一致性用例（224 条跨语言 + 78 条执行，执行侧跑两个引擎）
 92 个错误码 / 7 个告警码，91 个被用例覆盖（未覆盖的只有 OFFSET_EXCEEDS_MAX，见 §8）
 Java 拆成四个 Maven 模块，依赖单向
 ```
@@ -164,7 +164,7 @@ python3 scripts/check-docs.py     # 数字 + 全部 md 的相对链接与锚点
 schema/          JSON Schema —— 可执行契约，不是文档摆设
 engines/         引擎画像，由 Java Dialect 导出
 proto/sqp/v1/    protobuf 定义 + gRPC 服务
-conformance/     214 条跨语言用例 + 78 条执行用例 + 8 个模型 fixture   ← 核心资产
+conformance/     224 条跨语言用例 + 78 条执行用例 + 9 个模型 fixture   ← 核心资产
 java/            四个 Maven 模块（见 §2）
   protocol/        协议层。不知道任何引擎的存在
   sdk/             接口与信封 DTO
@@ -1112,6 +1112,56 @@ Python 侧顺手把那张本地的 `_ROLLS_UP` 表挪到了 `Agg` 枚举上 —�
 且 SQL 里有 `SUM(SUM(\`gmv\`)) OVER ()`。
 <b>一条不变量有正反两面时，删掉反面那一半不等于换成了正面那一半。</b>
 
+### 第二十三轮：把一件事做对，会制造出一个新盲区
+
+上一轮记下的盲区是「五条能力处处 native，拒绝分支永远走不到」。
+这一轮堵它，顺手把那份名单<b>重新量了一遍</b> —— 名单错了两处。
+
+| 能力 | 交接文档记的 | 实测 |
+|---|---|---|
+| `nullsOrdering` | 盲 | **不盲** —— maxcompute 声明 `emulated`，删掉 require 连 warning 一起没，`cap/emulated-passes-with-warning` 当场红 |
+| `scopeAll` | 没提 | **盲** —— 它是**上一轮才变盲的** |
+
+第一处错在<b>量的范围</b>：上一轮只在 `CapabilityHonestyTest` 里删 require 看红不红，
+而那个类只看 valid 不看 warning。<b>换个套件量，同一个变异的结论就不一样。</b>
+
+第二处更值得记：`scopeAll` 原本处处 `unsupported`，拒绝分支满地都是用例守着；
+上一轮把窗口函数补上、三个方言改声明 `native` 之后，那些用例<b>全部变成了放行用例</b>。
+
+> **把一件事做对，会让守着它「做不到」的那些用例一起消失。**
+> 能力从 unsupported 改成 native 的那一刻，就该问一句：
+> 原来守着拒绝分支的是谁，现在还在不在。
+
+### 堵法：一个什么都不支持的画像
+
+`conformance/model.hotel_trade_none.json` —— family `none`，九项<b>全部显式声明
+unsupported</b>（不靠「未声明即不支持」的默认，那条另有用例）。
+`capability-cases.json` 里每项一条 `cap/none/<wire>`，
+两个语言各一条覆盖率守卫盯着「加第十项能力就得补它的拒绝用例」。
+
+放在 conformance 而不是放在 `CapabilityHonestyTest` 里，是因为
+<b>Python 侧有一模一样的盲区</b>，而那个类只跑 Java。
+
+还多加了一条 `cap/none/nested-predicate-is-walked`：度量自己的 `where` 里套
+`not(or(...))`。它一次证明两件事 —— 能力检查会<b>递归下去</b>，
+而且<b>`measure.where` 也是一个入口</b>（不是只走 `query.where`）。
+
+### 验证工具连着两版都是错的
+
+这一轮的变异脚本自己错了两次，两次都<b>报的是「全绿」</b>：
+
+1. 第一版变异多了一个右括号 → 编译失败 → 没有任何测试输出 → 脚本把
+   「没看到红」当成绿。**没跑起来的一次运行是无效运行，不是通过的运行。**
+2. 第二版修了编译，但失败判定的正则写成在 `[ERROR]` 之后找用例名 ——
+   而 JUnit 把用例名印在行<b>中间</b>（`violations mismatch: cap/xxx ==> expected`）。
+
+两次都是「看不到红就当没红」。第三版加了两道自检：先断言真的跑到了测试，
+再按 `mismatch: (cap/\S+) ==>` 找失败用例。
+
+> 这已经是第二次记同一件事了（第十九轮记过一次）：**验证工具自己也需要被验证**。
+> 区别是这次它的失败方向是<b>漏报</b> —— 漏报比误报危险，
+> 因为误报会逼你去看，漏报让你直接收工。
+
 ---
 
 ## 7. 已知的坑（我踩过的）
@@ -1123,6 +1173,8 @@ Python 侧顺手把那张本地的 `_ROLLS_UP` 表挪到了 `Agg` 枚举上 —�
 | MySQL 8.4 移除了 `--skip-character-set-client-handshake` | 连变量形态也没了，服务端堵不住，只能在 init 脚本里 `SET NAMES utf8mb4` |
 | `mvn exec:java` 用的是本地仓库的 jar | 改完 engine-jdbc 后不 `install` 就起 console，跑的还是旧代码。现象是「代码明明改了但行为没变」。`scripts/console.sh` 里已经带上 install |
 | 字符串断言证明不了 SQL 是对的 | 三个此前全绿的缺陷都是执行用例抓出来的，见 §6 末尾 |
+| **变异脚本报「全绿」，可能是它自己没跑起来** | 编译失败 → 无测试输出 → 脚本找不到红 → 报通过。判定「没红」之前必须先断言「真的跑了」 |
+| **同一个变异，换个套件量，结论会不一样** | `nullsOrdering` 在 `CapabilityHonestyTest` 里删掉 require 是绿的（那个类不看 warning），在整个套件里是红的。说「量过了」得说清<b>量的是哪个范围</b> |
 | **照抄一句现成的报错文案，等于继承它的错误** | `SqlBuilder` 说 `fill` 「needs window functions」，我照抄进了设计判断，于是把「一件事解锁三条能力」估算大了一半 —— `fill` 要的是造出不存在的行，不是窗口函数 |
 | **一致性用例可能祝福一个执行不了的东西** | `cap/filtered-measure-and-scope-all-are-native` 断言 `scope=all` 合法，而生成器根本产不出来 —— 那组用例只考校验器。**校验通过 ≠ 执行得了** |
 | **一条用例可能连自己考的是什么都没考** | `endsWith` 用「早餐」写的用例全绿，而这份数据里每个 note 的前缀后缀匹配同一批行 —— 翻译成 `startsWith` 也绿。写完要问：<b>哪种错法能让它照样绿？</b> |
@@ -1385,12 +1437,12 @@ MaxCompute 那一份仍然只有字符串断言 —— 这是 §8 里那个已�
 | 1 | [`comparePeriod`（同环比）](#window) | ⚠️ **要先拍一件事**：偏移落在数据范围外给 NULL 还是拒绝 | 中 |
 | 2 | [异步生命周期](#async) | ⚠️ **要先拍**：任务存储用什么（`ModelStore` 是现成样板） | 中 |
 | 3 | [`timeFill`（补空洞）](#window) | ✅ 但**先量三个引擎**：日历序列各家机制不同，这条方言分歧最大 | 大 |
-| 4 | [能力不变量的盲区](#blind) | ✅ 直接做，需要一个「什么都不支持」的假方言 | 小 |
-| 5 | [控制面重载通知](#owed) | ✅ 直接做（多进程下 A 写完 B 不知道） | 小 |
+| 4 | [控制面重载通知](#owed) | ✅ 直接做（多进程下 A 写完 B 不知道） | 小 |
+| 5 | ~~能力不变量的盲区~~ | ✅ **已做**（§6 第二十三轮） | — |
 | 6 | 接生产引擎 / Arrow / SDK 生成 | ❌ 卡在你的环境、授权或拍板 | — |
 | 7 | 前端补测试 | ⏸ **你说过先不做** | — |
 
-**我的建议是 4 或 5** —— 都小、都不用拍板，而且都在补「已知的洞」。
+**我的建议是 4** —— 小、不用拍板、补的是已知的洞。
 要做大的就 1（`comparePeriod`），它是协议里唯一还没实现的查询特性。
 
 ### 语义层：六个阶段全部做完
@@ -1459,18 +1511,16 @@ bash scripts/console.sh
 MaxCompute 两个都没有 —— 这条天然是**逐方言分歧最大的**，
 做之前值得先量一遍三个引擎各自能给什么。
 
-### 一条不变量的已知盲区
+### 一条不变量的已知盲区 —— ✅ 已堵（§6 第二十三轮）
 
 <a id="blind"></a>
 
-`CapabilityHonestyTest` 的第二个方向（unsupported → 校验器必须拒）
-**只对「至少有一个方言声明它 unsupported」的能力有效**。
-`orPredicate` / `notPredicate` / `filteredMeasure` / `cursorPagination` /
-`nullsOrdering` 处处 native，那条分支永远走不到 —— 校验器要是压根没接它们，
-这里发现不了。
+`model.hotel_trade_none.json`（什么都不支持的画像）+ 每项能力一条
+`cap/none/<wire>` 用例 + 两个语言各一条覆盖率守卫。九条已逐条证伪。
 
-堵上它要一个「什么都不支持」的假方言。**不大，但那是新增测试基建**，
-所以先写在这里而不是顺手做。
+实测出来的真盲区是 `filteredMeasure` / `scopeAll` / `orPredicate` /
+`notPredicate` / `cursorPagination` —— 和上一轮记的名单**差两处**，
+差在哪、为什么差，记在 §6 第二十三轮。
 
 ### 其余的（每一件都要先拍板）
 

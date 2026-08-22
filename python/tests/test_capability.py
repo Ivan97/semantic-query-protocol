@@ -23,7 +23,8 @@ CONFORMANCE = Path(__file__).resolve().parents[2] / "conformance"
 def validator() -> QueryValidator:
     reg = (ModelRegistry()
            .register(load_model(CONFORMANCE / "model.hotel_trade.json"))
-           .register(load_model(CONFORMANCE / "model.hotel_trade_mc.json")))
+           .register(load_model(CONFORMANCE / "model.hotel_trade_mc.json"))
+           .register(load_model(CONFORMANCE / "model.hotel_trade_none.json")))
     return QueryValidator(reg)
 
 
@@ -96,3 +97,33 @@ def test_capability_map_matches_enum():
     """能力清单不该膨胀：capabilityMap 与 Capability 枚举必须一一对应。"""
     data = json.loads((CONFORMANCE / "capability-cases.json").read_text(encoding="utf-8"))
     assert sorted(data["capabilityMap"]) == sorted(c.value for c in Capability)
+
+
+def test_every_capability_has_a_rejection_case_on_the_engine_that_supports_nothing():
+    """每一项能力都必须有一条「在什么都不支持的引擎上被拒」的用例。
+
+    「unsupported 必须被拒」这条不变量，**只对真的有画像声明它 unsupported 的
+    能力生效**。而 orPredicate / notPredicate / filteredMeasure /
+    cursorPagination / nullsOrdering 在三个真方言上处处 native ——
+    校验器要是压根没接它们，**没有任何一条用例会红**，因为那条分支永远走不到。
+
+    hotel_trade_none 把九项**全部**声明为 unsupported，于是每一条分支都有人走。
+    这条用例守的是「别再漏」：加第十项能力时忘了写拒绝用例，这里就红。
+    """
+    data = json.loads((CONFORMANCE / "capability-cases.json").read_text(encoding="utf-8"))
+    by_name = {c["name"]: c for c in data["cases"]}
+
+    missing = []
+    for cap in Capability:
+        want = f"cap/none/{cap.value}"
+        case = by_name.get(want)
+        if case is None:
+            missing.append(want)
+            continue
+        assert case["query"]["model"] == "hotel_trade_none", (
+            f"{want} 必须打在什么都不支持的画像上，否则证明不了那条分支走得到")
+        assert any(v["code"] == "CAPABILITY_NOT_SUPPORTED"
+                   for v in case["expect"]["violations"]), (
+            f"{want} 必须期望 CAPABILITY_NOT_SUPPORTED")
+
+    assert missing == [], f"这些能力没有「被拒」的用例 —— 校验器漏接它们不会有人发现: {missing}"

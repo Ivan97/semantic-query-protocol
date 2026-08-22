@@ -102,6 +102,10 @@ def main() -> int:
         (readme, f'{execution} 条执行用例'),
         (readme, f'全部 {cross} 条用例'),
         (readme, f'全部 {schema_q} 条查询'),
+        # 下面三句曾经各自漂了好几轮 —— 漂得掉，是因为没人盯着它们。
+        # 对账脚本抓不到的地方，就是下一个会漂的地方。
+        (readme, f'`execution-cases.json` 的 {execution} 条 × 2 个引擎'),
+        (arch, f'对全部 {schema_q} 条查询的结构裁决'),
         (arch, f'合计  {cross} 条'),
         (arch, f'执行           {execution} 条'),
     ]

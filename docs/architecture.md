@@ -91,19 +91,19 @@ conformance/
   model.hotel_trade_rel.json   8 个字段 + 3 条关系 —— 联表与扇出专用
   cases.json                  规范形式        73 条
   compact-cases.json          紧凑形式        29 条
-  capability-cases.json       引擎能力三态     12 条
+  capability-cases.json       引擎能力三态     22 条
   partition-cases.json        分区裁剪约束     12 条
   hint-cases.json             执行提示白名单    12 条
   lint-cases.json             模型定义 lint    67 条
   hash-cases.json             规范形式与指纹    9 条
-                                       合计  214 条
+                                       合计  224 条
   execution-cases.json        执行           78 条 × 2 个引擎（仅 Java）
 ```
 
 另有两处**不进用例但同样承重**的契约：
 
 ```
-schema/     JSON Schema。两侧各自的校验器对全部 84 条查询的结构裁决，
+schema/     JSON Schema。两侧各自的校验器对全部 119 条查询的结构裁决，
             必须与各自读取器完全一致 —— 一边接受另一边拒绝就是漂移
 engines/    引擎画像。由 Java 侧 Dialect 导出，有测试盯着别漂移
 ```
