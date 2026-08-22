@@ -1,0 +1,62 @@
+{
+  "name": "hotel_trade_sun",
+  "displayName": "酒店成交（周日起算）",
+  "weekStart": "sunday",
+  "grain": [
+    "mobile"
+  ],
+  "fields": [
+    {
+      "name": "mobile",
+      "kind": "dimension",
+      "type": "string",
+      "selectable": true,
+      "filterable": true,
+      "groupable": false,
+      "allowedOps": [
+        "eq"
+      ]
+    },
+    {
+      "name": "order_time",
+      "kind": "dimension",
+      "type": "date",
+      "selectable": true,
+      "filterable": true,
+      "groupable": true,
+      "temporal": true,
+      "allowedOps": [
+        "between",
+        "eq",
+        "gte",
+        "lte"
+      ]
+    },
+    {
+      "name": "gmv",
+      "kind": "measure",
+      "type": "decimal",
+      "displayName": "成交金额",
+      "unit": "CNY",
+      "selectable": true,
+      "filterable": true,
+      "allowedAggs": [
+        "sum"
+      ],
+      "defaultAgg": "sum",
+      "allowedOps": [
+        "gt",
+        "gte"
+      ]
+    }
+  ],
+  "limits": {
+    "maxSize": 1000,
+    "maxOffset": 100000,
+    "timeoutMs": 120000,
+    "maxBytesScanned": 500000000000
+  },
+  "physical": {
+    "table": "hotel_trade"
+  }
+}

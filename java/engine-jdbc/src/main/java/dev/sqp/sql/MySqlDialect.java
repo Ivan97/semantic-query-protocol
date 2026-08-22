@@ -24,7 +24,12 @@ public final class MySqlDialect implements Dialect {
                     Capability.NULLS_ORDERING,        CapabilitySupport.EMULATED,
                     Capability.CASE_INSENSITIVE_MATCH, CapabilitySupport.NATIVE,
                     Capability.FILTERED_MEASURE,      CapabilitySupport.NATIVE,
-                    Capability.SCOPE_ALL,             CapabilitySupport.NATIVE,
+                    // scopeAll 与上面两条【同因】：都要窗口函数，而这个生成器不产出。
+                    // 曾经声明成 native —— 于是 Validate 说行、Submit 抛异常，
+                    // 而 Validate 存在的全部意义就是提前预测 Submit。
+                    // 三条同因的拒绝，两条诚实一条不诚实，是漏改不是设计。
+                    // 补上窗口函数会一次解锁这三条，见 HANDOFF §10。
+                    Capability.SCOPE_ALL,             CapabilitySupport.UNSUPPORTED,
                     Capability.OR_PREDICATE,          CapabilitySupport.NATIVE,
                     Capability.NOT_PREDICATE,         CapabilitySupport.NATIVE,
                     Capability.CURSOR_PAGINATION,     CapabilitySupport.NATIVE,

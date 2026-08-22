@@ -25,8 +25,8 @@ gRPC 服务端 + HTTP 网关 + SQL 方言层 + 跨语言一致性套件。
 ## 2. 当前状态
 
 ```
-Java   757 项测试   Python 479 项测试   全绿
-284 条一致性用例（211 条跨语言 + 73 条执行，执行侧跑两个引擎）
+Java   792 项测试   Python 482 项测试   全绿
+286 条一致性用例（212 条跨语言 + 74 条执行，执行侧跑两个引擎）
 91 个错误码 / 7 个告警码，90 个被用例覆盖（未覆盖的只有 OFFSET_EXCEEDS_MAX，见 §8）
 Java 拆成四个 Maven 模块，依赖单向
 ```
@@ -43,7 +43,7 @@ Java 拆成四个 Maven 模块，依赖单向
 | 分区裁剪约束 | ✅ |
 | 模型定义 lint | ✅ 双语言 |
 | SQL 方言层 | ✅ **仅 Java**（MySQL / Postgres / MaxCompute） |
-| **JDBC 执行器** | ✅ 接 MySQL 与 Postgres 两个引擎，73 条用例各跑两遍 |
+| **JDBC 执行器** | ✅ 接 MySQL 与 Postgres 两个引擎，74 条用例各跑两遍 |
 | **计算字段（`expr`）** | ✅ 双语言。列别名 + 中性函数闭集 7 个 + 逐方言原生绑定逃生口 + 7 条装载期 lint |
 | **控制台服务端** | ✅ 开发用，非生产组件（无鉴权、无限流、只绑回环） |
 | **React 前端** | ✅ 构建通过、契约对齐、端点逐个验证过，界面也被人眼看过一遍（见下） |
@@ -137,6 +137,15 @@ cd java && mvn -pl engine-jdbc test -Dtest=ExecutionCoverageTest
 它守的是一条没人管过的维度。上一轮 `count` 就是零覆盖，第一次考它就掉出
 一个 bug（输出 schema 是 `decimal` + `CNY`）。**新增枚举值时它会红。**
 
+**引擎画像的诚实性**（声明为 native 的能力，生成器真的产得出来吗）：
+
+```bash
+cd java && mvn -pl engine-jdbc test -Dtest=CapabilityHonestyTest
+```
+
+它抓到过 `scopeAll`：三个方言都声明 `native`，而生成器直接抛 ——
+于是 Validate 说行、Submit 说不行。**改画像或改生成器时它会红。**
+
 **文档对账**（这个仓库的文档里有大量定量声明，它们会安静地过时）：
 
 ```bash
@@ -154,7 +163,7 @@ python3 scripts/check-docs.py     # 数字 + 全部 md 的相对链接与锚点
 schema/          JSON Schema —— 可执行契约，不是文档摆设
 engines/         引擎画像，由 Java Dialect 导出
 proto/sqp/v1/    protobuf 定义 + gRPC 服务
-conformance/     211 条跨语言用例 + 73 条执行用例 + 7 个模型 fixture   ← 核心资产
+conformance/     212 条跨语言用例 + 74 条执行用例 + 8 个模型 fixture   ← 核心资产
 java/            四个 Maven 模块（见 §2）
   protocol/        协议层。不知道任何引擎的存在
   sdk/             接口与信封 DTO
@@ -999,6 +1008,60 @@ proto 里因此用 `optional string` 而不是裸 `string`：proto3 的裸 strin
 
 单独任何一条都不够。<b>写完一条用例要问：哪种错法能让它照样绿？</b>
 
+### 第二十一轮：引擎画像声明了一件生成器做不到的事
+
+顺着上一轮的覆盖率审计往下查，问了一个新问题：<b>画像里每一条声明，
+是真的吗？</b>
+
+{@code native} 的定义是「原生支持，<b>直接下推</b>」—— 说的是<b>这个实现在
+这个引擎上做得到</b>。而 `scopeAll` 三个方言都声明 `native`，
+`SqlBuilder` 遇到它<b>直接抛</b>：
+
+```
+Validate  → valid: true       （能力检查通过了）
+Submit    → IllegalArgumentException
+```
+
+这不是「结果错」那种静默失败，但它把一个本该在校验期说清楚的拒绝，
+推迟成了执行期的意外 —— 而 `Validate` 存在的全部意义就是<b>提前预测 Submit</b>。
+
+最能说明它是漏改的是：`SqlBuilder` 里三条拒绝的理由<b>一字不差</b>
+（都要窗口函数，而这个生成器不产出），而 `timeFill` / `comparePeriod`
+老老实实声明了 `unsupported`，只有 `scopeAll` 声明成 `native`。
+
+一致性用例里还有一条 `cap/filtered-measure-and-scope-all-are-native`
+<b>明确断言它合法</b> —— 一致性套件祝福了一个执行不了的东西，
+因为它只考校验器，而没有任何东西检查「声明为 native 的能力生成器产不产得出来」。
+
+### 一条不变量能守住什么，要证伪出来而不是想出来
+
+`CapabilityHonestyTest` 查两个方向。证伪之后发现<b>两个方向的强度差很多</b>：
+
+| 方向 | 证伪结果 |
+|---|---|
+| native/emulated → 生成器产得出来 | 每个声明都真的去生成一次 SQL，<b>抓到了 scopeAll</b> |
+| unsupported → 校验器拒绝 | <b>只对「至少有一个方言声明它 unsupported」的能力有效</b> |
+
+第二个方向对 `orPredicate` 这种「处处 native」的能力是<b>走不到的分支</b> ——
+把校验器里那一行 `require(...)` 删掉，这条用例照样全绿。
+（对 `timeFill` / `comparePeriod` 删同样一行则会红。）
+
+这条限制写进了那个用例自己的注释。<b>假装覆盖全了，比覆盖不全更糟</b>：
+下一个人会以为这里守住了，然后把校验器改坏。
+
+### 顺手又量出两个没跑过的取值
+
+同一条线上还发现：
+
+- <b>`Scope.all`</b> —— 现在全引擎 unsupported，执行不到，进了豁免表（写清了原因）
+- <b>`WeekStart.sunday`</b> —— 七个 fixture <b>全是 monday</b>，而 sunday 在 MySQL 上是
+  <b>完全不同的函数</b>（`DAYOFWEEK` 周日为 1 vs `WEEKDAY` 周一为 0，基准差 1）。
+  补了 `hotel_trade_sun` fixture：同一份数据按周日起算，四个桶的标签<b>整体前移一天</b>
+  （01-04 / 01-11 / 02-01 / 03-08），金额不变
+
+`weekStart` 是<b>模型级</b>声明、不出现在查询里，所以上一轮按「查询里的闭集」
+清点时漏掉了它 —— 与第十五轮那条同源：<b>按类型清点会漏掉伪装成别的类型的那个</b>。
+
 ---
 
 ## 7. 已知的坑（我踩过的）
@@ -1010,6 +1073,7 @@ proto 里因此用 `optional string` 而不是裸 `string`：proto3 的裸 strin
 | MySQL 8.4 移除了 `--skip-character-set-client-handshake` | 连变量形态也没了，服务端堵不住，只能在 init 脚本里 `SET NAMES utf8mb4` |
 | `mvn exec:java` 用的是本地仓库的 jar | 改完 engine-jdbc 后不 `install` 就起 console，跑的还是旧代码。现象是「代码明明改了但行为没变」。`scripts/console.sh` 里已经带上 install |
 | 字符串断言证明不了 SQL 是对的 | 三个此前全绿的缺陷都是执行用例抓出来的，见 §6 末尾 |
+| **一致性用例可能祝福一个执行不了的东西** | `cap/filtered-measure-and-scope-all-are-native` 断言 `scope=all` 合法，而生成器根本产不出来 —— 那组用例只考校验器。**校验通过 ≠ 执行得了** |
 | **一条用例可能连自己考的是什么都没考** | `endsWith` 用「早餐」写的用例全绿，而这份数据里每个 note 的前缀后缀匹配同一批行 —— 翻译成 `startsWith` 也绿。写完要问：<b>哪种错法能让它照样绿？</b> |
 | **读取器会填默认值，判 `!= null` 就等于全拒** | `Projection.Measure.scope` 缺省被填成 `PAGE`，而预聚合选表判的是 `scope != null` —— 于是它一次都没生效，128 条执行用例照样全绿。判默认值要判<b>具体的值</b>，不是判空 |
 | **Java 不会因为丢弃返回值报错** | 把 `register()` 改成返回新实例、指望编译器指出全部调用点 —— 编译过了，五处循环静默变成空注册表。拦住它的是一致性用例，不是编译器 |

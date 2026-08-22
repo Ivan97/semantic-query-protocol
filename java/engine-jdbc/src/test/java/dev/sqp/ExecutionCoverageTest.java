@@ -8,6 +8,7 @@ import dev.sqp.meta.FieldExpr;
 import dev.sqp.meta.FieldSpec;
 import dev.sqp.meta.Measures;
 import dev.sqp.meta.ModelSpec;
+import dev.sqp.meta.WeekStart;
 import dev.sqp.model.*;
 import dev.sqp.validate.Violations;
 import org.junit.jupiter.api.DynamicTest;
@@ -59,7 +60,12 @@ class ExecutionCoverageTest {
      *
      * <p>空着比装满好：这张表长了就说明「没验过的翻译」在变多。
      */
-    private static final Map<String, String> EXEMPT = Map.of();
+    private static final Map<String, String> EXEMPT = Map.of(
+            "Scope.all",
+            "三个方言都把 scopeAll 声明为 unsupported —— 它要窗口函数，而这个生成器"
+            + "不产出（timeFill / comparePeriod 同因）。于是校验器会拒，执行不到。"
+            + "补上窗口函数会一次解锁这三条，见 HANDOFF §10。"
+            + "守着这条声明是真的那件事，是 CapabilityHonestyTest。");
 
     private record Closed(String name, List<String> values) {}
 
@@ -71,7 +77,13 @@ class ExecutionCoverageTest {
             new Closed("TextOp", wires(TextOp.values(), TextOp::wire)),
             new Closed("NullOrder", wires(NullOrder.values(), NullOrder::wire)),
             new Closed("SortDirection", wires(SortDirection.values(), SortDirection::wire)),
-            new Closed("Fn", wires(Fn.values(), Fn::wire)));
+            new Closed("Fn", wires(Fn.values(), Fn::wire)),
+            new Closed("Scope", wires(Scope.values(), Scope::wire)),
+            // weekStart 是【模型级】声明，不在查询里 —— 但它决定 week 粒度生成
+            // 哪一段 SQL，而两条分支在 MySQL 上是完全不同的函数
+            // （WEEKDAY 周一为 0 / DAYOFWEEK 周日为 1）。
+            // 「按类型清点会漏掉伪装成别的类型的那个」—— 见 HANDOFF §6 第十五轮。
+            new Closed("WeekStart", wires(WeekStart.values(), WeekStart::wire)));
 
     private static <T> List<String> wires(T[] values, java.util.function.Function<T, String> f) {
         return Arrays.stream(values).map(f).toList();
@@ -111,7 +123,13 @@ class ExecutionCoverageTest {
                 switch (p) {
                     case Projection.Dimension d -> {
                         touched.add(d.field());
-                        if (d.granularity() != null) out.get("Granularity").add(d.granularity().wire());
+                        if (d.granularity() != null) {
+                            out.get("Granularity").add(d.granularity().wire());
+                            // 只有 week 粒度才真的走到 weekStart 那两条分支
+                            if (d.granularity() == Granularity.WEEK && model.weekStart() != null) {
+                                out.get("WeekStart").add(model.weekStart().wire());
+                            }
+                        }
                         if (d.datePart() != null) out.get("DatePart").add(d.datePart().wire());
                     }
                     case Projection.Measure m -> {
@@ -119,6 +137,7 @@ class ExecutionCoverageTest {
                         // 与 SQL 生成器读同一份解析 —— 省略 agg 时用模型的 defaultAgg
                         Agg a = Measures.aggOf(m, model);
                         if (a != null) out.get("Agg").add(a.wire());
+                        if (m.scope() != null) out.get("Scope").add(m.scope().wire());
                         collect(m.where(), model, out, touched);
                     }
                 }

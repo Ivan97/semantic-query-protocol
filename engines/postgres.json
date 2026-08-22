@@ -1,31 +1,33 @@
 {
-  "family" : "postgres",
-  "capabilities" : {
-    "nullsOrdering" : "native",
-    "caseInsensitiveMatch" : "native",
-    "filteredMeasure" : "native",
-    "comparePeriod" : "unsupported",
-    "scopeAll" : "native",
-    "timeFill" : "unsupported",
-    "orPredicate" : "native",
-    "notPredicate" : "native",
-    "cursorPagination" : "native"
+  "family": "postgres",
+  "capabilities": {
+    "nullsOrdering": "native",
+    "caseInsensitiveMatch": "native",
+    "filteredMeasure": "native",
+    "comparePeriod": "unsupported",
+    "scopeAll": "unsupported",
+    "timeFill": "unsupported",
+    "orPredicate": "native",
+    "notPredicate": "native",
+    "cursorPagination": "native"
   },
-  "functions" : {
-    "jsonExtract" : "native",
-    "concat" : "native",
-    "substring" : "native",
-    "lower" : "native",
-    "upper" : "native",
-    "coalesce" : "native",
-    "splitPart" : "native"
+  "functions": {
+    "jsonExtract": "native",
+    "concat": "native",
+    "substring": "native",
+    "lower": "native",
+    "upper": "native",
+    "coalesce": "native",
+    "splitPart": "native"
   },
-  "hints" : [ {
-    "name" : "maxExecutionMs",
-    "type" : "int",
-    "min" : 100,
-    "max" : 300000,
-    "unit" : "ms",
-    "description" : "单条 SQL 最长执行时间"
-  } ]
+  "hints": [
+    {
+      "name": "maxExecutionMs",
+      "type": "int",
+      "min": 100,
+      "max": 300000,
+      "unit": "ms",
+      "description": "单条 SQL 最长执行时间"
+    }
+  ]
 }

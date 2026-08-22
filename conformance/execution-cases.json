@@ -4706,6 +4706,74 @@
           ]
         ]
       }
+    },
+    {
+      "name": "week-start/sunday-shifts-every-bucket",
+      "why": "【补的是执行覆盖】weekStart=sunday 此前一次都没被跑过 —— 七个 fixture 全是 monday。而它在 MySQL 上是【完全不同的函数】：monday 用 WEEKDAY（周一为 0），sunday 用 DAYOFWEEK（周日为 1），两者基准差 1 —— 与 dayOfWeek 那四种编号基准是同一类坑。\n\n同一份数据按周一起算是 01-05 / 01-12 / 02-02 / 03-09（见种子表对照），按周日起算【每个桶都往前挪一天】：01-04 / 01-11 / 02-01 / 03-08，而各桶的金额不变（3600 / 1300 / 1300 / 1300）。\n\n【标签整体差一天正是它能证伪的地方】：sunday 分支要是写成和 monday 一样，这四个日期会原样退回 01-05 / 01-12 / 02-02 / 03-09。",
+      "model": "hotel_trade_sun",
+      "dialects": [
+        "mysql",
+        "postgres"
+      ],
+      "query": {
+        "model": "hotel_trade_sun",
+        "select": [
+          {
+            "kind": "dimension",
+            "field": "order_time",
+            "granularity": "week",
+            "as": "w"
+          },
+          {
+            "kind": "measure",
+            "measure": "gmv",
+            "as": "gmv"
+          }
+        ],
+        "orderBy": [
+          {
+            "ref": "w",
+            "direction": "asc"
+          }
+        ],
+        "page": {
+          "limit": 10
+        }
+      },
+      "expect": {
+        "schema": [
+          {
+            "name": "w",
+            "kind": "dimension",
+            "type": "date"
+          },
+          {
+            "name": "gmv",
+            "kind": "measure",
+            "type": "decimal",
+            "unit": "CNY",
+            "displayName": "成交金额"
+          }
+        ],
+        "rows": [
+          [
+            "2026-01-04",
+            "3600.00"
+          ],
+          [
+            "2026-01-11",
+            "1300.00"
+          ],
+          [
+            "2026-02-01",
+            "1300.00"
+          ],
+          [
+            "2026-03-08",
+            "1300.00"
+          ]
+        ]
+      }
     }
   ]
 }
