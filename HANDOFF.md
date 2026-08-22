@@ -150,6 +150,7 @@ cd java && mvn -pl engine-jdbc test -Dtest=CapabilityHonestyTest
 
 ```bash
 python3 scripts/check-docs.py     # 数字 + 全部 md 的相对链接与锚点
+python3 scripts/check-usecases.py # 用例目录对 schema 推导出的协议面的覆盖
 ```
 
 它抓到过的：执行用例早已从 38 涨到 52 而 §2 还写着 38、`DatePart` 早已做完
@@ -1522,6 +1523,13 @@ MaxCompute 两个都没有 —— 这条天然是**逐方言分歧最大的**，
 实测出来的真盲区是 `filteredMeasure` / `scopeAll` / `orPredicate` /
 `notPredicate` / `cursorPagination` —— 和上一轮记的名单**差两处**，
 差在哪、为什么差，记在 §6 第二十三轮。
+
+### 产品设计的两份新稿
+
+[用例目录](docs/design/use-case-catalog.md) —— 20 条业务用例，覆盖协议面 157 项
+（闭集取值 + 各对象属性 + 控制面动词）。每条带机器可读的 `covers:` 标签，
+`scripts/check-usecases.py` 从 `schema/*.json` **推导**协议面再对账：
+**协议里加一个新取值而没有用例认领它，脚本就红**。已四条变异证伪。
 
 ### 接入产品化（新设计稿）
 
