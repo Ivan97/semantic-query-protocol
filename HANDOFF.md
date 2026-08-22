@@ -1367,6 +1367,34 @@ bash scripts/console.sh
    会 `DROP TABLE`，跑测试时控制台正开着的话，它的模型会消失到下次重启。
    开发机上的小坑，不是设计问题。
 
+### 窗口函数：一件事解锁三条能力
+
+<a id="window"></a>
+
+`scopeAll` / `timeFill` / `comparePeriod` 三条现在**都声明为 `unsupported`**，
+理由**完全相同**：都要窗口函数，而 `SqlBuilder` 不产出。
+补上这一块会一次性把三条都变成可声明的能力。
+
+范围清楚，但有一个已知的坑值得先说：**`scope=all` 的上卷和预聚合是同一个问题**。
+分组之后再求全量合计写作 `SUM(SUM(gmv)) OVER ()`，而 `avg` / `countDistinct`
+**组合不出来** —— 与[预聚合表](docs/design/semantic-layer.md#multi-binding)那一轮
+撞的是同一堵墙，`Agg.rollupAgg()` 可以直接复用。
+
+也就是说这条能力天然是**部分支持**的：`sum`/`min`/`max`/`count` 可以，
+`avg`/`countDistinct` 不行。三态表达不了「按聚合分」，所以做之前要拍一件事：
+**是给一个新的拒绝码（`scope=all` + 不可组合的聚合），还是干脆只支持前四种**。
+
+### 一条不变量的已知盲区
+
+`CapabilityHonestyTest` 的第二个方向（unsupported → 校验器必须拒）
+**只对「至少有一个方言声明它 unsupported」的能力有效**。
+`orPredicate` / `notPredicate` / `filteredMeasure` / `cursorPagination` /
+`nullsOrdering` 处处 native，那条分支永远走不到 —— 校验器要是压根没接它们，
+这里发现不了。
+
+堵上它要一个「什么都不支持」的假方言。**不大，但那是新增测试基建**，
+所以先写在这里而不是顺手做。
+
 ### 其余的（每一件都要先拍板）
 
 1. **前端补测试** —— **你已经明确说过先不做**，记在这里免得下一棒又排到最前面
